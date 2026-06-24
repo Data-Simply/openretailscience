@@ -36,7 +36,7 @@ methods, the last write wins.
 
 - `column.*` — source columns: `customer_id`, `transaction_id`, `transaction_date`,
   `transaction_time`, `product_id`, `store_id`, `unit_quantity`, `unit_price`,
-  `unit_spend`, `unit_cost`, `promo_unit_spend`, `promo_unit_quantity`.
+  `unit_spend`, `unit_cost`, `unit_discount`.
 - `column.agg.*` — output aggregate names (e.g. `unit_spend`→"spend",
   `customer_id`→"customers", `transaction_id`→"transactions", `unit_quantity`→"units").
 - `column.calc.*` — derived metric names: `spend_per_customer`, `spend_per_transaction`,

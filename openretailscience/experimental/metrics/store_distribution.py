@@ -1,0 +1,244 @@
+"""Store-level distribution and velocity metrics from one read of the transactions table."""
+
+from __future__ import annotations
+
+import functools
+from typing import TYPE_CHECKING
+
+import ibis
+from ibis import _
+
+from openretailscience.core.validation import ensure_columns, ensure_data_has_columns, ensure_ibis_table
+from openretailscience.experimental.metrics._distribution import (
+    CATEGORY_STORE,
+    POINTS_SCALE,
+    SPEND,
+    STORE_ACV,
+    first_in,
+    unique,
+    weighted_cells,
+)
+from openretailscience.experimental.metrics.base import ACV_PER_MM
+from openretailscience.options import ColumnHelper, get_option
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+PER_THOUSAND = 1_000
+WITHIN_SUFFIX = "_within"
+
+_CATEGORY_VALUE_STORE = "__orsm_category_value_store__"
+_CATEGORY_TOTAL = "__orsm_category_total__"
+_STORE_FIRST = "__orsm_store_first__"
+_GROUP_STORE_FIRST = "__orsm_group_store_first__"
+_WITHIN_STORE_FIRST = "__orsm_within_store_first__"
+_STORES = "__orsm_stores__"
+_ALL_STORES = "__orsm_all_stores__"
+_WITHIN_STORES = "__orsm_within_stores__"
+_ACV_SELLING = "__orsm_acv_selling__"
+_CWD_NUM = "__orsm_cwd_num__"
+_CWD_DEN = "__orsm_cwd_den__"
+_CATEGORY_VALUE_SELLING = "__orsm_category_value_selling__"
+_SALES = "__orsm_sales__"
+_TOTAL_ACV = "__orsm_total_acv__"
+_PCT_ACV = "__orsm_pct_acv__"
+# Flag counts: an empty ungrouped input has no rows to sum, and its store count is 0, not NULL.
+_COUNTS = (_STORES, _STORE_FIRST, _WITHIN_STORE_FIRST)
+
+
+def _flagged_cells(
+    df: ibis.Table,
+    group_cols: list[str],
+    category_cols: list[str],
+    category_value: str | float | None,
+    within_cols: list[str],
+) -> ibis.Table:
+    """Aggregates to group x category x store cells with weights and the first-of flags the group sums need."""
+    store_col = get_option("column.store_id")
+    cell_keys = unique([*group_cols, *category_cols, store_col])
+    cells = weighted_cells(df, cell_keys, store_col, get_option("column.unit_spend"), category_cols)
+    has_store = cells[store_col].notnull()  # noqa: PD004 (ibis API)
+    columns = {
+        _STORE_FIRST: first_in(cell_keys, [store_col], has_store),
+        _GROUP_STORE_FIRST: first_in(cell_keys, unique([*group_cols, store_col]), has_store),
+    }
+    if category_value is not None:
+        in_category = cells[category_cols[0]] == category_value
+        columns[_CATEGORY_VALUE_STORE] = cells[SPEND].sum(where=in_category).over(group_by=store_col)
+    if len(within_cols) > 0:
+        columns[_WITHIN_STORE_FIRST] = first_in(cell_keys, unique([*within_cols, store_col]), has_store)
+    return cells.mutate(**columns)
+
+
+def _per_group(
+    cells: ibis.Table,
+    group_cols: list[str],
+    category_cols: list[str],
+    within_cols: list[str],
+) -> ibis.Table:
+    """Sums the cells to one row per group and attaches the whole-table totals."""
+    # Mid rows are one per (group, category), the level at which each category total enters a group once.
+    mid_keys = unique([*group_cols, *category_cols])
+    mid_aggs = {
+        _SALES: _[SPEND].sum(),
+        _STORES: _[_GROUP_STORE_FIRST].sum(),
+        _STORE_FIRST: _[_STORE_FIRST].sum(),
+        _ACV_SELLING: _[STORE_ACV].sum(where=_[_GROUP_STORE_FIRST] == 1),
+    }
+    if len(category_cols) > 0:
+        mid_aggs[_CWD_NUM] = _[CATEGORY_STORE].sum()
+    if _CATEGORY_VALUE_STORE in cells.columns:
+        mid_aggs[_CATEGORY_VALUE_SELLING] = _[_CATEGORY_VALUE_STORE].sum(where=_[_GROUP_STORE_FIRST] == 1)
+    if len(within_cols) > 0:
+        mid_aggs[_WITHIN_STORE_FIRST] = _[_WITHIN_STORE_FIRST].sum()
+    mid = (cells.group_by(mid_keys) if len(mid_keys) > 0 else cells).aggregate(**mid_aggs)
+
+    group_aggs = {name: _[name].sum().fill_null(0) if name in _COUNTS else _[name].sum() for name in mid_aggs}
+    if len(category_cols) > 0:
+        mid = mid.mutate(**{_CATEGORY_TOTAL: mid[_SALES].sum().over(group_by=category_cols)})
+        group_aggs[_CWD_DEN] = _[_CATEGORY_TOTAL].sum()
+    per_group = (mid.group_by(group_cols) if len(group_cols) > 0 else mid).aggregate(**group_aggs)
+
+    totals = {_TOTAL_ACV: per_group[_SALES].sum().over(), _ALL_STORES: per_group[_STORE_FIRST].sum().over()}
+    if len(within_cols) > 0:
+        totals[_WITHIN_STORES] = per_group[_WITHIN_STORE_FIRST].sum().over(group_by=within_cols)
+    per_group = per_group.mutate(**totals)
+    if len(group_cols) == 0:
+        # Ungrouped, every row is in the one group, so its ACV is the whole table's, NULL-store rows included.
+        per_group = per_group.mutate(**{_ACV_SELLING: _[_TOTAL_ACV]})
+    return per_group.mutate(**{_PCT_ACV: _[_ACV_SELLING] / _[_TOTAL_ACV].nullif(0)})
+
+
+def _outputs(*, has_category: bool, has_category_value: bool, has_within: bool) -> dict[str, ibis.Deferred]:
+    """Returns the output columns, in order, as expressions over the per-group totals."""
+    sales, stores, pct_acv = _[_SALES], _[_STORES], _[_PCT_ACV]
+    stores_pct_col = ColumnHelper.join_options("column.agg.store_id", "column.suffix.percent")
+    # Snowflake divides two integers to 6 decimal places.
+    store_count = stores.cast("float64")
+    outputs = {
+        "sales": sales,
+        get_option("column.agg.store_id"): stores,
+        stores_pct_col: store_count / _[_ALL_STORES].nullif(0),
+    }
+    if has_within:
+        outputs[stores_pct_col + WITHIN_SUFFIX] = store_count / _[_WITHIN_STORES].nullif(0)
+    outputs["acv_selling"] = _[_ACV_SELLING]
+    outputs["total_acv"] = _[_TOTAL_ACV]
+    outputs["pct_acv"] = pct_acv
+    if has_category:
+        outputs["pct_cwd"] = _[_CWD_NUM] / _[_CWD_DEN].nullif(0)
+    outputs["avg_sales_per_store_selling"] = sales / stores.nullif(0)
+    outputs["sales_per_mm_acv"] = (sales / _[_TOTAL_ACV].nullif(0)) * ACV_PER_MM
+    outputs["sales_per_point_acv_distribution"] = sales / (pct_acv * POINTS_SCALE).nullif(0)
+    outputs["added_sales_if_100pct_dist"] = (sales / pct_acv.nullif(0)) * (1 - pct_acv)
+    if has_category_value:
+        outputs["sales_per_1k_category_sales"] = (sales / _[_CATEGORY_VALUE_SELLING].nullif(0)) * PER_THOUSAND
+    return outputs
+
+
+class StoreDistributionMetrics:
+    """Distribution and velocity metrics per group, from which stores sell the group.
+
+    One query reads the transactions once. ``table`` (ibis, lazy) and ``df`` (pandas) have the ``group_col`` columns
+    as ordinary columns, in no particular order. NULL group values form their own group.
+
+    A store sells a group when it has any row for the group, whatever the spend. A store's ACV is its spend across
+    the whole input. Shares are 0-1 proportions. Every ACV in the input counts toward ``total_acv``, so filtering the
+    table first shrinks the ACV that the ACV-based columns divide by.
+
+    Output columns, with the inputs each needs beyond the required ``unit_spend`` and ``store_id``:
+
+    - ``sales``: sum of spend.
+    - ``stores`` (``column.agg.store_id``): distinct stores selling the group.
+    - ``stores_pct``: ``stores`` over the distinct stores in the table.
+    - ``stores_pct_within`` (needs ``within_col``): ``stores`` over the distinct stores selling anything in the
+      group's ``within_col`` value.
+    - ``acv_selling``: ACV of the stores selling the group, in spend units.
+    - ``total_acv``: ACV of the whole table, in spend units.
+    - ``pct_acv``: ``acv_selling / total_acv``.
+    - ``pct_cwd`` (needs ``category_col``): the selling stores' spend in each of the group's categories, over those
+      categories' total spend.
+    - ``avg_sales_per_store_selling``: ``sales / stores``.
+    - ``sales_per_mm_acv``: ``sales`` per 1,000,000 of ``total_acv``.
+    - ``sales_per_point_acv_distribution``: ``sales`` per point (0-100) of ``pct_acv``.
+    - ``added_sales_if_100pct_dist``: ``(sales / pct_acv) * (1 - pct_acv)``, the sales added at full distribution
+      at today's velocity.
+    - ``sales_per_1k_category_sales`` (needs ``category_col`` and ``category_value``): ``sales`` per 1,000 of
+      ``category_value`` spend in the selling stores.
+
+    Rows with a NULL ``store_id`` count toward ``sales``, ``total_acv`` and ``pct_cwd`` (where a NULL store is one
+    more store), but not toward store counts, ``acv_selling`` or the per-1K denominator. Ungrouped, ``acv_selling``
+    is ``total_acv`` and ``pct_acv`` is 1. A zero or NULL denominator gives NaN.
+
+    Sales per point of category-weighted distribution is ACV distribution measured on the category alone: filter the
+    table to ``category_col == category_value`` first and read ``sales_per_point_acv_distribution``. Dividing
+    ``sales`` by ``pct_cwd`` gives a different number.
+
+    Args:
+        df (pd.DataFrame | ibis.Table): Transaction data. Filter it first to restrict every column to a subset.
+        group_col (str | list[str] | None, optional): Column(s) defining the group measured, e.g. ``"brand_name"``
+            or ``["brand_name", "product_id"]``. May include the store or category column. Defaults to None for one
+            total row.
+        category_col (str | None, optional): Category column for ``pct_cwd`` and the per-1K column. Defaults to
+            None.
+        category_value (str | float | None, optional): The category for ``sales_per_1k_category_sales``. Needs
+            ``category_col``. Defaults to None.
+        within_col (str | list[str] | None, optional): ``group_col`` column(s) whose values bound the stores for
+            ``stores_pct_within``. Defaults to None.
+
+    Raises:
+        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, or ``category_col`` is not a string.
+        ValueError: If a required column or a named column is missing, if ``within_col`` is not part of
+            ``group_col``, or if ``category_value`` is given without ``category_col``.
+
+    Examples:
+        >>> from openretailscience.experimental.metrics.store_distribution import StoreDistributionMetrics
+        >>> metrics = StoreDistributionMetrics(
+        ...     transactions, group_col="brand", category_col="category", category_value="Dairy"
+        ... )
+        >>> laggards = metrics.df.sort_values("pct_acv").head(5)
+    """
+
+    def __init__(
+        self,
+        df: pd.DataFrame | ibis.Table,
+        *,
+        group_col: str | list[str] | None = None,
+        category_col: str | None = None,
+        category_value: str | float | None = None,
+        within_col: str | list[str] | None = None,
+    ) -> None:
+        """Builds the lazy metric query."""
+        self.table: ibis.Table
+        df = ensure_ibis_table(df)
+
+        group_cols = ensure_columns(df, group_col, "group_col") if group_col is not None else []
+        within_cols = ensure_columns(df, within_col, "within_col") if within_col is not None else []
+        if not set(within_cols) <= set(group_cols):
+            msg = f"within_col must be one of the group_col columns. Got {within_cols}, group_col {group_cols}."
+            raise ValueError(msg)
+        if category_col is not None and not isinstance(category_col, str):
+            msg = f"category_col must be a single column name. Got {type(category_col).__name__}."
+            raise TypeError(msg)
+        category_cols = ensure_columns(df, category_col, "category_col") if category_col is not None else []
+        if category_value is not None and len(category_cols) == 0:
+            raise ValueError("category_value requires category_col.")
+        ensure_data_has_columns(df, [get_option("column.unit_spend"), get_option("column.store_id")])
+
+        cells = _flagged_cells(df, group_cols, category_cols, category_value, within_cols)
+        per_group = _per_group(cells, group_cols, category_cols, within_cols)
+        outputs = _outputs(
+            has_category=len(category_cols) > 0,
+            has_category_value=category_value is not None,
+            has_within=len(within_cols) > 0,
+        )
+        self.table = per_group.select(*group_cols, **outputs)
+
+    @functools.cached_property
+    def df(self) -> pd.DataFrame:
+        """Returns the materialized metrics.
+
+        Returns:
+            pd.DataFrame: One row per group with the group columns and the metric columns.
+        """
+        return self.table.execute()

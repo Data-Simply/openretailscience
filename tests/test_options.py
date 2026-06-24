@@ -523,8 +523,7 @@ class TestOptions:
         assert options.get_option("column.unit_price") == "new_unit_price"
         assert options.get_option("column.unit_spend") == "new_unit_spend"
         assert options.get_option("column.unit_cost") == "new_unit_cost"
-        assert options.get_option("column.promo_unit_spend") == "new_promo_unit_spend"
-        assert options.get_option("column.promo_unit_quantity") == "new_promo_unit_quantity"
+        assert options.get_option("column.unit_discount") == "new_unit_discount"
         assert options.get_option("column.store_id") == "new_store_id"
 
         assert options.get_option("column.agg.customer_id") == "new_customers"
@@ -534,8 +533,6 @@ class TestOptions:
         assert options.get_option("column.agg.unit_price") == "new_prices"
         assert options.get_option("column.agg.unit_spend") == "new_spend"
         assert options.get_option("column.agg.unit_cost") == "new_costs"
-        assert options.get_option("column.agg.promo_unit_spend") == "new_promo_spend"
-        assert options.get_option("column.agg.promo_unit_quantity") == "new_promo_units"
         assert options.get_option("column.agg.store_id") == "new_stores"
 
         assert options.get_option("column.calc.price_per_unit") == "new_price_per_unit"

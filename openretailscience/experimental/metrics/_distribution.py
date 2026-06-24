@@ -1,0 +1,77 @@
+"""Cell-and-window helpers shared by the distribution metric classes.
+
+Each class aggregates the transactions once to cells, attaches store and category weights to the cells with window
+sums, then aggregates upward. ``first_in`` flags one row per distinct key combination so a coarser sum counts each
+combination once without a join back to the table. Flags are 1/0 integers, not booleans: SQL Server cannot select a
+predicate as a column.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import ibis
+from ibis import _
+
+if TYPE_CHECKING:
+    import ibis.expr.types as ir
+
+POINTS_SCALE = 100
+WEEK = "week"
+WEEK_COL = "__orsm_week__"
+SPEND = "__orsm_spend__"
+STORE_ACV = "__orsm_store_acv__"
+CATEGORY_STORE = "__orsm_category_store__"
+
+
+def unique(columns: list[str]) -> list[str]:
+    """Drops repeated column names, keeping first-seen order (a group column may also be the store or category)."""
+    return list(dict.fromkeys(columns))
+
+
+def weighted_cells(
+    table: ibis.Table,
+    keys: list[str],
+    store_col: str,
+    unit_spend_col: str,
+    category_cols: list[str],
+) -> ibis.Table:
+    """Aggregates ``table`` to one cell per ``keys`` value with its spend, its store's ACV and category spend.
+
+    Args:
+        table (ibis.Table): Transaction-level data.
+        keys (list[str]): Cell keys; must include ``store_col`` and ``category_cols``.
+        store_col (str): Store identifier column.
+        unit_spend_col (str): Spend column.
+        category_cols (list[str]): The category column, or empty when no category weighting is wanted.
+
+    Returns:
+        ibis.Table: ``keys`` plus ``SPEND``, ``STORE_ACV`` (the store's spend over the whole table) and, with a
+            category, ``CATEGORY_STORE`` (the store's spend in the cell's category). NULL stores and categories are
+            ordinary partition values.
+    """
+    # Float from the first sum: a DECIMAL spend would otherwise keep the engine's decimal scale through the ratios.
+    cells = table.group_by(keys).aggregate(**{SPEND: _[unit_spend_col].sum().cast("float64")})
+    weights = {STORE_ACV: cells[SPEND].sum().over(group_by=store_col)}
+    if len(category_cols) > 0:
+        weights[CATEGORY_STORE] = cells[SPEND].sum().over(group_by=[*category_cols, store_col])
+    return cells.mutate(**weights)
+
+
+def first_in(level_keys: list[str], partition: list[str], present: ir.BooleanValue) -> ir.IntegerValue:
+    """Flags one row per distinct ``partition`` value among rows unique on ``level_keys``, where ``present`` holds.
+
+    Args:
+        level_keys (list[str]): Columns the rows are unique on.
+        partition (list[str]): Columns whose distinct combinations should each be flagged once.
+        present (ir.BooleanValue): Extra condition a flagged row must meet (e.g. a non-NULL store); must depend
+            only on ``partition`` columns, since an arbitrary row of each partition is flagged.
+
+    Returns:
+        ir.IntegerValue: 1 on flagged rows, else 0; just ``present`` when ``partition`` already covers
+            ``level_keys``.
+    """
+    if set(level_keys) <= set(partition):
+        return present.ifelse(1, 0)
+    # Any row of the partition will do; ordering by a partition key gives the engine nothing to sort.
+    return ((ibis.row_number().over(group_by=partition, order_by=partition[0]) == 0) & present).ifelse(1, 0)
