@@ -1,0 +1,998 @@
+"""Tests for openretailscience.experimental.metrics.store_distribution."""
+
+import ibis
+import pandas as pd
+import pytest
+import sqlglot
+from pandas.testing import assert_frame_equal
+from sqlglot import exp
+
+from openretailscience.experimental.metrics.base import ACV_PER_MM
+from openretailscience.experimental.metrics.store_distribution import PER_THOUSAND, StoreDistributionMetrics
+from openretailscience.options import ColumnHelper, get_option
+
+cols = ColumnHelper()
+
+STORES_COL = get_option("column.agg.store_id")
+STORES_PCT_COL = ColumnHelper.join_options("column.agg.store_id", "column.suffix.percent")
+STORES_PCT_WITHIN_COL = f"{STORES_PCT_COL}_within"
+CATEGORY_COL = "category_0_name"
+NAN = float("nan")
+# Store ACV 10=300, 20=150, 30=130; whole-table ACV 580.
+TWO_BRAND_THREE_STORES = {
+    cols.store_id: [10, 10, 20, 30, 30],
+    cols.product_id: [501, 502, 501, 502, 503],
+    "brand_name": ["Heinz", "Kraft", "Heinz", "Kraft", "Heinz"],
+    cols.unit_spend: [200.0, 100.0, 150.0, 80.0, 50.0],
+}
+EDGE_COLS = [
+    STORES_COL,
+    STORES_PCT_COL,
+    "pct_acv",
+    "pct_cwd",
+    "avg_sales_per_store_selling",
+    "sales_per_mm_acv",
+    "sales_per_point_acv_distribution",
+    "added_sales_if_100pct_dist",
+    "sales_per_1k_category_sales",
+]
+
+
+def _select(result: pd.DataFrame, group_cols: list[str], metric_cols: list[str]) -> pd.DataFrame:
+    """Returns the group and metric columns of ``result`` sorted by group, NULL groups last."""
+    selected = result[[*group_cols, *metric_cols]]
+    if len(group_cols) > 0:
+        selected = selected.sort_values(group_cols)
+    return selected.reset_index(drop=True)
+
+
+@pytest.fixture
+def regional_products():
+    """Two products sold across a North and a South region."""
+    return pd.DataFrame(
+        {
+            cols.store_id: [10, 20, 30, 40, 10],
+            cols.product_id: [501, 501, 502, 502, 502],
+            "region": ["North", "North", "South", "South", "North"],
+            cols.unit_spend: [5.99, 3.49, 4.00, 6.00, 2.50],
+        },
+    )
+
+
+class TestStoreCounts:
+    """Store counts and the share of stores selling each group."""
+
+    @pytest.mark.parametrize(
+        ("frame", "group_col", "expected"),
+        [
+            (
+                {
+                    cols.store_id: [10, 20, 20, 30, 40],
+                    cols.product_id: [501, 501, 502, 502, 503],
+                    cols.unit_spend: [5.99, 3.49, 4.00, 6.00, 2.50],
+                },
+                cols.product_id,
+                {cols.product_id: [501, 502, 503], STORES_COL: [2, 2, 1], STORES_PCT_COL: [0.5, 0.5, 0.25]},
+            ),
+            (
+                {cols.store_id: [10, 20, 30, 40], cols.product_id: [501] * 4, cols.unit_spend: [5.99] * 4},
+                cols.product_id,
+                {cols.product_id: [501], STORES_COL: [4], STORES_PCT_COL: [1.0]},
+            ),
+            (
+                {cols.store_id: [10], cols.product_id: [501], cols.unit_spend: [5.99]},
+                cols.product_id,
+                {cols.product_id: [501], STORES_COL: [1], STORES_PCT_COL: [1.0]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 20, 30, 40, 10],
+                    cols.product_id: [501, 501, 502, 502, 502],
+                    "region": ["North", "North", "South", "South", "North"],
+                    cols.unit_spend: [5.99, 3.49, 4.00, 6.00, 2.50],
+                },
+                [cols.product_id, "region"],
+                {
+                    cols.product_id: [501, 502, 502],
+                    "region": ["North", "North", "South"],
+                    STORES_COL: [2, 1, 2],
+                    STORES_PCT_COL: [0.5, 0.25, 0.5],
+                },
+            ),
+            (
+                {
+                    cols.store_id: [10, 20, 30],
+                    "brand_name": ["Coca-Cola", "Coca-Cola", "Pepsi"],
+                    cols.unit_spend: [5.99, 3.49, 4.00],
+                },
+                "brand_name",
+                {"brand_name": ["Coca-Cola", "Pepsi"], STORES_COL: [2, 1], STORES_PCT_COL: [2 / 3, 1 / 3]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 20, 30, 10],
+                    "brand_name": ["Coca-Cola", "Coca-Cola", "Pepsi", "Pepsi"],
+                    "pack_size": ["330ml", "330ml", "500ml", "500ml"],
+                    cols.unit_spend: [1.50, 1.50, 2.00, 2.00],
+                },
+                ["brand_name", "pack_size"],
+                {
+                    "brand_name": ["Coca-Cola", "Pepsi"],
+                    "pack_size": ["330ml", "500ml"],
+                    STORES_COL: [2, 2],
+                    STORES_PCT_COL: [2 / 3, 2 / 3],
+                },
+            ),
+            (
+                {
+                    cols.store_id: [10, 10, 10, 20],
+                    cols.product_id: [501, 501, 501, 502],
+                    cols.unit_spend: [5.99, 3.49, 2.00, 6.00],
+                },
+                cols.product_id,
+                {cols.product_id: [501, 502], STORES_COL: [1, 1], STORES_PCT_COL: [0.5, 0.5]},
+            ),
+        ],
+        ids=[
+            "product_over_all_stores",
+            "product_in_every_store",
+            "single_store_dataset",
+            "extra_group_column_keeps_all_store_denominator",
+            "brand",
+            "brand_and_size",
+            "repeat_store_rows_counted_once",
+        ],
+    )
+    def test_counts_distinct_stores_over_all_stores(self, frame, group_col, expected):
+        """Each group counts its distinct stores, divided by every store in the data whatever the group columns."""
+        group_cols = [group_col] if isinstance(group_col, str) else group_col
+        result = StoreDistributionMetrics(pd.DataFrame(frame), group_col=group_col).df
+        assert_frame_equal(_select(result, group_cols, [STORES_COL, STORES_PCT_COL]), pd.DataFrame(expected))
+
+    @pytest.mark.parametrize("input_type", ["pandas", "ibis"])
+    def test_accepts_pandas_and_ibis(self, input_type):
+        """Pandas and ibis inputs give the same store shares."""
+        pdf = pd.DataFrame(
+            {
+                cols.store_id: [10, 20, 20, 30],
+                cols.product_id: [501, 501, 502, 502],
+                cols.unit_spend: [5.99, 3.49, 4.00, 6.00],
+            },
+        )
+        df = ibis.memtable(pdf) if input_type == "ibis" else pdf
+        result = StoreDistributionMetrics(df, group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], STORES_COL: [2, 2], STORES_PCT_COL: [2 / 3, 2 / 3]})
+        assert_frame_equal(_select(result, [cols.product_id], [STORES_COL, STORES_PCT_COL]), expected)
+
+
+class TestStoresWithin:
+    """Store share against the stores selling anything within a ``within_col`` value."""
+
+    def test_within_region_uses_region_store_count(self, regional_products):
+        """North has stores 10 and 20, South has 30 and 40."""
+        result = StoreDistributionMetrics(
+            regional_products,
+            group_col=[cols.product_id, "region"],
+            within_col="region",
+        ).df
+        expected = pd.DataFrame(
+            {
+                cols.product_id: [501, 502, 502],
+                "region": ["North", "North", "South"],
+                STORES_PCT_WITHIN_COL: [1.0, 0.5, 1.0],
+            },
+        )
+        assert_frame_equal(_select(result, [cols.product_id, "region"], [STORES_PCT_WITHIN_COL]), expected)
+
+    def test_null_within_value_is_kept_as_a_group(self):
+        """Rows with no region form their own within-group instead of being dropped."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [10, 20, 30, 30, 40],
+                cols.product_id: [501, 502, 501, 503, 503],
+                "region": ["North", "North", None, None, None],
+                cols.unit_spend: [5.99, 3.49, 4.00, 6.00, 2.50],
+            },
+        )
+        result = StoreDistributionMetrics(df, group_col=["region", cols.product_id], within_col="region").df
+        expected = pd.DataFrame(
+            {
+                "region": ["North", "North", None, None],
+                cols.product_id: [501, 502, 501, 503],
+                STORES_PCT_WITHIN_COL: [0.5, 0.5, 0.5, 1.0],
+            },
+        )
+        assert_frame_equal(_select(result, ["region", cols.product_id], [STORES_PCT_WITHIN_COL]), expected)
+
+
+class TestAcv:
+    """ACV of the selling stores, total ACV and % ACV weighted distribution."""
+
+    @pytest.mark.parametrize(
+        ("frame", "group_col", "expected"),
+        [
+            (
+                {
+                    cols.store_id: [101, 101, 102, 102, 103],
+                    cols.unit_spend: [400_000.0, 600_000.0, 300_000.0, 200_000.0, 500_000.0],
+                },
+                cols.store_id,
+                {cols.store_id: [101, 102, 103], "acv_selling": [1_000_000.0, 500_000.0, 500_000.0]},
+            ),
+            (
+                {
+                    cols.store_id: [101, 101, 102],
+                    "region": ["North", "North", "South"],
+                    cols.unit_spend: [1_000_000.0, 500_000.0, 2_000_000.0],
+                },
+                [cols.store_id, "region"],
+                {cols.store_id: [101, 102], "region": ["North", "South"], "acv_selling": [1_500_000.0, 2_000_000.0]},
+            ),
+            (
+                {cols.store_id: [101, 101, 102], cols.unit_spend: [1_000_000.0, None, 500_000.0]},
+                cols.store_id,
+                {cols.store_id: [101, 102], "acv_selling": [1_000_000.0, 500_000.0]},
+            ),
+        ],
+        ids=["by_store", "by_store_and_region", "null_spend_skipped"],
+    )
+    def test_acv_selling_by_store_attribute(self, frame, group_col, expected):
+        """Grouped by a store attribute, the selling ACV is that store set's spend."""
+        group_cols = [group_col] if isinstance(group_col, str) else group_col
+        result = StoreDistributionMetrics(pd.DataFrame(frame), group_col=group_col).df
+        assert_frame_equal(_select(result, group_cols, ["acv_selling"]), pd.DataFrame(expected))
+
+    def test_total_acv_is_all_spend(self):
+        """Total ACV sums every row's spend."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 101, 102, 102, 103],
+                cols.unit_spend: [500_000.0, 750_000.0, 300_000.0, 600_000.0, 350_000.0],
+            },
+        )
+        result = StoreDistributionMetrics(df).df
+        assert_frame_equal(result[["total_acv"]], pd.DataFrame({"total_acv": [2_500_000.0]}))
+
+    @pytest.mark.parametrize(
+        ("frame", "group_col", "expected"),
+        [
+            (
+                {
+                    cols.store_id: [10, 10, 10, 20, 20, 30, 30],
+                    cols.product_id: [501, 502, 503, 501, 503, 502, 503],
+                    cols.unit_spend: [4.99, 3.49, 2.00, 5.99, 1.50, 6.00, 3.00],
+                },
+                cols.product_id,
+                {cols.product_id: [501, 502, 503], "pct_acv": [(10.48 + 7.49) / 26.97, (10.48 + 9.00) / 26.97, 1.0]},
+            ),
+            (
+                {cols.store_id: [10, 20, 30], cols.product_id: [501, 501, 501], cols.unit_spend: [12.0, 8.0, 5.0]},
+                cols.product_id,
+                {cols.product_id: [501], "pct_acv": [1.0]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 10, 20, 30],
+                    "brand_name": ["Coca-Cola", "Coca-Cola", "Coca-Cola", "Pepsi"],
+                    cols.product_id: [501, 502, 501, 601],
+                    cols.unit_spend: [6.0, 4.0, 8.0, 5.0],
+                },
+                "brand_name",
+                {"brand_name": ["Coca-Cola", "Pepsi"], "pct_acv": [18.0 / 23.0, 5.0 / 23.0]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 20, 10, 20],
+                    CATEGORY_COL: ["Beverages", "Beverages", "Snacks", "Snacks"],
+                    cols.product_id: [501, 501, 601, 601],
+                    cols.unit_spend: [6.0, 4.0, 6.0, 4.0],
+                },
+                [cols.product_id, CATEGORY_COL],
+                {cols.product_id: [501, 601], CATEGORY_COL: ["Beverages", "Snacks"], "pct_acv": [1.0, 1.0]},
+            ),
+        ],
+        ids=["three_stores", "every_store", "brand", "product_and_category"],
+    )
+    def test_pct_acv(self, frame, group_col, expected):
+        """% ACV is the selling stores' total spend over all stores' total spend."""
+        group_cols = [group_col] if isinstance(group_col, str) else group_col
+        result = StoreDistributionMetrics(pd.DataFrame(frame), group_col=group_col).df
+        assert_frame_equal(_select(result, group_cols, ["pct_acv"]), pd.DataFrame(expected))
+
+
+class TestPctCwd:
+    """% category weighted distribution."""
+
+    @pytest.mark.parametrize(
+        ("frame", "expected"),
+        [
+            (
+                {
+                    cols.store_id: [10, 10, 10, 20, 20, 30, 30],
+                    cols.product_id: [501, 502, 601, 501, 601, 502, 601],
+                    CATEGORY_COL: ["Beverages", "Beverages", "Snacks", "Beverages", "Snacks", "Beverages", "Snacks"],
+                    cols.unit_spend: [8.0, 4.0, 5.0, 12.0, 3.0, 6.0, 7.0],
+                },
+                {cols.product_id: [501, 502, 601], "pct_cwd": [24.0 / 30.0, 18.0 / 30.0, 1.0]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 20, 30],
+                    cols.product_id: [501, 501, 501],
+                    CATEGORY_COL: ["Dairy", "Dairy", "Dairy"],
+                    cols.unit_spend: [10.0, 6.0, 4.0],
+                },
+                {cols.product_id: [501], "pct_cwd": [1.0]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 20, 10, 20],
+                    cols.product_id: [501, 501, 601, 601],
+                    CATEGORY_COL: ["Beverages", "Beverages", "Snacks", "Snacks"],
+                    cols.unit_spend: [8.0, 2.0, 1.0, 9.0],
+                },
+                {cols.product_id: [501, 601], "pct_cwd": [1.0, 1.0]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    cols.product_id: [501, 501],
+                    CATEGORY_COL: ["Beverages", "Beverages"],
+                    cols.unit_spend: [0.0, 0.0],
+                },
+                {cols.product_id: [501], "pct_cwd": [float("nan")]},
+            ),
+        ],
+        ids=["two_categories", "every_store", "own_category_each", "zero_category_sales"],
+    )
+    def test_pct_cwd(self, frame, expected):
+        """% CWD is the selling stores' category spend over the category's total spend."""
+        result = StoreDistributionMetrics(pd.DataFrame(frame), group_col=cols.product_id, category_col=CATEGORY_COL).df
+        assert_frame_equal(_select(result, [cols.product_id], ["pct_cwd"]), pd.DataFrame(expected))
+
+
+@pytest.fixture
+def two_brand_three_stores():
+    """Two brands across three stores."""
+    return pd.DataFrame(TWO_BRAND_THREE_STORES)
+
+
+@pytest.fixture
+def snack_brands():
+    """Snacks brands in three stores plus one Beverages row in store 20."""
+    return pd.DataFrame(
+        {
+            cols.store_id: [10, 10, 20, 20, 30],
+            cols.product_id: [501, 502, 501, 503, 502],
+            "brand_name": ["Walkers", "Pringles", "Walkers", "Tropicana", "Pringles"],
+            CATEGORY_COL: ["Snacks", "Snacks", "Snacks", "Beverages", "Snacks"],
+            cols.unit_spend: [120.0, 80.0, 90.0, 200.0, 60.0],
+        },
+    )
+
+
+@pytest.fixture
+def null_store_rows():
+    """Rows with no store, a NULL brand and a NULL category alongside ordinary rows."""
+    return pd.DataFrame(
+        {
+            cols.store_id: [10, 10, 20, None, None, 30, 20, None],
+            cols.product_id: [501, 502, 501, 501, 503, 502, 504, 504],
+            "brand_name": ["Heinz", "Kraft", "Heinz", "Heinz", None, "Kraft", None, None],
+            CATEGORY_COL: ["Sauces", "Sauces", "Sauces", "Sauces", "Snacks", None, "Snacks", "Snacks"],
+            cols.unit_spend: [12.0, 8.0, 6.0, 4.0, 5.0, 10.0, 3.0, 2.0],
+        },
+    )
+
+
+class TestVelocity:
+    """Sales normalised by stores, ACV and distribution."""
+
+    @pytest.mark.parametrize(
+        ("store_ids", "unit_spend", "expected_value"),
+        [
+            ([10, 10, 20, 30], [150.0, 200.0, 100.0, 75.0], 525.0 / 3),
+            ([10, 10, 10], [100.0, 50.0, 25.0], 175.0),
+        ],
+        ids=["distinct_stores", "single_store_equals_total"],
+    )
+    def test_avg_sales_per_store_selling_ungrouped(self, store_ids, unit_spend, expected_value):
+        """Total sales are divided by the distinct stores selling."""
+        df = pd.DataFrame({cols.store_id: store_ids, cols.unit_spend: unit_spend})
+        result = StoreDistributionMetrics(df).df
+        expected = pd.DataFrame({"avg_sales_per_store_selling": [expected_value]})
+        assert_frame_equal(result[["avg_sales_per_store_selling"]], expected)
+
+    @pytest.mark.parametrize("input_type", ["pandas", "ibis"])
+    def test_avg_sales_per_store_selling_by_brand(self, input_type):
+        """Each brand divides its sales by its own selling-store count."""
+        pdf = pd.DataFrame(
+            {
+                "brand_name": ["Heinz", "Heinz", "Heinz", "Kraft", "Kraft"],
+                cols.store_id: [10, 10, 20, 30, 30],
+                cols.unit_spend: [150.0, 200.0, 100.0, 75.0, 50.0],
+            },
+        )
+        df = ibis.memtable(pdf) if input_type == "ibis" else pdf
+        result = StoreDistributionMetrics(df, group_col="brand_name").df
+        expected = pd.DataFrame({"brand_name": ["Heinz", "Kraft"], "avg_sales_per_store_selling": [225.0, 125.0]})
+        assert_frame_equal(_select(result, ["brand_name"], ["avg_sales_per_store_selling"]), expected)
+
+    @pytest.mark.parametrize(
+        ("frame", "group_col", "expected"),
+        [
+            (TWO_BRAND_THREE_STORES, None, {"sales_per_mm_acv": [580.0 / (580.0 / ACV_PER_MM)]}),
+            (
+                TWO_BRAND_THREE_STORES,
+                "brand_name",
+                {
+                    "brand_name": ["Heinz", "Kraft"],
+                    "sales_per_mm_acv": [400.0 / (580.0 / ACV_PER_MM), 180.0 / (580.0 / ACV_PER_MM)],
+                },
+            ),
+            (
+                {cols.store_id: [10, 10], cols.product_id: [501, 502], cols.unit_spend: [40.0, 60.0]},
+                None,
+                {"sales_per_mm_acv": [100.0 / (100.0 / ACV_PER_MM)]},
+            ),
+        ],
+        ids=["ungrouped", "by_brand", "single_store"],
+    )
+    def test_sales_per_mm_acv_uses_whole_table_acv(self, frame, group_col, expected):
+        """Each group's sales are divided by the ACV of the whole table, in millions."""
+        group_cols = [group_col] if group_col is not None else []
+        result = StoreDistributionMetrics(pd.DataFrame(frame), group_col=group_col).df
+        assert_frame_equal(_select(result, group_cols, ["sales_per_mm_acv"]), pd.DataFrame(expected))
+
+    @pytest.mark.parametrize(
+        ("group_col", "expected"),
+        [
+            (None, {"sales_per_point_acv_distribution": [580.0 / 100.0], "added_sales_if_100pct_dist": [0.0]}),
+            (
+                "brand_name",
+                {
+                    "brand_name": ["Heinz", "Kraft"],
+                    "sales_per_point_acv_distribution": [400.0 / 100.0, 180.0 / (430.0 / 580.0 * 100)],
+                    "added_sales_if_100pct_dist": [0.0, (180.0 / (430.0 / 580.0)) * (1 - 430.0 / 580.0)],
+                },
+            ),
+        ],
+        ids=["ungrouped", "by_brand"],
+    )
+    def test_sales_per_point_and_added_sales(self, two_brand_three_stores, group_col, expected):
+        """Sales per point of % ACV, and the sales the group would add at full distribution."""
+        group_cols = [group_col] if group_col is not None else []
+        result = StoreDistributionMetrics(two_brand_three_stores, group_col=group_col).df
+        assert_frame_equal(
+            _select(result, group_cols, ["sales_per_point_acv_distribution", "added_sales_if_100pct_dist"]),
+            pd.DataFrame(expected),
+        )
+
+    def test_added_sales_with_a_gap_per_brand(self):
+        """Each brand's added sales use its own % ACV gap."""
+        df = pd.DataFrame(
+            {
+                "brand_name": ["Heinz", "Kraft", "Heinz", "Kraft", "Branston", "Branston"],
+                cols.store_id: [10, 10, 20, 30, 30, 40],
+                cols.unit_spend: [200.0, 100.0, 150.0, 80.0, 50.0, 70.0],
+            },
+        )
+        total_acv = 300.0 + 150.0 + 130.0 + 70.0
+        pct_branston = (130.0 + 70.0) / total_acv
+        pct_heinz = (300.0 + 150.0) / total_acv
+        pct_kraft = (300.0 + 130.0) / total_acv
+        result = StoreDistributionMetrics(df, group_col="brand_name").df
+        expected = pd.DataFrame(
+            {
+                "brand_name": ["Branston", "Heinz", "Kraft"],
+                "added_sales_if_100pct_dist": [
+                    (120.0 / pct_branston) * (1 - pct_branston),
+                    (350.0 / pct_heinz) * (1 - pct_heinz),
+                    (180.0 / pct_kraft) * (1 - pct_kraft),
+                ],
+            },
+        )
+        assert_frame_equal(_select(result, ["brand_name"], ["added_sales_if_100pct_dist"]), expected)
+
+    def test_cwd_sales_per_point_is_filter_then_acv(self, snack_brands):
+        """Sales per point of distribution on the category alone: filter to it, then read the ACV column."""
+        snacks = snack_brands[snack_brands[CATEGORY_COL] == "Snacks"]
+        result = StoreDistributionMetrics(snacks, group_col="brand_name").df
+        expected = pd.DataFrame(
+            {
+                "brand_name": ["Pringles", "Walkers"],
+                "sales_per_point_acv_distribution": [140.0 / (260.0 / 350.0 * 100), 210.0 / (290.0 / 350.0 * 100)],
+            },
+        )
+        assert_frame_equal(_select(result, ["brand_name"], ["sales_per_point_acv_distribution"]), expected)
+
+
+class TestSalesPerThousandCategorySales:
+    """Sales per 1,000 of category sales in the stores selling the group."""
+
+    def test_by_brand_uses_selling_store_category_sales(self):
+        """Snacks sales in stores 10 and 20 are 145; in stores 10 and 30 they are 80."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [10, 10, 10, 20, 20, 30],
+                cols.product_id: [501, 502, 601, 501, 502, 601],
+                "brand_name": ["Walkers", "Pringles", "Tropicana", "Walkers", "Pringles", "Tropicana"],
+                CATEGORY_COL: ["Snacks", "Snacks", "Beverages", "Snacks", "Snacks", "Beverages"],
+                cols.unit_spend: [50.0, 30.0, 200.0, 40.0, 25.0, 150.0],
+            },
+        )
+        result = StoreDistributionMetrics(
+            df,
+            group_col="brand_name",
+            category_col=CATEGORY_COL,
+            category_value="Snacks",
+        ).df
+        expected = pd.DataFrame(
+            {
+                "brand_name": ["Pringles", "Tropicana", "Walkers"],
+                "sales_per_1k_category_sales": [
+                    55.0 / (145.0 / PER_THOUSAND),
+                    350.0 / (80.0 / PER_THOUSAND),
+                    90.0 / (145.0 / PER_THOUSAND),
+                ],
+            },
+        )
+        assert_frame_equal(_select(result, ["brand_name"], ["sales_per_1k_category_sales"]), expected)
+
+    @pytest.mark.parametrize(
+        ("frame", "group_col", "expected"),
+        [
+            (
+                {
+                    cols.store_id: [10, 10, 20],
+                    CATEGORY_COL: ["Snacks", "Snacks", "Snacks"],
+                    cols.unit_spend: [50.0, 30.0, 40.0],
+                },
+                None,
+                {"sales_per_1k_category_sales": [120.0 / (120.0 / PER_THOUSAND)]},
+            ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    "brand_name": ["Tropicana", "Tropicana"],
+                    CATEGORY_COL: ["Beverages", "Beverages"],
+                    cols.unit_spend: [200.0, 150.0],
+                },
+                "brand_name",
+                {"brand_name": ["Tropicana"], "sales_per_1k_category_sales": [NAN]},
+            ),
+        ],
+        ids=["ungrouped_uses_total_category_sales", "no_category_sales_in_selling_stores"],
+    )
+    def test_denominator_edges(self, frame, group_col, expected):
+        """Ungrouped, every store sells; a group whose stores have no category sales is NaN."""
+        group_cols = [group_col] if group_col is not None else []
+        result = StoreDistributionMetrics(
+            pd.DataFrame(frame),
+            group_col=group_col,
+            category_col=CATEGORY_COL,
+            category_value="Snacks",
+        ).df
+        assert_frame_equal(_select(result, group_cols, ["sales_per_1k_category_sales"]), pd.DataFrame(expected))
+
+
+class TestNullsOverlapsAndZeroDenominators:
+    """NULL stores, groups that overlap the category or store column, and zero denominators.
+
+    A group whose only stores are NULL has a row, with NaN for the store-based ratios.
+    """
+
+    @pytest.mark.parametrize(
+        ("group_col", "expected"),
+        [
+            (
+                "brand_name",
+                {
+                    "brand_name": ["Heinz", "Kraft", None],
+                    STORES_COL: [2, 2, 1],
+                    STORES_PCT_COL: [2 / 3, 2 / 3, 1 / 3],
+                    "pct_acv": [0.58, 0.6, 0.18],
+                    "pct_cwd": [1.0, 0.75, 1.0],
+                    "avg_sales_per_store_selling": [11.0, 9.0, 10.0],
+                    "sales_per_mm_acv": [440_000.0, 360_000.0, 200_000.0],
+                    "sales_per_point_acv_distribution": [0.37931034482758624, 0.3, 0.5555555555555556],
+                    "added_sales_if_100pct_dist": [15.931034482758625, 12.0, 45.55555555555556],
+                    "sales_per_1k_category_sales": [846.1538461538462, 900.0, 1666.6666666666667],
+                },
+            ),
+            (
+                cols.product_id,
+                {
+                    cols.product_id: [501, 502, 503, 504],
+                    STORES_COL: [2, 2, 0, 1],
+                    STORES_PCT_COL: [2 / 3, 2 / 3, 0.0, 1 / 3],
+                    "pct_acv": [0.58, 0.6, NAN, 0.18],
+                    "pct_cwd": [1.0, 0.75, 0.7, 1.0],
+                    "avg_sales_per_store_selling": [11.0, 9.0, NAN, 5.0],
+                    "sales_per_mm_acv": [440_000.0, 360_000.0, 100_000.0, 100_000.0],
+                    "sales_per_point_acv_distribution": [0.37931034482758624, 0.3, NAN, 0.2777777777777778],
+                    "added_sales_if_100pct_dist": [15.931034482758625, 12.0, NAN, 22.77777777777778],
+                    "sales_per_1k_category_sales": [846.1538461538462, 900.0, NAN, 833.3333333333334],
+                },
+            ),
+        ],
+        ids=["by_brand", "by_product"],
+    )
+    def test_null_store_rows(self, null_store_rows, group_col, expected):
+        """NULL stores leave ACV numerators and store counts but count as a store for % CWD."""
+        result = StoreDistributionMetrics(
+            null_store_rows,
+            group_col=group_col,
+            category_col=CATEGORY_COL,
+            category_value="Sauces",
+        ).df
+        assert_frame_equal(_select(result, [group_col], EDGE_COLS), pd.DataFrame(expected))
+
+    @pytest.mark.parametrize(
+        ("group_col", "expected"),
+        [
+            (
+                CATEGORY_COL,
+                {
+                    CATEGORY_COL: ["Sauces", "Snacks", None],
+                    STORES_COL: [2, 1, 1],
+                    STORES_PCT_COL: [2 / 3, 1 / 3, 1 / 3],
+                    "pct_acv": [0.58, 0.18, 0.2],
+                    "pct_cwd": [1.0, 1.0, 1.0],
+                    "avg_sales_per_store_selling": [15.0, 10.0, 10.0],
+                    "sales_per_mm_acv": [600_000.0, 200_000.0, 200_000.0],
+                    "sales_per_point_acv_distribution": [0.5172413793103449, 0.5555555555555556, 0.5],
+                    "added_sales_if_100pct_dist": [21.724137931034484, 45.55555555555556, 40.0],
+                    "sales_per_1k_category_sales": [1153.8461538461538, 1666.6666666666667, NAN],
+                },
+            ),
+            (
+                ["brand_name", CATEGORY_COL],
+                {
+                    "brand_name": ["Heinz", "Kraft", "Kraft", None],
+                    CATEGORY_COL: ["Sauces", "Sauces", None, "Snacks"],
+                    STORES_COL: [2, 1, 1, 1],
+                    STORES_PCT_COL: [2 / 3, 1 / 3, 1 / 3, 1 / 3],
+                    "pct_acv": [0.58, 0.4, 0.2, 0.18],
+                    "pct_cwd": [1.0, 2 / 3, 1.0, 1.0],
+                    "avg_sales_per_store_selling": [11.0, 8.0, 10.0, 10.0],
+                    "sales_per_mm_acv": [440_000.0, 160_000.0, 200_000.0, 200_000.0],
+                    "sales_per_point_acv_distribution": [0.37931034482758624, 0.2, 0.5, 0.5555555555555556],
+                    "added_sales_if_100pct_dist": [15.931034482758625, 12.0, 40.0, 45.55555555555556],
+                    "sales_per_1k_category_sales": [846.1538461538462, 400.0, NAN, 1666.6666666666667],
+                },
+            ),
+            (
+                cols.store_id,
+                {
+                    cols.store_id: [10.0, 20.0, 30.0, NAN],
+                    STORES_COL: [1, 1, 1, 0],
+                    STORES_PCT_COL: [1 / 3, 1 / 3, 1 / 3, 0.0],
+                    "pct_acv": [0.4, 0.18, 0.2, NAN],
+                    "pct_cwd": [2 / 3, 0.225, 1.0, 0.275],
+                    "avg_sales_per_store_selling": [20.0, 9.0, 10.0, NAN],
+                    "sales_per_mm_acv": [400_000.0, 180_000.0, 200_000.0, 220_000.0],
+                    "sales_per_point_acv_distribution": [0.5, 0.5, 0.5, NAN],
+                    "added_sales_if_100pct_dist": [30.0, 41.0, 40.0, NAN],
+                    "sales_per_1k_category_sales": [1000.0, 1500.0, NAN, NAN],
+                },
+            ),
+        ],
+        ids=["category", "brand_and_category", "store"],
+    )
+    def test_group_overlaps_category_or_store(self, null_store_rows, group_col, expected):
+        """A group column may be the category column or the store column itself."""
+        group_cols = [group_col] if isinstance(group_col, str) else group_col
+        result = StoreDistributionMetrics(
+            null_store_rows,
+            group_col=group_col,
+            category_col=CATEGORY_COL,
+            category_value="Sauces",
+        ).df
+        assert_frame_equal(_select(result, group_cols, EDGE_COLS), pd.DataFrame(expected))
+
+    @pytest.mark.parametrize(
+        ("store_ids", "unit_spend", "expected"),
+        [
+            (
+                [10, 20, None],
+                [0.0, 0.0, 0.0],
+                {
+                    "brand_name": ["Branston", "Heinz", "Kraft"],
+                    STORES_COL: [0, 1, 1],
+                    STORES_PCT_COL: [0.0, 0.5, 0.5],
+                    "pct_acv": [NAN, NAN, NAN],
+                    "pct_cwd": [NAN, NAN, NAN],
+                    "avg_sales_per_store_selling": [NAN, 0.0, 0.0],
+                    "sales_per_mm_acv": [NAN, NAN, NAN],
+                    "sales_per_point_acv_distribution": [NAN, NAN, NAN],
+                    "added_sales_if_100pct_dist": [NAN, NAN, NAN],
+                    "sales_per_1k_category_sales": [NAN, NAN, NAN],
+                },
+            ),
+            (
+                [None, None, None],
+                [5.0, 7.0, 3.0],
+                {
+                    "brand_name": ["Branston", "Heinz", "Kraft"],
+                    STORES_COL: [0, 0, 0],
+                    STORES_PCT_COL: [NAN, NAN, NAN],
+                    "pct_acv": [NAN, NAN, NAN],
+                    "pct_cwd": [1.0, 1.0, 1.0],
+                    "avg_sales_per_store_selling": [NAN, NAN, NAN],
+                    "sales_per_mm_acv": [3 / 15 * ACV_PER_MM, 5 / 15 * ACV_PER_MM, 7 / 15 * ACV_PER_MM],
+                    "sales_per_point_acv_distribution": [NAN, NAN, NAN],
+                    "added_sales_if_100pct_dist": [NAN, NAN, NAN],
+                    "sales_per_1k_category_sales": [NAN, NAN, NAN],
+                },
+            ),
+        ],
+        ids=["zero_spend", "no_store_ids"],
+    )
+    def test_zero_and_null_denominators(self, store_ids, unit_spend, expected):
+        """Zero spend or no known store gives NaN rather than a division error."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: pd.Series(store_ids, dtype="float64"),
+                "brand_name": ["Heinz", "Kraft", "Branston"],
+                CATEGORY_COL: ["Sauces", "Sauces", "Pickles"],
+                cols.unit_spend: unit_spend,
+            },
+        )
+        result = StoreDistributionMetrics(
+            df,
+            group_col="brand_name",
+            category_col=CATEGORY_COL,
+            category_value="Sauces",
+        ).df
+        assert_frame_equal(_select(result, ["brand_name"], EDGE_COLS), pd.DataFrame(expected))
+
+
+class TestShape:
+    """Output columns, empty input and the one-read guarantee."""
+
+    @pytest.mark.parametrize(
+        ("kwargs", "expected_columns"),
+        [
+            (
+                {"group_col": "brand_name"},
+                [
+                    "brand_name",
+                    "sales",
+                    STORES_COL,
+                    STORES_PCT_COL,
+                    "acv_selling",
+                    "total_acv",
+                    "pct_acv",
+                    "avg_sales_per_store_selling",
+                    "sales_per_mm_acv",
+                    "sales_per_point_acv_distribution",
+                    "added_sales_if_100pct_dist",
+                ],
+            ),
+            (
+                {
+                    "group_col": ["brand_name", cols.product_id],
+                    "category_col": CATEGORY_COL,
+                    "category_value": "Sauces",
+                    "within_col": "brand_name",
+                },
+                [
+                    "brand_name",
+                    cols.product_id,
+                    "sales",
+                    STORES_COL,
+                    STORES_PCT_COL,
+                    STORES_PCT_WITHIN_COL,
+                    "acv_selling",
+                    "total_acv",
+                    "pct_acv",
+                    "pct_cwd",
+                    "avg_sales_per_store_selling",
+                    "sales_per_mm_acv",
+                    "sales_per_point_acv_distribution",
+                    "added_sales_if_100pct_dist",
+                    "sales_per_1k_category_sales",
+                ],
+            ),
+        ],
+        ids=["minimum", "every_option"],
+    )
+    def test_columns_follow_arguments(self, null_store_rows, kwargs, expected_columns):
+        """Category and within columns appear only when their arguments are given."""
+        assert list(StoreDistributionMetrics(null_store_rows, **kwargs).table.columns) == expected_columns
+
+    def test_empty_grouped_input_gives_no_rows(self):
+        """An empty table grouped by product gives an empty frame with every column typed."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: pd.Series([], dtype="int64"),
+                cols.product_id: pd.Series([], dtype="int64"),
+                cols.unit_spend: pd.Series([], dtype="float64"),
+            },
+        )
+        result = StoreDistributionMetrics(df, group_col=cols.product_id).df
+        expected = pd.DataFrame(
+            {
+                cols.product_id: pd.Series([], dtype="int64"),
+                "sales": pd.Series([], dtype="float64"),
+                STORES_COL: pd.Series([], dtype="int64"),
+                STORES_PCT_COL: pd.Series([], dtype="float64"),
+                "acv_selling": pd.Series([], dtype="float64"),
+                "total_acv": pd.Series([], dtype="float64"),
+                "pct_acv": pd.Series([], dtype="float64"),
+                "avg_sales_per_store_selling": pd.Series([], dtype="float64"),
+                "sales_per_mm_acv": pd.Series([], dtype="float64"),
+                "sales_per_point_acv_distribution": pd.Series([], dtype="float64"),
+                "added_sales_if_100pct_dist": pd.Series([], dtype="float64"),
+            },
+        )
+        assert_frame_equal(result, expected)
+
+    def test_empty_ungrouped_input_gives_one_nan_row(self):
+        """An empty table without a group gives one row: no stores and NaN for every ratio."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: pd.Series([], dtype="int64"),
+                CATEGORY_COL: pd.Series([], dtype="object"),
+                cols.unit_spend: pd.Series([], dtype="float64"),
+            },
+        )
+        result = StoreDistributionMetrics(df, category_col=CATEGORY_COL, category_value="Snacks").df
+        expected = pd.DataFrame(
+            {
+                "sales": [NAN],
+                STORES_COL: [0],
+                STORES_PCT_COL: [NAN],
+                "acv_selling": [NAN],
+                "total_acv": [NAN],
+                "pct_acv": [NAN],
+                "pct_cwd": [NAN],
+                "avg_sales_per_store_selling": [NAN],
+                "sales_per_mm_acv": [NAN],
+                "sales_per_point_acv_distribution": [NAN],
+                "added_sales_if_100pct_dist": [NAN],
+                "sales_per_1k_category_sales": [NAN],
+            },
+        )
+        assert_frame_equal(result, expected)
+
+    def test_reads_the_table_once(self, null_store_rows, count_table_reads):
+        """Every optional argument supplied, the query still reads the transactions once."""
+        metric = StoreDistributionMetrics(
+            null_store_rows,
+            group_col=["brand_name", cols.product_id],
+            category_col=CATEGORY_COL,
+            category_value="Sauces",
+            within_col="brand_name",
+        )
+        assert count_table_reads(metric.table) == 1
+
+    def test_sql_server_select_has_no_boolean_columns(self, null_store_rows, distribution_boolean_select_aliases):
+        """SQL Server has no boolean select-list values, so no flag may be a bare predicate."""
+        metric = StoreDistributionMetrics(
+            null_store_rows,
+            group_col=["brand_name", cols.product_id],
+            category_col=CATEGORY_COL,
+            category_value="Sauces",
+            within_col="brand_name",
+        )
+        assert distribution_boolean_select_aliases(metric.table) == []
+
+    @pytest.mark.parametrize("share_col", [STORES_PCT_COL, STORES_PCT_WITHIN_COL])
+    def test_store_shares_divide_as_floats_on_snowflake(self, null_store_rows, share_col):
+        """Snowflake divides two integers to 6 decimal places, so the store count is cast to a float first."""
+        metric = StoreDistributionMetrics(null_store_rows, group_col="brand_name", within_col="brand_name")
+        tree = sqlglot.parse_one(ibis.to_sql(metric.table, dialect="snowflake"), read="snowflake")
+        share = next(alias.this for alias in tree.find_all(exp.Alias) if alias.alias == share_col)
+        assert [cast.to.sql(dialect="snowflake") for cast in share.left.find_all(exp.Cast)] == ["DOUBLE"]
+
+    @pytest.mark.parametrize("spend_type", ["float64", "int64", "decimal(38, 2)"])
+    def test_ratios_are_float_for_any_spend_type(self, two_brand_three_stores, spend_type):
+        """Integer and decimal spend give the same float results as float spend."""
+        table = ibis.memtable(two_brand_three_stores).cast({cols.unit_spend: spend_type})
+        result = StoreDistributionMetrics(table, group_col="brand_name").df
+        pct_kraft = 430.0 / 580.0
+        expected = pd.DataFrame(
+            {
+                "brand_name": ["Heinz", "Kraft"],
+                "sales": [400.0, 180.0],
+                STORES_COL: [3, 2],
+                STORES_PCT_COL: [1.0, 2 / 3],
+                "acv_selling": [580.0, 430.0],
+                "total_acv": [580.0, 580.0],
+                "pct_acv": [1.0, pct_kraft],
+                "avg_sales_per_store_selling": [400.0 / 3, 90.0],
+                "sales_per_mm_acv": [400.0 / 580.0 * ACV_PER_MM, 180.0 / 580.0 * ACV_PER_MM],
+                "sales_per_point_acv_distribution": [4.0, 180.0 / (pct_kraft * 100)],
+                "added_sales_if_100pct_dist": [0.0, (180.0 / pct_kraft) * (1 - pct_kraft)],
+            },
+        )
+        assert_frame_equal(_select(result, ["brand_name"], list(expected.columns[1:])), expected)
+
+
+class TestValidation:
+    """Input validation at the class boundary."""
+
+    @pytest.mark.parametrize(
+        ("frame", "kwargs", "error", "match"),
+        [
+            (
+                {cols.product_id: [501, 502], cols.unit_spend: [5.99, 3.49]},
+                {},
+                ValueError,
+                "Input data is missing required columns",
+            ),
+            (
+                {cols.store_id: [10, 20], cols.product_id: [501, 502]},
+                {},
+                ValueError,
+                "Input data is missing required columns",
+            ),
+            (
+                {cols.store_id: [10, 20], cols.unit_spend: [100.0, 200.0]},
+                {"group_col": cols.product_id},
+                ValueError,
+                "group_col references columns not present in the data",
+            ),
+            (
+                {cols.store_id: [10, 20], cols.unit_spend: [100.0, 200.0]},
+                {"category_col": CATEGORY_COL},
+                ValueError,
+                "category_col references columns not present in the data",
+            ),
+            (
+                {cols.store_id: [10, 20], "region": ["North", "South"], cols.unit_spend: [100.0, 200.0]},
+                {"within_col": "region"},
+                ValueError,
+                "within_col must be one of the group_col columns",
+            ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    cols.product_id: [501, 502],
+                    "region": ["North", "South"],
+                    cols.unit_spend: [100.0, 200.0],
+                },
+                {"group_col": cols.product_id, "within_col": "region"},
+                ValueError,
+                "within_col must be one of the group_col columns",
+            ),
+            (
+                {cols.store_id: [10, 20], CATEGORY_COL: ["Snacks", "Sauces"], cols.unit_spend: [100.0, 200.0]},
+                {"category_value": "Snacks"},
+                ValueError,
+                "category_value requires category_col",
+            ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    CATEGORY_COL: ["Snacks", "Sauces"],
+                    "region": ["North", "South"],
+                    cols.unit_spend: [100.0, 200.0],
+                },
+                {"category_col": [CATEGORY_COL, "region"], "category_value": "Snacks"},
+                TypeError,
+                "category_col must be a single column name",
+            ),
+        ],
+        ids=[
+            "missing_store_id",
+            "missing_unit_spend",
+            "missing_group_col",
+            "missing_category_col",
+            "within_without_group",
+            "within_outside_group",
+            "category_value_without_category_col",
+            "category_col_list",
+        ],
+    )
+    def test_invalid_input_raises(self, frame, kwargs, error, match):
+        """Missing columns and misused group_col, within_col, category_col or category_value raise."""
+        with pytest.raises(error, match=match):
+            StoreDistributionMetrics(pd.DataFrame(frame), **kwargs)
+
+    def test_non_table_input_raises(self):
+        """A plain dict is rejected."""
+        with pytest.raises(TypeError, match="pandas DataFrame or an Ibis Table"):
+            StoreDistributionMetrics({cols.store_id: [10], cols.unit_spend: [5.99]})

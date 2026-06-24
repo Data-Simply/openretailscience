@@ -99,6 +99,8 @@ nav:
               - Styling Helpers: api/plots/styles/styling_helpers.md
       - Experimental:
           - Metrics:
+              - Sales: api/experimental/metrics/sales.md
+              - Baseline and Promotion: api/experimental/metrics/baseline.md
               - Distribution: api/experimental/metrics/distribution.md
           - CLV: api/experimental/clv.md
       - Utils:

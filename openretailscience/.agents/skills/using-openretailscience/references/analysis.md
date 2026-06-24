@@ -210,8 +210,57 @@ from openretailscience.utils.label import label_by_condition
   label each `label_col` group (default customer) by whether its items meet a condition. Returns only
   `label_col` and `return_col` (one row per group); join back for other columns.
 
-## Experimental (`openretailscience.experimental`)
+## Experimental metrics (`openretailscience.experimental.metrics`)
 
-Flagged experimental — APIs may change. `experimental.metrics.base.ratio_metric(...)`,
-and the distribution metrics `experimental.metrics.distribution.acv.Acv` /
-`experimental.metrics.distribution.pct_of_stores.PctOfStores` (`stores_pct` is 0-100, not a fraction).
+Flagged experimental: APIs may change. Six classes; each reads the transactions table once and returns a family of
+metrics as columns, one row per group, so take every column you need from one call instead of one call per metric.
+
+```python
+from openretailscience.experimental.metrics.baseline_metrics import BaselineMetrics
+from openretailscience.experimental.metrics.item_distribution import ItemDistributionMetrics
+from openretailscience.experimental.metrics.promo_decomposition import PromoDecomposition
+from openretailscience.experimental.metrics.sales_metrics import SalesMetrics
+from openretailscience.experimental.metrics.store_distribution import StoreDistributionMetrics
+from openretailscience.experimental.metrics.weekly_distribution import WeeklyDistributionMetrics
+```
+
+Shared: `group_col` (str or list; None = one total row; NULL is its own group); `.df` / `.table`. Shares and
+percentages are 0-1 proportions; "points" are 0-100. Optional input columns are not errors: a missing one drops the
+columns that need it. To scope every column (period, category, pack size), filter the table first; totals of the
+whole input (total sales, ACV, store universe, week count) then shrink with it. Zero denominators give NaN.
+
+- `SalesMetrics(df, *, group_col=None)` (lazy). Needs `unit_spend`; `unit_quantity`, `unit_discount` optional.
+  `sales`, `sales_share_of_category` (over all groups' sales: filter to one category first), `items_moved`,
+  `avg_price`, `markdown_spend`, `weighted_avg_pct_price_cut` / `weighted_avg_pct_price_reduction` (currently
+  computed the same way), `weighted_avg_base_price`.
+- `BaselineMetrics(df, *, group_col=None, n_harmonics=3)`. Runs its one weekly query at construction, then one
+  Huber trend + 52-week Fourier fit per group in Python (cost grows with group count). Needs `unit_spend`,
+  `transaction_date` (tz-naive). `sales`, `baseline_sales` / `normal_sales` (currently computed the same way),
+  `bump_sales`, `pct_baseline_sales_to_total_sales` (always 3 harmonics), `avg_weekly_sales_per_mm_acv`.
+  `unit_discount` (week promoted if any line discount > 0) adds `base_sales`, `incremental_sales`,
+  `pct_incremental_sales_to_total_sales` / `incremental_sales_share_of_category_volume`, `pct_increase_in_sales`,
+  `pct_promoted_sales_incremental`, `incremental_sales_per_markdown_spend`, `base_sales_share_of_category_base`,
+  `base_sales_share_of_total_category`, `incremental_sales_share_of_category_incremental`, `base_sales_per_mm_acv`,
+  `avg_weekly_base_sales_per_mm_acv`, `avg_weekly_incremental_sales_per_mm_acv`; plus `unit_quantity` adds
+  `avg_weekly_base_volume`. Total sales and ACV are the whole input's spend: to read one pack size against all
+  sizes, put the size column in `group_col` rather than filtering. Holidays are not modelled.
+- `PromoDecomposition(df, *, promo_flag_cols, group_col=None)`. One row per group and `promo_condition` (active
+  flag names joined by `_`, or `"none"`): `base_decomposed_sales`, `pct_base_decomposed_sales` (sums to 1 per
+  group), `pct_base_decomposed_sales_to_total_sales`. Each week goes wholly to its highest-spend condition.
+- `StoreDistributionMetrics(df, *, group_col=None, category_col=None, category_value=None, within_col=None)`
+  (lazy). Needs `unit_spend`, `store_id`. `sales`, `stores`, `stores_pct`, `stores_pct_within` (needs
+  `within_col`, one of the `group_col` columns), `acv_selling` / `total_acv` (spend units), `pct_acv`, `pct_cwd`
+  (needs `category_col`), `avg_sales_per_store_selling`, `sales_per_mm_acv`, `sales_per_point_acv_distribution`,
+  `added_sales_if_100pct_dist`, `sales_per_1k_category_sales` (needs `category_col` and `category_value`). The
+  store universe and ACV are inferred from the input, so a single-product or partial extract overstates
+  distribution. Per product: `group_col="product_id"`. Sales per point of CWD: filter to the category, read
+  `sales_per_point_acv_distribution` (not `sales / pct_cwd`).
+- `ItemDistributionMetrics(df, *, group_col=None, product_col=None, category_col=None, period=None)` (lazy).
+  `product_col` (default `product_id`) is the item; `group_col` what items are summed over. `tdp`, `tdp_cwd`,
+  `avg_items_per_store`, `avg_items_per_store_cwd`, `sales_per_tdp`. With `period="W"` (needs `transaction_date`)
+  the result holds only `avg_weekly_items` / `avg_weekly_items_cwd`. Sales per TDP of CWD: filter to the
+  category, read `sales_per_tdp`.
+- `WeeklyDistributionMetrics(df, *, group_col=None, category_col=None, period="week")` (lazy). Needs `unit_spend`,
+  `store_id`, `transaction_date`. `weeks_in_dist`, `aww` / `avg_weekly_pct_acv` (currently computed the same way),
+  `cww`, and with `category_col` `aww_cwd` / `avg_weekly_cwd`, `cww_cwd`. The weekly averages divide by the
+  distinct weeks in the whole input, so weeks without a sale count as zero.
