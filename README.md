@@ -137,7 +137,7 @@ Also included: [RFM](https://openretailscience.datasimply.co/analysis_modules/#r
 and [threshold](https://openretailscience.datasimply.co/analysis_modules/#threshold-segmentation) segmentation,
 [product association rules](https://openretailscience.datasimply.co/analysis_modules/#product-association-rules)
 and [composite ranking](https://openretailscience.datasimply.co/analysis_modules/#composite-rank). The
-[plot gallery](https://openretailscience.datasimply.co/gallery/) shows all 17 chart types.
+[plot gallery](https://openretailscience.datasimply.co/gallery/) shows every chart type.
 
 ## Will it work with your data?
 
