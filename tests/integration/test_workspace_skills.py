@@ -4,7 +4,7 @@ The Databricks branch of ``install_skills`` copies into ``/Workspace/Users/<curr
 a mount that exists only on the platform, so ``tests/test_skills.py::TestDatabricksInstall`` can
 only pin our own wiring against a temp directory and a mocked Spark session.
 
-Plain pytest skips these; ``.github/workflows/databricks-integration.yml`` runs them. README.md,
+Plain pytest skips these; ``.github/workflows/databricks-integration.yml`` runs them. tests/integration/README.md,
 under "install_skills() on Databricks", maps the pieces.
 """
 

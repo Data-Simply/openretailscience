@@ -27,3 +27,25 @@ uv run python docs/scripts/regenerate_homepage_charts.py
 
 Outputs land in `docs/assets/images/home/chart-*.svg`. The chart alt text in `home.html` quotes the chart data, so
 update it if the data changes.
+
+## regenerate_readme_charts.py
+
+Regenerates the README's charts: the HML bar chart and revenue tree from `data/transactions.parquet`, using the
+README examples' calls, and the module gallery from the docs SVGs:
+
+```sh
+uv run --with cairosvg python docs/scripts/regenerate_readme_charts.py
+```
+
+Outputs land in `readme_assets/`. The README prose and chart titles quote the results, so check them after changing
+the sample data or a module.
+
+## regenerate_readme_hero.py
+
+Regenerates the README banner, a raster copy of the homepage hero:
+
+```sh
+uv run python docs/scripts/regenerate_readme_hero.py
+```
+
+Output lands in `readme_assets/hero.png`. Keep its copy in step with the hero in `docs/overrides/home.html`.
