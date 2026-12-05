@@ -1,414 +1,209 @@
-<!-- README.md -->
-<div align="center">
+<!-- README.md is also the PyPI long description: use absolute URLs for images and links. -->
+<a href="https://openretailscience.datasimply.co/">
   <img
-    src="https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/logo.svg"
-    alt="OpenRetailScience"
-    width="580"
+    src="https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/hero.png"
+    alt="OpenRetailScience. Months to deploy. Black box results. Someone else's cloud. There's a better way."
+    width="100%"
   />
-</div>
+</a>
 
 <div align="center">
-  Open source retail analytics that runs in your database, handles billions of rows, and gives you back
-  control of your KPIs.
+
+**Retail analytics in Python that runs as SQL inside your own data warehouse.**
+
+  <a href="https://pypi.org/project/openretailscience/">
+    <img src="https://img.shields.io/pypi/v/openretailscience" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/openretailscience/">
+    <img src="https://img.shields.io/pypi/pyversions/openretailscience" alt="Python versions"></a>
+  <a href="https://github.com/Data-Simply/openretailscience/actions/workflows/test.yml">
+    <img src="https://github.com/Data-Simply/openretailscience/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/Data-Simply/openretailscience/blob/main/LICENSE">
+    <img src="https://img.shields.io/badge/license-Elastic%202.0-blue" alt="License: Elastic 2.0"></a>
+  <br><br>
+  <a href="https://openretailscience.datasimply.co/">Documentation</a> ·
+  <a href="https://openretailscience.datasimply.co/analysis_modules/">Modules</a> ·
+  <a href="https://openretailscience.datasimply.co/gallery/">Plot gallery</a> ·
+  <a href="https://openretailscience.datasimply.co/examples/retention/">Examples</a> ·
+  <a href="https://openretailscience.datasimply.co/getting_started/agent_skills/">Agent skill</a>
 </div>
 
-Renamed from `pyretailscience` in v0.45.0 (April 2026). Install `openretailscience`; imports change from
-`pyretailscience` to `openretailscience`.
+<br>
 
-## Installation
+- **Ready-made retail analyses.** Segmentation, gain-loss, cross-shop, cohort retention and revenue trees.
+- **Runs where your data lives.** Each analysis compiles to SQL through [Ibis](https://ibis-project.org/) and runs in
+  your warehouse, so only results come back to Python. Every release is tested on DuckDB, BigQuery, Snowflake,
+  Databricks, PySpark, SQL Server and Oracle.
+- **Charts ready for the deck.** Every plot takes a headline and subtitle and applies one house style, so a result goes
+  straight onto a slide.
+- **Auditable.** Every calculation is readable Python you can check and extend.
 
-To get the latest release:
+## Quick start
 
 ```bash
 pip install openretailscience
 ```
 
-Alternatively, if you want the very latest version of the package you can install it from GitHub:
+Python 3.11 to 3.14. DuckDB is included; for other databases add the Ibis extra, for example
+`pip install "ibis-framework[snowflake]"`. Upgrading from `pyretailscience` (renamed in v0.45.0)? Replace it with
+`openretailscience` in your installs and imports.
 
-```bash
-pip install git+https://github.com/Data-Simply/openretailscience.git
-```
-
-## Features
-
-- **Tailored for Retail**: Leverage pre-built functions designed specifically for retail analytics. From customer
-  segmentations to gains loss analysis, OpenRetailScience provides over a dozen building blocks you need to tackle
-  retail-specific challenges efficiently and effectively.
-
-![New Store Cannibalization Analysis](https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/new_store_cannibalization.png)
-
-- **Reliable Results**: Built with extensive unit testing and best practices, OpenRetailScience ensures the accuracy
-  and reliability of your analyses. Confidently present your findings, knowing they're backed by a robust,
-  well-tested framework.
-
-- **Professional Charts**: Say goodbye to hours of tweaking chart styles. OpenRetailScience delivers beautifully
-  standardized visualizations that are presentation-ready with just a few lines of code. Impress stakeholders and
-  save time with our pre-built, customizable chart templates.
-
-![Cross Shop Analysis Chart](https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/cross_shop_chart.png)
-
-- **Workflow Automation**: OpenRetailScience streamlines your workflow by automating common retail analytics tasks.
-  Easily loop analyses over different dimensions like product categories or countries, and seamlessly use the output
-  of one analysis as input for another. Spend less time on data manipulation and more on generating valuable insights.
-
-## Examples
-
-### Gains Loss Analysis
-
-Here is an excerpt from the gain loss analysis example [notebook](https://openretailscience.datasimply.co/examples/gain_loss/)
+Split the 4,250 customers in the sample dataset into heavy, medium and light spenders, then compare the segments:
 
 ```python
-from openretailscience.analysis.gain_loss import GainLoss
+import ibis
+from openretailscience.segmentation import HMLSegmentation, SegTransactionStats
 
-gl = GainLoss(
-    df,
-    # Compare the pre-period with the promotion period
-    period_col="period",
-    p1_value="H1 2023",
-    p2_value="H2 2023",
-    # Calvin Klein is the focus brand and Diesel the comparison brand
-    compare_col="brand_name",
-    focus_value="Calvin Klein",
-    comparison_value="Diesel",
-    # Finally we specify that we want to calculate
-    # the gain/loss in total revenue
-    value_col="unit_spend",
+con = ibis.duckdb.connect()
+transactions = con.read_parquet(
+    "https://raw.githubusercontent.com/Data-Simply/openretailscience/main/data/transactions.parquet"
 )
-# Ok now let's plot the result
-gl.plot(
-    x_label="Revenue Change",
-    source_text="Transactions 2023-01-01 to 2023-12-31",
-    move_legend_outside=True,
+
+segments = HMLSegmentation(transactions)
+customers = transactions.left_join(segments.table, "customer_id")
+stats = SegTransactionStats(
+    customers, segment_col="segment_name", grouping_sets="total", sort_by=True
 )
-plt.show()
+cols = ["segment_name", "customers", "spend_per_customer", "transactions_per_customer"]
+print(stats.df[cols].round(1))
 ```
 
-![Cross Shop Analysis Chart](https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/gain_loss_chart.png)
+```text
+  segment_name  customers  spend_per_customer  transactions_per_customer
+0        Heavy        850             53154.6                       10.1
+1        Light       2125              6329.0                        3.3
+2       Medium       1275             23888.4                        7.7
+3        Total       4250             20961.9                        6.0
+```
 
-### Cross Shop Analysis
+<div align="center">
+  <img
+    src="https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/hml_segments.svg"
+    alt="Bar chart: heavy customers are 20% of customers and 51% of spend; light customers are 50% and 15%"
+    width="680"
+  />
+</div>
 
-Here is an excerpt from the [cross-shopping analysis example](https://openretailscience.datasimply.co/examples/cross_shop/),
-which finds the coffee machine buyers who never buy pods from the retailer.
+To run it on your warehouse, change the connection line
+([BigQuery, Snowflake, Databricks and more](https://openretailscience.datasimply.co/getting_started/connecting_to_data/)).
+To read the SQL it sends, call `ibis.to_sql(stats.table)`.
+
+## Find out why a number moved
+
+Revenue fell from the second to the third quarter of 2023. A revenue tree splits the change into customers, visits,
+basket size and price:
 
 ```python
-from openretailscience.analysis import CrossShop
+from openretailscience.analysis import RevenueTree
+from openretailscience.utils import filter_and_label_by_periods
 
-coffee = df[df["category_name"].isin(["Coffee Machines", "Coffee Pods"])]
-cs = CrossShop(
-    df=coffee,
-    group_1_col="category_name",
-    group_1_val="Coffee Machines",
-    group_2_val="Coffee Pods",
-    labels=["Coffee machines", "Coffee pods"],
+quarters = {"Q2": ("2023-04-01", "2023-06-30"), "Q3": ("2023-07-01", "2023-09-30")}
+labelled = filter_and_label_by_periods(transactions, quarters)
+tree = RevenueTree(
+    labelled, period_col="period_name", p1_value="Q2", p2_value="Q3"
 )
-cs.plot(
-    eyebrow="Coffee customers, 2025",
-    title="Customers who buy both bring in 45% of machine and pod sales",
-    subtitle="Share of machine and pod sales in each combination",
-    subset_label_formatter=lambda x: f"{x:.0%}",
-)
-plt.show()
-# One row per customer, flagging which of the two categories they bought
-customers = cs.cross_shop_df.rename(columns={"group_1": "machines", "group_2": "pods"})
-offer_list = customers[(customers["machines"] == 1) & (customers["pods"] == 0)]
+tree.draw_tree(value_labels=("Q3 2023", "Q2 2023"))
 ```
 
-![Cross Shop Analysis Chart](https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/cross_shop_chart.png)
+<div align="center">
+  <img
+    src="https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/revenue_tree.png"
+    alt="Revenue tree: revenue fell 4.5% from Q2 to Q3 2023; customers fell 9.1% while spend per customer rose 5.1%"
+    width="680"
+  />
+</div>
 
-### Customer Retention Analysis
+Revenue fell 4.5% because 9% fewer customers shopped. Those who did spent 5% more each, through more visits and
+bigger baskets, which won back about half of what the missing customers cost.
 
-Here is an excerpt from the customer retention analysis example [notebook](https://openretailscience.datasimply.co/examples/retention/)
+## What you can answer
+
+<a href="https://openretailscience.datasimply.co/analysis_modules/">
+  <img
+    src="https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/gallery.png"
+    alt="Six example charts: gain-loss, product substitutes, repeat cycle, churn, cohort retention, cross-shop"
+    width="100%"
+  />
+</a>
+
+- **Where did a brand's growth come from?** [`GainLoss`](https://openretailscience.datasimply.co/analysis_modules/#gain-loss)
+- **Which products do customers treat as substitutes?** [`CustomerDecisionHierarchy`](https://openretailscience.datasimply.co/analysis_modules/#customer-decision-hierarchy)
+- **How long until customers come back?** [`DaysBetweenPurchases`](https://openretailscience.datasimply.co/analysis_modules/#days-between-purchases)
+- **When do customers stop coming back?** [`TransactionChurn`](https://openretailscience.datasimply.co/analysis_modules/#transaction-churn)
+- **Which month's new customers stuck around?** [`CohortAnalysis`](https://openretailscience.datasimply.co/analysis_modules/#cohort-analysis)
+- **How many customers shop across categories?** [`CrossShop`](https://openretailscience.datasimply.co/analysis_modules/#cross-shop)
+
+Also included: [RFM](https://openretailscience.datasimply.co/analysis_modules/#rfm-segmentation),
+[new, lapsed and repeating](https://openretailscience.datasimply.co/analysis_modules/#nlr-new-lapsed-repeating-segmentation)
+and [threshold](https://openretailscience.datasimply.co/analysis_modules/#threshold-segmentation) segmentation,
+[product association rules](https://openretailscience.datasimply.co/analysis_modules/#product-association-rules)
+and [composite ranking](https://openretailscience.datasimply.co/analysis_modules/#composite-rank). The
+[plot gallery](https://openretailscience.datasimply.co/gallery/) shows all 17 chart types.
+
+## Will it work with your data?
+
+OpenRetailScience runs on one flat table of sales. For a star schema, join the product, store and customer dimensions
+you need onto the sales fact table as a view and pass that in
+([example](https://openretailscience.datasimply.co/getting_started/data_structures/#star-schemas-and-denormalized-views)).
+Pass an Ibis table, or a pandas DataFrame for smaller extracts.
+
+**Granularity.** Product, brand and category analyses need one row per product per basket. Customer and basket
+questions such as spend per customer, visit frequency and churn also work with one row per basket.
+
+**Columns.** Most analyses need `customer_id`, `transaction_id`, `transaction_date` and `unit_spend`. Product and store
+analyses also use `product_id` or `store_id`, and `unit_quantity` adds units and price per unit where present. Each
+analysis checks only the columns it uses and names any that are missing.
+
+**Your column names.** Map them once in an `openretailscience.toml` at your project root, and every analysis picks
+them up:
+
+```toml
+[column]
+customer_id = "cust_id"
+transaction_date = "trans_dt"
+unit_spend = "revenue"
+```
+
+**Guest checkouts.** If anonymous sales share a placeholder customer ID such as `-1`, set
+`data.unknown_customer_value` to it. Customer counts then cover identified customers only, and `SegTransactionStats`
+and `RevenueTree` report the anonymous sales in their own columns.
+
+**Data quality.** Prepare the table before you run it. Dates must be timezone-naive date types, not strings, and each
+ID a single column, so combine compound keys first. Decide how to treat nulls in IDs and returns (negative spend).
+
+**Where it fits.** Call it from notebooks and scheduled jobs, including Databricks. It analyses your sales history and
+returns tables and charts for your BI tool or deck.
+
+[Data structures](https://openretailscience.datasimply.co/getting_started/data_structures/) and
+[Options & configuration](https://openretailscience.datasimply.co/getting_started/options_guide/)
+cover each of these in detail.
+
+## Using it with AI coding agents
+
+`install_skills()` adds a skill that teaches Claude Code, Databricks Genie and other coding agents the API. It ships with
+the package, so it matches your installed version.
 
 ```python
-from openretailscience.plots import histogram
-from openretailscience.plots.styles.graph_utils import set_axis_percent
+from openretailscience.skills import install_skills
 
-ax = histogram.plot(
-    df=dbp.df["avg_days_between_purchases"],
-    figsize=(10, 5),
-    bins=20,
-    cumulative=True,
-    density=True,
-    source_text="Source: Transactions in 2023",
-    title="When Do Customers Make Their Next Purchase?",
-)
-set_axis_percent(ax.yaxis, decimals=0, xmax=1.0)
-
-# Let's dress up the chart a bit of text and get rid of the legend
-churn_period = dbp.purchases_percentile(0.8)
-ax.axvline(x=churn_period, color="black", linestyle="--", lw=2)
-ax.annotate(
-    f"80% of customers made\nanother purchase within\n{round(churn_period)} days",
-    xy=(churn_period, 0.81),
-    xytext=(dbp.df["avg_days_between_purchases"].min(), 0.8),
-    fontsize=15,
-    ha="left",
-    va="center",
-    arrowprops=dict(facecolor="black", arrowstyle="-|>", connectionstyle="arc3,rad=-0.25", mutation_scale=25),
-)
-ax.legend().set_visible(False)
-plt.show()
+install_skills()
 ```
 
-![Cumulative Next Purchase Chart](https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/days_until_next_purchase.png)
+## Getting help
 
-## Documentation
+- [Documentation](https://openretailscience.datasimply.co/): guides, module reference and worked examples
+- [Discussions](https://github.com/Data-Simply/openretailscience/discussions): usage questions and ideas
+- [Issues](https://github.com/Data-Simply/openretailscience/issues): bugs and feature requests
+- [Releases](https://github.com/Data-Simply/openretailscience/releases): what changed in each version
 
-Please see [this site](https://openretailscience.datasimply.co/) for full documentation, which includes:
-
-- [Analysis Modules](https://openretailscience.datasimply.co/analysis_modules/): Overview of the framework and the
-  structure of the docs.
-- [Examples](https://openretailscience.datasimply.co/examples/retention/): If you're looking to build something
-  specific or are more of a hands-on learner, check out our examples. This is the best place to get started.
-- [API Reference](https://openretailscience.datasimply.co/api/gain_loss/): Thorough documentation of every class
-  and method.
+[Data Simply](https://datasimply.co) maintains OpenRetailScience. It grew out of analytics work for retailers
+including Loblaws, Sainsbury's, Sephora, Coles, Migros, Auchan, Metro, Nectar, IKI, GANNI, Mindful Chef and
+Domino's Pizza. For help with your own retail analytics, [email us](mailto:murray@datasimply.co).
 
 ## Contributing
 
-We welcome contributions from the community to enhance and improve OpenRetailScience. To contribute,
-please follow these steps:
-
-1. Fork the repository.
-2. Create a new branch for your feature or bug fix.
-3. Make your changes and commit them with clear messages.
-4. Push your changes to your fork.
-5. Open a pull request to the main repository's `main` branch.
-
-Please make sure to follow the existing coding style and provide unit tests for new features.
-
-## Contact / Support
-
-This repository is supported by Data simply.
-
-If you are interested in seeing what Data Simply can do for you, then please email
-[email us](mailto:murray@datasimply.co). We work with companies at a variety of scales and with varying levels of
-data and retail analytics sophistication, to help them build, scale or streamline their analysis capabilities.
-
-## Contributors
-
-<a href="https://github.com/Data-Simply/openretailscience/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=Data-Simply/openretailscience" alt="Contributors" />
-</a>
-
-Made with [contrib.rocks](https://contrib.rocks).
-
-## Acknowledgements
-
-Built with expertise doing analytics and data science for scale-ups to multi-nationals, including:
-
-- Loblaws
-- Dominos
-- Sainbury's
-- IKI
-- Migros
-- Sephora
-- Nectar
-- Metro
-- Coles
-- GANNI
-- Mindful Chef
-- Auchan
-- Attraction Tickets Direct
-- Roman Originals
-
-## Testing
-
-OpenRetailScience includes comprehensive unit and integration tests to ensure reliability across different backends.
-
-### Unit Tests
-
-Run unit tests using pytest:
-
-```bash
-# Install dependencies
-uv sync
-
-# Run all unit tests
-uv run pytest
-
-# Run specific test file
-uv run pytest tests/test_file.py
-
-# Run with coverage
-uv run pytest --cov=openretailscience
-```
-
-### Multi-Python Version Testing
-
-OpenRetailScience supports Python 3.11 through 3.14. You can test across all supported versions locally using tox:
-
-```bash
-# Test all supported Python versions
-tox -e py311,py312,py313,py314
-
-# Test specific Python version
-tox -e py314
-
-# Run tests in parallel across versions
-tox -p auto
-```
-
-**Prerequisites:**
-
-- Multiple Python versions installed on your system
-- tox installed (`uv sync` installs it automatically)
-
-### Integration Tests
-
-Integration tests verify that all analysis modules work correctly across different backends: distributed computing
-engines (PySpark, BigQuery, Snowflake, Databricks) and relational databases (SQL Server, Oracle). These tests ensure
-the Ibis-based code paths function properly across different execution environments.
-
-#### PySpark Integration Tests
-
-The PySpark integration tests run locally using the same pytest framework as other tests.
-
-**Prerequisites:**
-
-- Python environment with the backend drivers installed (`uv sync --group integration`)
-
-**Running locally:**
-
-```bash
-# Run all PySpark tests
-uv run pytest tests/integration -k "pyspark" -v
-
-# Run specific PySpark test
-uv run pytest tests/integration/test_cohort_analysis.py -k "pyspark" -v
-```
-
-#### BigQuery Integration Tests
-
-The BigQuery integration tests verify compatibility with Google BigQuery as a backend.
-
-**Prerequisites:**
-
-- Access to a Google Cloud Platform account
-- A service account with BigQuery permissions
-- The service account key JSON file
-- The test dataset loaded in BigQuery (dataset: `test_data`, table: `transactions`)
-
-**Running locally:**
-
-```bash
-# Set up authentication
-export GOOGLE_APPLICATION_CREDENTIALS=/path/to/your/service-account-key.json
-export GCP_PROJECT_ID=your-project-id
-
-# Install dependencies (the backend drivers live in a non-default group)
-uv sync --group integration
-
-# Run all BigQuery tests
-uv run pytest tests/integration -k "bigquery" -v
-
-# Run specific test module
-uv run pytest tests/integration/bigquery/test_cohort_analysis.py -v
-```
-
-#### Snowflake Integration Tests
-
-The Snowflake integration tests verify compatibility with Snowflake as a backend.
-
-**Prerequisites:**
-
-- Access to a Snowflake account with a warehouse, database, and schema configured
-- A key-pair authentication private key (PEM format) for the Snowflake user
-- The test dataset loaded in Snowflake (table: `TRANSACTIONS`)
-
-**Running locally:**
-
-```bash
-# Set up Snowflake connection
-export SNOWFLAKE_CI_ACCOUNT=your-account-identifier
-export SNOWFLAKE_CI_USER=your-username
-export SNOWFLAKE_CI_WAREHOUSE=your-warehouse
-export SNOWFLAKE_CI_DATABASE=your-database
-export SNOWFLAKE_CI_SCHEMA=your-schema
-export SNOWFLAKE_CI_PRIVATE_KEY_PATH=/path/to/your/private-key.p8
-
-# Install dependencies (the backend drivers live in a non-default group)
-uv sync --group integration
-
-# Run all Snowflake tests
-uv run pytest tests/integration -k "snowflake" -v
-
-# Run specific test module
-uv run pytest tests/integration/test_cohort_analysis.py -k "snowflake" -v
-```
-
-#### Databricks Integration Tests
-
-The Databricks integration tests verify compatibility with Databricks as a backend. They query a pre-loaded
-Unity Catalog table over a SQL warehouse, authenticating as an OAuth machine-to-machine service principal.
-
-**Prerequisites:**
-
-- A Databricks workspace with a SQL warehouse and Unity Catalog
-- An OAuth service principal (client ID and secret) with `USE_CATALOG`, `USE_SCHEMA` and `SELECT` on the test
-  schema, plus `CREATE VOLUME`, `READ VOLUME` and `WRITE VOLUME`: Ibis creates a volume on connect to stage
-  memtables, so a principal holding only `SELECT` cannot open the connection
-- The test dataset loaded in Unity Catalog (table: `<catalog>.<schema>.transactions`), kept in step with
-  `data/transactions.parquet`, which the seeded backends build their copy from
-- A `test_data` volume in the same schema, which CI stages the wheel and test module into
-
-**Running locally:**
-
-```bash
-# Set up Databricks connection. HOST/CLIENT_ID/CLIENT_SECRET are the standard
-# Databricks SDK variables, so a ~/.databrickscfg profile works instead.
-export DATABRICKS_HOST=https://your-workspace.cloud.databricks.com
-export DATABRICKS_CLIENT_ID=your-service-principal-client-id
-export DATABRICKS_CLIENT_SECRET=your-service-principal-secret
-export DATABRICKS_CI_HTTP_PATH=/sql/1.0/warehouses/your-warehouse-id
-export DATABRICKS_CI_CATALOG=your-catalog
-export DATABRICKS_CI_SCHEMA=your-schema
-
-# Install dependencies (the backend drivers live in a non-default group)
-uv sync --group integration
-
-# Run all Databricks tests
-uv run pytest tests/integration -k "databricks" -v
-
-# Run specific test module
-uv run pytest tests/integration/test_cohort_analysis.py -k "databricks" -v
-```
-
-##### install_skills() on Databricks
-
-`install_skills` copies the bundled agent skills into `/Workspace/Users/<current_user()>/.assistant/skills`,
-a mount that exists only on Databricks compute. Coverage is shared between:
-
-- `tests/test_skills.py::TestDatabricksInstall` runs on every commit, against a temp directory and a
-  stub Spark session. It covers the states a real workspace will not produce on demand.
-- `tests/integration/test_workspace_skills.py` holds every assertion made against the real mount.
-  Plain pytest skips it.
-- The `skills-install-tests` job in `.github/workflows/databricks-integration.yml` delivers it, running
-  a wheel built from the working tree rather than the last PyPI release.
-- The notebook that job generates is where the `DATABRICKS_RUNTIME_VERSION` guard lives.
-
-To run them by hand, attach a Databricks notebook to serverless compute and execute the following.
-They delete and reinstall the bundled skills in your own workspace home:
-
-```python
-%pip install openretailscience pytest
-%restart_python
-```
-
-```python
-import pytest
-pytest.main(["/Workspace/path/to/test_workspace_skills.py", "-v", "-p", "no:cacheprovider"])
-```
-
-#### SQL Server and Oracle Integration Tests
-
-SQL Server and Oracle run against throwaway Docker containers, so they execute the same way locally and in CI.
-CI covers the supported free editions: SQL Server Developer 2022 and 2025, and Oracle 23ai Free.
-
-These backends have a one-time setup (the SQL Server ODBC driver) and per-version image tags, so their
-instructions live next to the Compose files. See
-[tests/integration/docker/README.md](tests/integration/docker/README.md) for prerequisites, the version matrix,
-and the commands to start a container and run the tests.
+[CONTRIBUTING.md](https://github.com/Data-Simply/openretailscience/blob/main/CONTRIBUTING.md)
+covers development setup and tests.
 
 ## License
 
-This project is licensed under the Elastic License 2.0 - see the [LICENSE](LICENSE) file for details.
+[Elastic License 2.0](https://github.com/Data-Simply/openretailscience/blob/main/LICENSE) (`Elastic-2.0`)

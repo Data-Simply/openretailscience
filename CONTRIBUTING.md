@@ -36,6 +36,19 @@ where users can ask usage questions, discuss design decisions, and propose new f
 If you are able to help answer questions, please do so!
 This will allow the maintainers to spend more time focused on development and bug fixing.
 
+### Development setup
+
+```bash
+uv sync
+uv run pre-commit install  # the hooks mirror CI: ruff, conventional commits, pytest
+uv run pytest
+```
+
+To test every supported Python version, install them and run `tox -p auto` (`uv sync` installs tox).
+
+Integration tests run the analyses against PySpark, BigQuery, Snowflake, Databricks, SQL Server and Oracle. See
+[tests/integration/README.md](tests/integration/README.md) for credentials and commands.
+
 ### Keeping the agent skill and docstring examples current
 
 AI agents read the public API in two places. OpenRetailScience ships an AI-agent skill at
