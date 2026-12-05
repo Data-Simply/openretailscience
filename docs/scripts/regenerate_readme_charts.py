@@ -1,6 +1,6 @@
-"""Regenerate the README charts from ``data/transactions.parquet``, using the same calls as the README examples.
+"""Regenerate the README charts from ``data/transactions.parquet``, with the README examples' modules and periods.
 
-The README prose and chart titles quote these results, so check them after changing the sample data or a module.
+The README prose quotes these results, so check it after changing the sample data or a module.
 
 Run from the repo root (cairosvg rasterises the gallery tiles and is not a project dependency)::
 
@@ -56,6 +56,7 @@ def regenerate_hml(transactions: ibis.Table) -> None:
     df = SegTransactionStats(customers, segment_col="segment_name").df.set_index("segment_name").loc[SEGMENT_ORDER]
     # Plot shares, not raw values: customers (~4K) and spend (~89M) share one y-axis.
     shares = (df[["customers", "spend"]] / df[["customers", "spend"]].sum()).round(2)
+    heavy = shares.loc["Heavy"]
 
     ax = bar.plot(
         shares,
@@ -63,7 +64,7 @@ def regenerate_hml(transactions: ibis.Table) -> None:
         legend_labels=["Share of customers", "Share of spend"],
         data_label_format="percentage_by_series",
         eyebrow="HML segmentation",
-        title="The top 20% of customers drive 51% of spend",
+        title=f"The top {heavy['customers']:.0%} of customers drive {heavy['spend']:.0%} of spend",
         subtitle="Heavy, medium and light customers by share of customers and of spend",
         x_label="Segment",
         y_label="",
