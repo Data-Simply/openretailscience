@@ -236,7 +236,7 @@ whole input (total sales, ACV, store universe, week count) then shrink with it. 
 - `BaselineMetrics(df, *, group_col=None, n_harmonics=3)`. Runs its one weekly query at construction, then one
   Huber trend + 52-week Fourier fit per group in Python (cost grows with group count). Needs `unit_spend`,
   `transaction_date` (tz-naive). `sales`, `baseline_sales` / `normal_sales` (currently computed the same way),
-  `bump_sales`, `pct_baseline_sales_to_total_sales` (always 3 harmonics), `avg_weekly_sales_per_mm_acv`.
+  `bump_sales`, `pct_baseline_sales_to_total_sales`, `avg_weekly_sales_per_mm_acv`.
   `unit_discount` (week promoted if any line discount > 0) adds `base_sales`, `incremental_sales`,
   `pct_incremental_sales_to_total_sales` / `incremental_sales_share_of_category_volume`, `pct_increase_in_sales`,
   `pct_promoted_sales_incremental`, `incremental_sales_per_markdown_spend`, `base_sales_share_of_category_base`,

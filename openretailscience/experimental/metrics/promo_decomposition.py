@@ -77,7 +77,8 @@ class PromoDecomposition:
     ``SalesMetrics`` on the unfiltered table; filtering or grouping by size changes that denominator.
 
     The query and fit run when the object is created; ``df`` is the result and ``table`` is a local in-memory ibis
-    table of it, not an expression on the caller's backend, so it cannot be joined to a warehouse table.
+    table of it, not an expression on the caller's backend, so it cannot be joined to a warehouse table. The weekly
+    rows are fetched and fitted in pandas one group at a time, so time and memory grow with the number of groups.
 
     Args:
         df (pd.DataFrame | ibis.Table): Transaction data.

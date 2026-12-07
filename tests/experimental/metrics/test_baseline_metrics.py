@@ -137,8 +137,8 @@ class TestBaselineMetricsFits:
         result = BaselineMetrics(df).df[VOLUME_COLS]
         assert_frame_equal(result, pd.DataFrame({"avg_weekly_base_volume": [expected_volume]}))
 
-    def test_n_harmonics_reaches_only_baseline_normal_and_bump(self, baseline_weeks):
-        """n_harmonics changes baseline, normal and bump; the % of total and the non-promoted fit stay at 3."""
+    def test_n_harmonics_sets_the_all_weeks_fit_only(self, baseline_weeks):
+        """n_harmonics changes baseline, normal, bump and % baseline; the non-promoted fit stays at 3."""
         spend = [500 + 200 * np.sin(2 * np.pi * 2 * w / 52) + 3 * w for w in range(30)]
         spend[10] += 400
         spend[20] += 300
@@ -151,7 +151,7 @@ class TestBaselineMetricsFits:
                 "baseline_sales": [16717.915467863597],
                 "normal_sales": [16717.915467863597],
                 "bump_sales": [560.516831050827],
-                "pct_baseline_sales_to_total_sales": [0.9594870671001686],
+                "pct_baseline_sales_to_total_sales": [0.9675597402962279],
                 "base_sales": [16578.4322989131],
             }
         )
