@@ -157,6 +157,15 @@ class TestBaselineMetricsFits:
         )
         assert_frame_equal(result, expected)
 
+    def test_missing_weeks_keep_later_weeks_at_their_calendar_phase(self, baseline_weeks):
+        """A 20-week gap leaves the promoted week after it on the annual cycle it had without the gap."""
+        spend = [1000 + 2 * w + 200 * np.sin(2 * np.pi * w / 52) for w in range(104)]
+        spend[70] += 500
+        df = baseline_weeks(spend, promo_weeks={70})
+        df = df[~df.index.isin(range(40, 60))]
+        result = BaselineMetrics(df).df
+        assert result["incremental_sales"].iloc[0] == pytest.approx(500, abs=0.01)
+
     def test_week_without_recorded_spend_leaves_fit_undefined(self, baseline_weeks):
         """A week whose spend is NULL cannot be fitted: baseline, normal and bump are NaN while sales skips it."""
         spend = [500.0] * FLAT_WEEKS

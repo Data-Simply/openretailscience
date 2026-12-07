@@ -161,6 +161,19 @@ class TestPromoDecomposition:
         )
         assert_frame_equal(result, expected)
 
+    def test_missing_weeks_keep_later_weeks_at_their_calendar_phase(self, baseline_weeks):
+        """A 20-week gap leaves the featured week after it on the annual cycle it had without the gap."""
+        spend = [1000 + 2 * w + 200 * np.sin(2 * np.pi * w / 52) for w in range(104)]
+        expected_base = spend[70]
+        spend[70] += 500
+        feature = [0] * len(spend)
+        feature[70] = 1
+        df = baseline_weeks(spend, flags={"feature": feature})
+        df = df[~df.index.isin(range(40, 60))]
+        result = PromoDecomposition(df, promo_flag_cols="feature").df
+        feature_base = result.loc[result[CONDITION] == "feature", "base_decomposed_sales"].iloc[0]
+        assert feature_base == pytest.approx(expected_base, abs=0.01)
+
     def test_null_spend_line_does_not_take_the_week(self, baseline_weeks):
         """A promoted line with no recorded spend does not outweigh the week's real spend."""
         df = baseline_weeks([500.0] * WEEKS, flags=_flags())

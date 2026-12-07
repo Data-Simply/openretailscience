@@ -21,6 +21,7 @@ from openretailscience.experimental.metrics._seasonal_fit import (
     group_frames,
     nullif_zero,
     predict_baseline,
+    week_positions,
 )
 from openretailscience.options import get_option
 
@@ -160,7 +161,7 @@ class PromoDecomposition:
             actual = ordered[_ACTUAL].to_numpy(dtype="float64")
             promoted = (ordered[PROMO_CONDITION_COL] != NONE_CONDITION).to_numpy(dtype=bool)
             baseline = predict_baseline(
-                np.arange(len(ordered)),
+                week_positions(ordered[WEEK_COL]),
                 actual,
                 DEFAULT_HARMONICS,
                 ~promoted,
