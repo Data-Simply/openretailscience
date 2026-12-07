@@ -153,7 +153,7 @@ sales with a trend and seasonality model, then reports the modelled baseline, th
 promotions, and the shares, lift and velocity measures built on them.
 
 The model is fitted per group on that group's weekly `unit_spend`, with all its stores and products pooled. Its
-terms are a linear trend over the week's position in the series plus Fourier annual seasonality: for each harmonic
+terms are a linear trend over the weeks since the group's first week plus Fourier annual seasonality: for each harmonic
 `k` in `1..n_harmonics` a `sin(2*pi*k*w/52)` and `cos(2*pi*k*w/52)` pair on a fixed 52-week cycle. The estimator
 is a scikit-learn `HuberRegressor`, whose robust loss treats promotional and holiday spikes as outliers so they stay
 in the residual instead of pulling the fitted level up. Fitted values are clipped at zero.
@@ -286,8 +286,6 @@ number of groups. Rows with no date form one extra week at the end of the series
 divisors.
 
 !!! warning "What the seasonal model does not capture"
-    - The week index is the week's position in the group's series, not the calendar week. The seasonal phase is
-      anchored to the group's first week, and missing or irregular weeks shift the 52-week alignment.
     - The trend is a straight line and there is a single annual cycle, with no level shifts or other
       seasonalities.
     - Holidays and named events are not modelled. Their lift never enters the baseline: it lands in

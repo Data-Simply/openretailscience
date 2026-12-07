@@ -22,6 +22,7 @@ from openretailscience.experimental.metrics._seasonal_fit import (
     group_frames,
     nullif_zero,
     predict_baseline,
+    week_positions,
 )
 from openretailscience.experimental.metrics.base import ACV_PER_MM
 from openretailscience.options import get_option
@@ -95,7 +96,7 @@ def _group_values(ordered: pd.DataFrame, n_harmonics: int) -> dict[str, float]:
     Returns:
         dict[str, float]: The group's totals, keyed by output or internal column name.
     """
-    week_index = np.arange(len(ordered))
+    week_index = week_positions(ordered[WEEK_COL])
     all_weeks = np.ones(len(ordered), dtype=bool)
     spend = ordered[SPEND_COL].to_numpy(dtype="float64")
     normal = predict_baseline(week_index, spend, n_harmonics, all_weeks, fallback_to_mean=False)
@@ -132,10 +133,9 @@ class BaselineMetrics:
       ``unit_discount``. One non-promoted week falls back to its value; none gives NaN.
     - The same non-promoted fit on ``unit_quantity`` for ``avg_weekly_base_volume``.
 
-    The week index is each week's position within the group, so missing weeks shift the seasonal phase. Rows with no
-    date form one extra week at the end of the series and are not counted in the weekly divisors. A week whose
-    ``unit_spend`` is all NULL leaves every spend-based fitted column NaN for its group, except ``base_sales`` when
-    that week is promoted. Holidays are not modelled: their lift stays in the residual (``bump_sales``, or
+    Rows with no date form one extra week at the end of the series and are not counted in the weekly divisors. A week
+    whose ``unit_spend`` is all NULL leaves every spend-based fitted column NaN for its group, except ``base_sales``
+    when that week is promoted. Holidays are not modelled: their lift stays in the residual (``bump_sales``, or
     ``incremental_sales`` on promoted weeks).
 
     Output columns and the input columns they need beyond ``unit_spend`` and ``transaction_date``:

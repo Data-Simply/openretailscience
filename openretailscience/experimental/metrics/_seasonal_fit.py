@@ -1,7 +1,6 @@
 """Robust trend + Fourier-seasonality fit on a group's weekly series, shared by the seasonal metric families.
 
-The week index is the 0-based position of each distinct week in the group (a NULL-date "week" sorts last), so the
-52-week cycle is anchored to the group's first week and missing weeks shift it.
+The week index counts calendar weeks from the group's first week, so the 52-week cycle is anchored there.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from sklearn.preprocessing import StandardScaler
 if TYPE_CHECKING:
     import pandas as pd
 
+DAYS_PER_WEEK = 7
 WEEKS_PER_YEAR = 52
 MIN_WEEKS_FOR_FIT = 2
 DEFAULT_HARMONICS = 3
@@ -37,6 +37,20 @@ def _design_matrix(week_index: np.ndarray, n_harmonics: int) -> np.ndarray:
     return np.column_stack(features)
 
 
+def week_positions(weeks: pd.Series) -> np.ndarray:
+    """Counts each week's calendar weeks from the group's first week; a NULL week takes the slot after the last.
+
+    Args:
+        weeks (pd.Series): The group's week-start dates, at most one of them NULL.
+
+    Returns:
+        np.ndarray: The 0-based week index of each row.
+    """
+    offset = (weeks - weeks.min()).dt.days // DAYS_PER_WEEK
+    after_last = 0 if offset.isna().all() else offset.max() + 1
+    return offset.fillna(after_last).to_numpy(dtype="float64")
+
+
 def predict_baseline(
     week_index: np.ndarray,
     actual: np.ndarray,
@@ -48,7 +62,7 @@ def predict_baseline(
     """Fits on the masked weeks and predicts a non-negative baseline for every week.
 
     Args:
-        week_index (np.ndarray): 0-based ordinal week positions for all weeks.
+        week_index (np.ndarray): 0-based calendar week positions for all weeks.
         actual (np.ndarray): Weekly values for all weeks.
         n_harmonics (int): Fourier harmonics of the 52-week cycle.
         fit_mask (np.ndarray): Boolean mask of the weeks the model is fitted on.
