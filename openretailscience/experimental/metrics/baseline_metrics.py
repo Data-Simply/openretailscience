@@ -31,7 +31,6 @@ _PROMOTED = "__orsm_promoted__"
 _PROMOTED_SPEND = "__orsm_promoted_spend__"
 _DISCOUNT = "__orsm_discount__"
 _WEEKS = "__orsm_weeks__"
-_FIXED_BASELINE = "__orsm_fixed_harmonics_baseline__"
 _BASE_UNITS = "__orsm_base_units__"
 
 _ALL_WEEKS_COLS = [
@@ -91,7 +90,7 @@ def _group_values(ordered: pd.DataFrame, n_harmonics: int) -> dict[str, float]:
 
     Args:
         ordered (pd.DataFrame): The group's weekly rows sorted by week.
-        n_harmonics (int): Harmonics of the all-weeks fit behind baseline, normal and bump sales.
+        n_harmonics (int): Harmonics of the all-weeks fit.
 
     Returns:
         dict[str, float]: The group's totals, keyed by output or internal column name.
@@ -100,16 +99,10 @@ def _group_values(ordered: pd.DataFrame, n_harmonics: int) -> dict[str, float]:
     all_weeks = np.ones(len(ordered), dtype=bool)
     spend = ordered[SPEND_COL].to_numpy(dtype="float64")
     normal = predict_baseline(week_index, spend, n_harmonics, all_weeks, fallback_to_mean=False)
-    fixed = (
-        normal
-        if n_harmonics == DEFAULT_HARMONICS
-        else predict_baseline(week_index, spend, DEFAULT_HARMONICS, all_weeks, fallback_to_mean=False)
-    )
     values = {
         "sales": ordered[SPEND_COL].sum(min_count=1),
         "baseline_sales": normal.sum(),
         "bump_sales": spend.sum() - normal.sum(),
-        _FIXED_BASELINE: fixed.sum(),
         _WEEKS: ordered[WEEK_COL].notna().sum(),
     }
     if _PROMOTED in ordered.columns:
@@ -149,8 +142,7 @@ class BaselineMetrics:
 
     - ``sales``, ``baseline_sales``, ``normal_sales``, ``bump_sales``: nothing more. ``normal_sales`` is currently
       computed the same way as ``baseline_sales``.
-    - ``pct_baseline_sales_to_total_sales``: a 3-harmonic all-weeks baseline over total sales of the whole table,
-      so with another ``n_harmonics`` it is not ``baseline_sales`` over total sales.
+    - ``pct_baseline_sales_to_total_sales``: ``baseline_sales`` over total sales of the whole table.
     - ``avg_weekly_sales_per_mm_acv``: sales over the group's distinct weeks, per 1,000,000 of ACV.
     - ``unit_discount`` adds ``base_sales``, ``incremental_sales`` and:
 
@@ -175,13 +167,13 @@ class BaselineMetrics:
     groups last.
 
     The query and fits run when the object is created; ``df`` is the result and ``table`` is a local in-memory ibis
-    table of it, not an expression on the caller's backend, so it cannot be joined to a warehouse table.
+    table of it, not an expression on the caller's backend, so it cannot be joined to a warehouse table. The weekly
+    rows are fetched and fitted in pandas one group at a time, so time and memory grow with the number of groups.
 
     Args:
         df (pd.DataFrame | ibis.Table): Transaction data.
         group_col (str | list[str] | None, optional): Column(s) to group by. Defaults to None for one total row.
-        n_harmonics (int, optional): Harmonics of the all-weeks fit behind ``baseline_sales``, ``normal_sales`` and
-            ``bump_sales``. Defaults to 3.
+        n_harmonics (int, optional): Harmonics of the all-weeks fit. Defaults to 3.
 
     Raises:
         TypeError: If df is not a pandas DataFrame or an Ibis Table, ``n_harmonics`` is not an integer, or
@@ -235,7 +227,7 @@ class BaselineMetrics:
         acv = nullif_zero(result["sales"].sum(min_count=1))
         weeks = nullif_zero(result[_WEEKS])
         result["normal_sales"] = result["baseline_sales"]
-        result["pct_baseline_sales_to_total_sales"] = result[_FIXED_BASELINE] / acv
+        result["pct_baseline_sales_to_total_sales"] = result["baseline_sales"] / acv
         result["avg_weekly_sales_per_mm_acv"] = result["sales"] / weeks / acv * ACV_PER_MM
 
         if has_promo:

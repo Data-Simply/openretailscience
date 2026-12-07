@@ -222,8 +222,7 @@ $$
 
 **% of total sales** comes in two forms, each a 0-1 proportion of the total sales of the whole input:
 `pct_baseline_sales_to_total_sales` for baseline sales and `pct_incremental_sales_to_total_sales` for incremental
-sales. Because the denominator is actual sales, the two need not sum to 1. The baseline here always uses 3
-harmonics, so with another `n_harmonics` it is not `baseline_sales` over total sales.
+sales. Because the denominator is actual sales, the two need not sum to 1.
 
 **Share of category** for base and incremental sales comes in four columns, all 0-1 proportions with the input
 taken to be one category. `base_sales_share_of_category_base` and `incremental_sales_share_of_category_incremental`
