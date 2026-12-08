@@ -38,8 +38,9 @@ def weighted_cells(
     store_col: str,
     unit_spend_col: str,
     category_cols: list[str],
+    store_acv_col: str | None = None,
 ) -> ibis.Table:
-    """Aggregates ``table`` to one cell per ``keys`` value with its spend, its store's ACV and category spend.
+    """Aggregates ``table`` to one cell per ``keys`` value with its spend, its store's weight and category spend.
 
     Args:
         table (ibis.Table): Transaction-level data.
@@ -47,19 +48,26 @@ def weighted_cells(
         store_col (str): Store identifier column.
         unit_spend_col (str): Spend column.
         category_cols (list[str]): The category column, or empty when no category weighting is wanted.
+        store_acv_col (str | None, optional): Column holding each store's weight, the same on every row of a store.
+            Defaults to None, for the store's spend over the whole table.
 
     Returns:
         ibis.Table: ``keys`` plus ``SPEND``, ``NET_QUANTITY`` when the table has ``unit_quantity``, ``STORE_ACV``
-            (the store's spend over the whole table) and, with a category, ``CATEGORY_STORE`` (the store's spend in
-            the cell's category). NULL stores and categories are ordinary partition values.
+            (the store's weight) and, with a category, ``CATEGORY_STORE`` (the store's spend in the cell's category).
+            NULL stores and categories are ordinary partition values.
     """
     # Float from the first sum: a DECIMAL spend would otherwise keep the engine's decimal scale through the ratios.
     aggs = {SPEND: _[unit_spend_col].sum().cast("float64")}
     quantity_col = get_option("column.unit_quantity")
     if quantity_col in table.columns:
         aggs[NET_QUANTITY] = _[quantity_col].sum()
+    if store_acv_col is not None:
+        aggs[STORE_ACV] = _[store_acv_col].max().cast("float64")
     cells = table.group_by(keys).aggregate(**aggs)
-    weights = {STORE_ACV: cells[SPEND].sum().over(group_by=store_col)}
+    if store_acv_col is None:
+        weights = {STORE_ACV: cells[SPEND].sum().over(group_by=store_col)}
+    else:
+        weights = {STORE_ACV: cells[STORE_ACV].max().over(group_by=store_col)}
     if len(category_cols) > 0:
         weights[CATEGORY_STORE] = cells[SPEND].sum().over(group_by=[*category_cols, store_col])
     return cells.mutate(**weights)

@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from openretailscience.experimental.metrics.promo_decomposition import PromoDecomposition, _condition_weekly_spend
+from openretailscience.experimental.metrics.promo_decomposition import PromoDecomposition
 from openretailscience.options import ColumnHelper
 
 cols = ColumnHelper()
@@ -16,22 +16,68 @@ CONDITION = "promo_condition"
 CATEGORY = "category_name"
 SIZE = "product_name"
 WEEKS = 12
+TEN_WEEKS = 10
+FEATURE_WEEK = 5
 SPEND_DTYPES = ["float64", "int64", "decimal(18, 2)"]
 WAREHOUSE_DIALECTS = ["mssql", "databricks", "snowflake", "bigquery"]
-METRIC_COLS = ["base_decomposed_sales", "pct_base_decomposed_sales", "pct_base_decomposed_sales_to_total_sales"]
+METRIC_COLS = [
+    "sales",
+    "base_decomposed_sales",
+    "incremental_decomposed_sales",
+    "pct_base_decomposed_sales",
+    "pct_base_decomposed_sales_to_total_sales",
+    "pct_incremental_decomposed_sales",
+]
 
 
-def _flags(feature_weeks=(), display_weeks=()):
-    """Builds 0/1 feature and display columns for a 12-week frame from the weeks each flag is on."""
+def _flags(feature_weeks=(), display_weeks=(), n_weeks=WEEKS):
+    """Builds 0/1 feature and display columns from the weeks each flag is on."""
     return {
-        "feature": [1 if week in feature_weeks else 0 for week in range(WEEKS)],
-        "display": [1 if week in display_weeks else 0 for week in range(WEEKS)],
+        "feature": [1 if week in feature_weeks else 0 for week in range(n_weeks)],
+        "display": [1 if week in display_weeks else 0 for week in range(n_weeks)],
     }
 
 
 def _spiked(spikes):
     """Returns 12 weeks at 500 with the given {week: spend} overrides."""
     return [spikes.get(week, 500.0) for week in range(WEEKS)]
+
+
+def _expected(rows, group_cols=()):
+    """Builds the expected frame from (condition, *group values, sales, base, group's total sales) rows.
+
+    Incremental is sales - base; the two shares divide by the sum of base, or incremental, over the group's rows.
+    """
+    frame = pd.DataFrame(rows, columns=[CONDITION, *group_cols, "sales", "base_decomposed_sales", "total_sales"])
+    frame = frame.astype({"sales": "float64", "base_decomposed_sales": "float64", "total_sales": "float64"})
+    frame["incremental_decomposed_sales"] = frame["sales"] - frame["base_decomposed_sales"]
+    groups = frame.groupby([frame[col].fillna("") for col in group_cols] or np.zeros(len(frame)))
+    for column, share in [
+        ("base_decomposed_sales", "pct_base_decomposed_sales"),
+        ("incremental_decomposed_sales", "pct_incremental_decomposed_sales"),
+    ]:
+        frame[share] = frame[column] / groups[column].transform("sum")
+    frame["pct_base_decomposed_sales_to_total_sales"] = frame["base_decomposed_sales"] / frame["total_sales"]
+    return frame[[CONDITION, *group_cols, *METRIC_COLS]]
+
+
+def _stores_with_feature(baseline_weeks, n_stores, feature_spend):
+    """Builds stores selling 100 a week for 10 weeks, store 101 on feature in week 5 at ``feature_spend``."""
+    featured = baseline_weeks(
+        [feature_spend if week == FEATURE_WEEK else 100.0 for week in range(TEN_WEEKS)],
+        store_id=101,
+        flags={"feature": [1 if week == FEATURE_WEEK else 0 for week in range(TEN_WEEKS)]},
+    )
+    others = [
+        baseline_weeks([100.0] * TEN_WEEKS, store_id=101 + store, flags={"feature": [0] * TEN_WEEKS})
+        for store in range(1, n_stores)
+    ]
+    return pd.concat([featured, *others], ignore_index=True)
+
+
+def _sorted(result, by=CONDITION):
+    """Orders a result's rows by ``by``, NULL groups last, so it can be compared with an expected frame."""
+    return result.sort_values(by).reset_index(drop=True)
 
 
 @pytest.fixture
@@ -53,85 +99,128 @@ def two_lines_per_week(baseline_weeks):
 
 
 class TestPromoDecomposition:
-    """Base sales by promotion condition and its two proportions."""
+    """Sales, base and incremental sales by promotion condition, and their shares."""
 
     @pytest.mark.parametrize(
-        ("spend", "flags", "expected"),
+        ("spend", "flags", "rows"),
         [
-            (
-                [500.0] * WEEKS,
-                _flags(),
-                {CONDITION: ["none"], "base": [6000.0], "pct_base": [1.0], "pct_total": [1.0]},
-            ),
+            ([500.0] * WEEKS, _flags(), [("none", 6000.0, 6000.0, 6000.0)]),
+            # Weeks 5 and 9 follow a promotion, so the level is 500 from the 8 other weeks; each promoted and
+            # post-promotion week's base is 500.
             (
                 _spiked({4: 1500.0, 8: 1400.0}),
                 _flags(feature_weeks={4}, display_weeks={8}),
-                {
-                    CONDITION: ["display", "feature", "none"],
-                    "base": [500.0, 500.0, 5000.0],
-                    "pct_base": [1 / 12, 1 / 12, 10 / 12],
-                    "pct_total": [500.0 / 7900.0, 500.0 / 7900.0, 5000.0 / 7900.0],
-                },
+                [
+                    ("display", 1400.0, 500.0, 7900.0),
+                    ("feature", 1500.0, 500.0, 7900.0),
+                    ("none", 5000.0, 5000.0, 7900.0),
+                ],
             ),
             (
                 _spiked({4: 1500.0, 8: 1400.0}),
                 _flags(feature_weeks={4, 8}, display_weeks={4}),
-                {
-                    CONDITION: ["feature", "feature_display", "none"],
-                    "base": [500.0, 500.0, 5000.0],
-                    "pct_base": [1 / 12, 1 / 12, 10 / 12],
-                    "pct_total": [500.0 / 7900.0, 500.0 / 7900.0, 5000.0 / 7900.0],
-                },
+                [
+                    ("feature", 1400.0, 500.0, 7900.0),
+                    ("feature_display", 1500.0, 500.0, 7900.0),
+                    ("none", 5000.0, 5000.0, 7900.0),
+                ],
             ),
             (
                 _spiked({3: 800.0, 6: 900.0, 9: 950.0}),
                 _flags(feature_weeks={6, 9}, display_weeks={3}),
-                {
-                    CONDITION: ["display", "feature", "none"],
-                    "base": [500.0, 1000.0, 4500.0],
-                    "pct_base": [1 / 12, 2 / 12, 9 / 12],
-                    "pct_total": [500.0 / 7150.0, 1000.0 / 7150.0, 4500.0 / 7150.0],
-                },
+                [
+                    ("display", 800.0, 500.0, 7150.0),
+                    ("feature", 1850.0, 1000.0, 7150.0),
+                    ("none", 4500.0, 4500.0, 7150.0),
+                ],
             ),
-            (
-                [500.0] * WEEKS,
-                _flags(feature_weeks=set(range(WEEKS))),
-                {CONDITION: ["feature"], "base": [np.nan], "pct_base": [np.nan], "pct_total": [np.nan]},
-            ),
+            ([500.0] * WEEKS, _flags(feature_weeks=set(range(WEEKS))), [("feature", 6000.0, np.nan, 6000.0)]),
         ],
         ids=["no_promotion", "feature_and_display", "co_occurring_flags", "week_count_shares", "every_week_promoted"],
     )
-    def test_decomposition_by_condition(self, baseline_weeks, spend, flags, expected):
-        """Promoted weeks take the fit on non-promoted weeks; with no non-promoted week the base is NaN."""
+    def test_decomposition_by_condition(self, baseline_weeks, spend, flags, rows):
+        """Promoted and post-promotion weeks take the level; with no other week the base is NaN, not 0."""
         result = PromoDecomposition(baseline_weeks(spend, flags=flags), promo_flag_cols=PROMO_FLAG_COLS).df
-        expected_frame = pd.DataFrame(
-            {
-                CONDITION: expected[CONDITION],
-                "base_decomposed_sales": expected["base"],
-                "pct_base_decomposed_sales": expected["pct_base"],
-                "pct_base_decomposed_sales_to_total_sales": expected["pct_total"],
-            }
-        )
-        assert_frame_equal(result, expected_frame)
+        assert_frame_equal(_sorted(result), _expected(rows))
 
-    def test_week_goes_to_condition_with_most_spend(self, two_lines_per_week):
-        """Week 5 goes to display (400 over 300); the tie in week 8 goes to the later condition name."""
+    def test_lines_of_one_store_item_week_share_its_combined_condition(self, two_lines_per_week):
+        """A week with a feature line and a display line is one feature_display cell; weeks 6 and 9 take the level."""
         result = PromoDecomposition(two_lines_per_week, promo_flag_cols=PROMO_FLAG_COLS).df
-        expected = pd.DataFrame(
-            {
-                CONDITION: ["display", "feature", "none"],
-                "base_decomposed_sales": [500.0, 500.0, 5000.0],
-                "pct_base_decomposed_sales": [1 / 12, 1 / 12, 10 / 12],
-                "pct_base_decomposed_sales_to_total_sales": [0.078125, 0.078125, 0.78125],
-            }
+        expected = _expected([("feature_display", 1400.0, 1000.0, 6400.0), ("none", 5000.0, 5000.0, 6400.0)])
+        assert_frame_equal(_sorted(result), expected)
+
+    @pytest.mark.parametrize(
+        ("n_stores", "feature_spend", "rows"),
+        [
+            # Store 101's week 6 follows its feature and takes its level of 100; store 102 keeps its actuals.
+            (2, 300.0, [("feature", 300.0, 100.0, 2200.0), ("none", 1900.0, 1900.0, 2200.0)]),
+            (3, 150.0, [("feature", 150.0, 100.0, 3050.0), ("none", 2900.0, 2900.0, 3050.0)]),
+        ],
+        ids=["two_stores", "three_stores"],
+    )
+    def test_condition_is_decided_per_store_item_week(self, baseline_weeks, n_stores, feature_spend, rows):
+        """Only the featured store's week goes to feature; the other stores' same week stays none."""
+        df = _stores_with_feature(baseline_weeks, n_stores, feature_spend)
+        result = PromoDecomposition(df, promo_flag_cols="feature").df
+        assert_frame_equal(_sorted(result), _expected(rows))
+
+    def test_week_after_a_promotion_takes_the_level(self, baseline_weeks):
+        """The week after the feature sells 70 but is left out of the level: its base is 100, its condition none.
+
+        The feature's share of base is 100 / 300.
+        """
+        df = baseline_weeks([100.0, 200.0, 70.0], flags={"feature": [0, 1, 0]})
+        result = PromoDecomposition(df, promo_flag_cols="feature").df
+        expected = _expected([("feature", 200.0, 100.0, 370.0), ("none", 170.0, 200.0, 370.0)])
+        assert_frame_equal(_sorted(result), expected)
+
+    def test_post_promotion_week_is_exactly_one_calendar_week_later(self, baseline_weeks):
+        """Week 6 has no row, so week 7 follows no promotion: the level is 800 over 9 open weeks, not 700 over 8."""
+        df = baseline_weeks(
+            [300.0 if week == FEATURE_WEEK else 100.0 for week in range(TEN_WEEKS)],
+            flags={"feature": [1 if week == FEATURE_WEEK else 0 for week in range(TEN_WEEKS)]},
+        ).drop(index=FEATURE_WEEK + 1)
+        result = PromoDecomposition(df, promo_flag_cols="feature").df
+        expected = _expected([("feature", 300.0, 800.0 / 9, 1100.0), ("none", 800.0, 800.0, 1100.0)])
+        assert_frame_equal(_sorted(result), expected)
+
+    @pytest.mark.parametrize(
+        ("category_col", "milk_feature_base"),
+        [
+            # Within Dairy the index is 1 every week (butter is flat), so milk's feature week takes its level, 100.
+            (CATEGORY, 100.0),
+            # Across both categories bread's unpromoted spike enters: milk's weeks 5 and 6 are left out, the index is
+            # 360 / 306 in week 5 and 400 / 406 in milk's other weeks, so its level is 100 x 406 / 400 = 101.5.
+            (None, 101.5 * 360.0 / 306.0),
+        ],
+        ids=["within_category", "whole_input"],
+    )
+    def test_category_col_bounds_the_index(self, baseline_weeks, category_col, milk_feature_base):
+        """With category_col, each category's weekly index comes from its own unpromoted items only."""
+        feature = {"feature": [1 if week == FEATURE_WEEK else 0 for week in range(TEN_WEEKS)]}
+        no_feature = {"feature": [0] * TEN_WEEKS}
+        milk = baseline_weeks([150.0 if week == FEATURE_WEEK else 100.0 for week in range(TEN_WEEKS)], flags=feature)
+        butter = baseline_weeks([100.0] * TEN_WEEKS, product_id=502, flags=no_feature)
+        bread = baseline_weeks(
+            [260.0 if week == FEATURE_WEEK else 200.0 for week in range(TEN_WEEKS)], product_id=503, flags=no_feature
         )
-        assert_frame_equal(result, expected)
+        df = pd.concat(
+            [
+                milk.assign(**{CATEGORY: "Dairy"}),
+                butter.assign(**{CATEGORY: "Dairy"}),
+                bread.assign(**{CATEGORY: "Bakery"}),
+            ],
+            ignore_index=True,
+        )
+        result = PromoDecomposition(df, promo_flag_cols="feature", category_col=category_col).df
+        feature_base = result.loc[result[CONDITION] == "feature", "base_decomposed_sales"].iloc[0]
+        assert feature_base == pytest.approx(milk_feature_base)
 
     @pytest.mark.parametrize("spend_dtype", SPEND_DTYPES)
     def test_grouped_denominators_are_per_group_and_null_group_is_kept(
         self, baseline_weeks, two_promotions, spend_dtype
     ):
-        """Each category divides by its own base and sales; a product with no category is its own group.
+        """Each category divides by its own base, sales and incremental; a product with no category is its own group.
 
         Spend stored as integers or decimals gives the same values as floats.
         """
@@ -143,87 +232,40 @@ class TestPromoDecomposition:
         df = pd.concat([snacks, uncategorised, beverages], ignore_index=True)
         table = ibis.memtable(df).cast({cols.unit_spend: spend_dtype})
         result = PromoDecomposition(table, promo_flag_cols=PROMO_FLAG_COLS, group_col=CATEGORY).df
-        expected = pd.DataFrame(
-            {
-                CONDITION: ["display", "feature", "none", "none", "display", "none"],
-                CATEGORY: ["Beverages", "Beverages", "Beverages", "Snacks", None, None],
-                "base_decomposed_sales": [500.0, 500.0, 5000.0, 8400.0, 300.0, 3300.0],
-                "pct_base_decomposed_sales": [1 / 12, 1 / 12, 10 / 12, 1.0, 1 / 12, 11 / 12],
-                "pct_base_decomposed_sales_to_total_sales": [
-                    500.0 / 6700.0,
-                    500.0 / 6700.0,
-                    5000.0 / 6700.0,
-                    1.0,
-                    300.0 / 3900.0,
-                    3300.0 / 3900.0,
-                ],
-            }
+        expected = _expected(
+            [
+                ("display", "Beverages", 800.0, 500.0, 6700.0),
+                ("feature", "Beverages", 900.0, 500.0, 6700.0),
+                ("none", "Beverages", 5000.0, 5000.0, 6700.0),
+                ("none", "Snacks", 8400.0, 8400.0, 8400.0),
+                ("display", None, 600.0, 300.0, 3900.0),
+                ("none", None, 3300.0, 3300.0, 3900.0),
+            ],
+            group_cols=[CATEGORY],
         )
-        assert_frame_equal(result, expected)
+        assert_frame_equal(_sorted(result, [CATEGORY, CONDITION]), expected)
 
-    def test_missing_weeks_keep_later_weeks_at_their_calendar_phase(self, baseline_weeks):
-        """A 20-week gap leaves the featured week after it on the annual cycle it had without the gap."""
-        spend = [1000 + 2 * w + 200 * np.sin(2 * np.pi * w / 52) for w in range(104)]
-        expected_base = spend[70]
-        spend[70] += 500
-        feature = [0] * len(spend)
-        feature[70] = 1
-        df = baseline_weeks(spend, flags={"feature": feature})
-        df = df[~df.index.isin(range(40, 60))]
-        result = PromoDecomposition(df, promo_flag_cols="feature").df
-        feature_base = result.loc[result[CONDITION] == "feature", "base_decomposed_sales"].iloc[0]
-        assert feature_base == pytest.approx(expected_base, abs=0.01)
-
-    def test_null_spend_line_does_not_take_the_week(self, baseline_weeks):
-        """A promoted line with no recorded spend does not outweigh the week's real spend."""
-        df = baseline_weeks([500.0] * WEEKS, flags=_flags())
-        unpriced_feature_line = df.iloc[[4]].assign(**{cols.unit_spend: np.nan, "feature": 1})
-        result = PromoDecomposition(
-            pd.concat([df, unpriced_feature_line], ignore_index=True), promo_flag_cols=PROMO_FLAG_COLS
-        ).df
-        expected = pd.DataFrame(
-            {
-                CONDITION: ["none"],
-                "base_decomposed_sales": [6000.0],
-                "pct_base_decomposed_sales": [1.0],
-                "pct_base_decomposed_sales_to_total_sales": [1.0],
-            }
-        )
-        assert_frame_equal(result, expected)
+    @pytest.mark.parametrize(
+        ("extra_line", "spend"),
+        [
+            ({cols.unit_spend: np.nan, "feature": 1}, [500.0] * WEEKS),
+            ({cols.transaction_date: pd.NaT, cols.unit_spend: 10.0, "feature": 1}, [500.0] * WEEKS),
+        ],
+        ids=["null_spend", "no_date"],
+    )
+    def test_lines_without_spend_or_date_are_dropped(self, baseline_weeks, extra_line, spend):
+        """A featured line with no spend or no date adds no feature condition and nothing to sales."""
+        df = baseline_weeks(spend, flags=_flags())
+        line = df.iloc[[4]].assign(**extra_line)
+        result = PromoDecomposition(pd.concat([df, line], ignore_index=True), promo_flag_cols=PROMO_FLAG_COLS).df
+        assert_frame_equal(result, _expected([("none", 6000.0, 6000.0, 6000.0)]))
 
     def test_week_without_recorded_spend_is_dropped(self, baseline_weeks):
-        """A featured week whose spend is NULL adds no feature condition and is not fitted."""
+        """A featured week whose spend is NULL adds no feature condition and no week after a promotion."""
         result = PromoDecomposition(
             baseline_weeks(_spiked({4: np.nan}), flags=_flags(feature_weeks={4})), promo_flag_cols=PROMO_FLAG_COLS
         ).df
-        expected = pd.DataFrame(
-            {
-                CONDITION: ["none"],
-                "base_decomposed_sales": [5500.0],
-                "pct_base_decomposed_sales": [1.0],
-                "pct_base_decomposed_sales_to_total_sales": [1.0],
-            }
-        )
-        assert_frame_equal(result, expected)
-
-    def test_undated_rows_are_excluded(self, baseline_weeks):
-        """A featured line with no date adds no feature condition and nothing to the sales total."""
-        df = baseline_weeks([500.0] * WEEKS, flags=_flags())
-        undated_feature_line = df.iloc[[0]].assign(
-            **{cols.transaction_date: pd.NaT, cols.unit_spend: 10.0, "feature": 1}
-        )
-        result = PromoDecomposition(
-            pd.concat([df, undated_feature_line], ignore_index=True), promo_flag_cols=PROMO_FLAG_COLS
-        ).df
-        expected = pd.DataFrame(
-            {
-                CONDITION: ["none"],
-                "base_decomposed_sales": [6000.0],
-                "pct_base_decomposed_sales": [1.0],
-                "pct_base_decomposed_sales_to_total_sales": [1.0],
-            }
-        )
-        assert_frame_equal(result, expected)
+        assert_frame_equal(result, _expected([("none", 5500.0, 5500.0, 5500.0)]))
 
     def test_numeric_flags_with_missing_values(self, baseline_weeks):
         """Any non-zero flag value marks the flag on; zero and a missing value mark it off."""
@@ -234,15 +276,8 @@ class TestPromoDecomposition:
         result = PromoDecomposition(
             baseline_weeks(_spiked({4: 1500.0, 8: 1400.0}), flags=flags), promo_flag_cols=PROMO_FLAG_COLS
         ).df
-        expected = pd.DataFrame(
-            {
-                CONDITION: ["feature", "none"],
-                "base_decomposed_sales": [1000.0, 5000.0],
-                "pct_base_decomposed_sales": [2 / 12, 10 / 12],
-                "pct_base_decomposed_sales_to_total_sales": [1000.0 / 7900.0, 5000.0 / 7900.0],
-            }
-        )
-        assert_frame_equal(result, expected)
+        expected = _expected([("feature", 2900.0, 1000.0, 7900.0), ("none", 5000.0, 5000.0, 7900.0)])
+        assert_frame_equal(_sorted(result), expected)
 
     def test_one_size_over_sales_of_every_size(self, baseline_weeks, two_promotions):
         """One size's base by condition over the sales of all sizes takes two calls: decompose the size, divide."""
@@ -251,14 +286,14 @@ class TestPromoDecomposition:
             **{SIZE: "Coca-Cola 1L"}
         )
         df = pd.concat([small, large], ignore_index=True)
-        decomposed = PromoDecomposition(df[df[SIZE] == "Coca-Cola 500ml"], promo_flag_cols=PROMO_FLAG_COLS).df
+        decomposed = _sorted(PromoDecomposition(df[df[SIZE] == "Coca-Cola 500ml"], promo_flag_cols=PROMO_FLAG_COLS).df)
         result = decomposed[[CONDITION]].assign(
             pct_of_all_sizes=decomposed["base_decomposed_sales"] / df[cols.unit_spend].sum()
         )
         expected = pd.DataFrame(
             {
                 CONDITION: ["display", "feature", "none"],
-                "pct_of_all_sizes": [0.026737967914439, 0.026737967914439, 0.267379679144385],
+                "pct_of_all_sizes": [500.0 / 18700.0, 500.0 / 18700.0, 5000.0 / 18700.0],
             }
         )
         assert_frame_equal(result, expected)
@@ -276,6 +311,19 @@ class TestPromoDecomposition:
         df = two_promotions if drop_col is None else two_promotions.drop(columns=[drop_col])
         with pytest.raises(ValueError, match=match):
             PromoDecomposition(df, promo_flag_cols=promo_flag_cols)
+
+    @pytest.mark.parametrize(
+        ("category_col", "error", "match"),
+        [
+            ([SIZE], TypeError, "category_col must be a single column name"),
+            ("aisle", ValueError, "category_col references columns not present"),
+        ],
+        ids=["list", "missing"],
+    )
+    def test_invalid_category_col_raises(self, two_promotions, category_col, error, match):
+        """category_col names one existing column."""
+        with pytest.raises(error, match=match):
+            PromoDecomposition(two_promotions, promo_flag_cols=PROMO_FLAG_COLS, category_col=category_col)
 
     def test_repeated_flag_column_raises(self, two_promotions):
         """A flag column listed twice raises instead of forming a condition from the flag with itself."""
@@ -297,15 +345,10 @@ class TestPromoDecomposition:
         """True/False flags decompose the same way as 1/0 flags."""
         df = two_promotions.astype({"feature": bool, "display": bool})
         result = PromoDecomposition(df, promo_flag_cols=PROMO_FLAG_COLS).df
-        expected = pd.DataFrame(
-            {
-                CONDITION: ["display", "feature", "none"],
-                "base_decomposed_sales": [500.0, 500.0, 5000.0],
-                "pct_base_decomposed_sales": [1 / 12, 1 / 12, 10 / 12],
-                "pct_base_decomposed_sales_to_total_sales": [500.0 / 6700.0, 500.0 / 6700.0, 5000.0 / 6700.0],
-            }
+        expected = _expected(
+            [("display", 800.0, 500.0, 6700.0), ("feature", 900.0, 500.0, 6700.0), ("none", 5000.0, 5000.0, 6700.0)]
         )
-        assert_frame_equal(result, expected)
+        assert_frame_equal(_sorted(result), expected)
 
     @pytest.mark.parametrize(
         ("to_bad_dates", "error"),
@@ -323,19 +366,41 @@ class TestPromoDecomposition:
 
     def test_empty_input_returns_empty_typed_frame(self, two_promotions):
         """No rows gives no conditions, with the condition column and float metric columns typed."""
-        result = PromoDecomposition(two_promotions.iloc[:0], promo_flag_cols=PROMO_FLAG_COLS).df
+        result = PromoDecomposition(
+            two_promotions.assign(**{CATEGORY: "Beverages"}).iloc[:0],
+            promo_flag_cols=PROMO_FLAG_COLS,
+            group_col=CATEGORY,
+        ).df
         expected = pd.DataFrame(
-            {CONDITION: pd.Series([], dtype="object")} | {col: pd.Series([], dtype="float64") for col in METRIC_COLS}
+            {CONDITION: pd.Series([], dtype="object"), CATEGORY: pd.Series([], dtype="object")}
+            | {col: pd.Series([], dtype="float64") for col in METRIC_COLS}
         )
         assert_frame_equal(result, expected)
 
-    def test_weekly_query_reads_table_once(self, two_promotions, count_table_reads):
-        """The one query behind every column reads the transactions table once."""
-        query = _condition_weekly_spend(ibis.memtable(two_promotions), [cols.product_id], PROMO_FLAG_COLS)
-        assert count_table_reads(query) == 1
+    @pytest.mark.parametrize(
+        ("store", "group_col", "category_col"),
+        [(False, None, None), (True, None, None), (True, SIZE, CATEGORY), (True, cols.store_id, None)],
+        ids=["product_only", "store_and_product", "size_across_categories", "by_store"],
+    )
+    def test_reads_table_once(self, two_promotions, count_table_reads, store, group_col, category_col):
+        """The query behind every column reads the transactions table once."""
+        df = two_promotions.assign(**{SIZE: "Coca-Cola 500ml", CATEGORY: "Beverages"})
+        if store:
+            df = df.assign(**{cols.store_id: 101})
+        metrics = PromoDecomposition(
+            ibis.memtable(df), promo_flag_cols=PROMO_FLAG_COLS, group_col=group_col, category_col=category_col
+        )
+        assert count_table_reads(metrics.table) == 1
 
     @pytest.mark.parametrize("dialect", WAREHOUSE_DIALECTS)
-    def test_weekly_query_compiles_without_regex(self, two_promotions, dialect):
-        """The weekly query compiles for each warehouse dialect and leaves the condition label to pandas."""
-        query = _condition_weekly_spend(ibis.memtable(two_promotions), [cols.product_id], PROMO_FLAG_COLS)
-        assert "REGEXP" not in ibis.to_sql(query, dialect=dialect).upper()
+    def test_compiles_without_regex(self, two_promotions, dialect):
+        """The query compiles for each warehouse dialect and builds the condition label without a regex."""
+        df = two_promotions.assign(**{cols.store_id: 101, CATEGORY: "Beverages"})
+        metrics = PromoDecomposition(ibis.memtable(df), promo_flag_cols=PROMO_FLAG_COLS, category_col=CATEGORY)
+        assert "REGEXP" not in ibis.to_sql(metrics.table, dialect=dialect).upper()
+
+    def test_no_boolean_select_column_reaches_sql_server(self, two_promotions, distribution_boolean_select_aliases):
+        """SQL Server cannot select a predicate as a column."""
+        df = two_promotions.assign(**{cols.store_id: 101}).astype({"feature": bool})
+        metrics = PromoDecomposition(ibis.memtable(df), promo_flag_cols=PROMO_FLAG_COLS)
+        assert distribution_boolean_select_aliases(metrics.table) == []

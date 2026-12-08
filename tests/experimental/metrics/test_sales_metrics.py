@@ -15,7 +15,7 @@ BRAND = "brand_name"
 ALL_METRIC_COLS = [
     "sales",
     "sales_share_of_category",
-    "items_moved",
+    "units",
     "avg_price",
     "markdown_spend",
     "weighted_avg_pct_price_cut",
@@ -122,8 +122,8 @@ VALUE_CASES = [
             cols.unit_qty: [2, 1, 3, 1, 4],
         },
         None,
-        {"items_moved": [11]},
-        id="items_moved-no_grouping",
+        {"units": [11]},
+        id="units-no_grouping",
     ),
     pytest.param(
         {
@@ -132,8 +132,8 @@ VALUE_CASES = [
             cols.unit_qty: [2, 1, 3, 1, 4],
         },
         BRAND,
-        {BRAND: ["Crunchy Bites", "Fizzy Pop"], "items_moved": [6, 5]},
-        id="items_moved-by_brand",
+        {BRAND: ["Crunchy Bites", "Fizzy Pop"], "units": [6, 5]},
+        id="units-by_brand",
     ),
     pytest.param(
         {
@@ -142,8 +142,8 @@ VALUE_CASES = [
             cols.unit_qty: [2.0, np.nan, 4.0],
         },
         BRAND,
-        {BRAND: ["Crunchy Bites", "Fizzy Pop"], "items_moved": [2.0, 4.0]},
-        id="items_moved-nan_quantity_excluded",
+        {BRAND: ["Crunchy Bites", "Fizzy Pop"], "units": [2.0, 4.0]},
+        id="units-nan_quantity_excluded",
     ),
     pytest.param(
         {
@@ -321,29 +321,68 @@ VALUE_CASES = [
         id="base_price-no_promoted_equals_avg_price",
     ),
     pytest.param(
+        {cols.unit_spend: [99.0, 50.0], cols.unit_qty: [1, 1], cols.unit_discount: [1.0, 50.0]},
+        None,
+        {
+            "markdown_spend": [50.0],
+            "weighted_avg_pct_price_cut": [0.5],
+            "weighted_avg_pct_price_reduction": [0.5],
+            "weighted_avg_base_price": [99.5],
+        },
+        id="discount_under_five_percent_is_not_a_price_cut",
+    ),
+    pytest.param(
+        {cols.unit_spend: [95.0, 99.0], cols.unit_discount: [5.0, 1.0]},
+        None,
+        {"markdown_spend": [5.0], "weighted_avg_pct_price_cut": [0.05]},
+        id="discount_of_exactly_five_percent_is_a_price_cut",
+    ),
+    pytest.param(
+        {cols.unit_spend: [-10.0, 12.0], cols.unit_discount: [-2.0, 3.0]},
+        None,
+        {"markdown_spend": [3.0], "weighted_avg_pct_price_cut": [0.2]},
+        id="negative_discount_is_not_a_price_cut",
+    ),
+    pytest.param(
         {cols.unit_spend: [10.0, np.nan, 6.0], cols.unit_qty: [2, 1, 1], cols.unit_discount: [0.0, 2.0, 2.0]},
         None,
         {
             "sales": [16.0],
-            "items_moved": [4],
+            "units": [4],
             "avg_price": [4.0],
-            "markdown_spend": [4.0],
-            "weighted_avg_pct_price_cut": [0.4],
-            "weighted_avg_pct_price_reduction": [0.4],
-            "weighted_avg_base_price": [4.5],
+            "markdown_spend": [2.0],
+            "weighted_avg_pct_price_cut": [0.25],
+            "weighted_avg_pct_price_reduction": [0.25],
+            # The NULL-spend line leaves the base price entirely: (16 + 2) / 3.
+            "weighted_avg_base_price": [6.0],
         },
-        id="nan_spend_on_promoted_line",
+        id="nan_spend_line_is_not_a_price_cut",
     ),
     pytest.param(
         {cols.unit_spend: [10.0, np.nan, 6.0], cols.unit_qty: [2, 1, 1], cols.unit_discount: [0.0, 2.0, np.nan]},
         None,
         {
-            "markdown_spend": [2.0],
-            "weighted_avg_pct_price_cut": [1.0],
-            "weighted_avg_pct_price_reduction": [1.0],
-            "weighted_avg_base_price": [4.0],
+            "markdown_spend": [0.0],
+            "weighted_avg_pct_price_cut": [np.nan],
+            "weighted_avg_pct_price_reduction": [np.nan],
+            # Only the first line has spend, discount and quantity: 10 / 2.
+            "weighted_avg_base_price": [5.0],
         },
-        id="nan_discount_counts_as_zero",
+        id="nan_discount_line_is_not_a_price_cut",
+    ),
+    pytest.param(
+        {
+            cols.store_id: [10, 10, 20, 20],
+            BRAND: ["Crunchy Bites", "Fizzy Pop", "Crunchy Bites", "Fizzy Pop"],
+            cols.unit_spend: [100.0, 100.0, 50.0, 750.0],
+        },
+        [cols.store_id, BRAND],
+        {
+            cols.store_id: [10, 10, 20, 20],
+            BRAND: ["Crunchy Bites", "Fizzy Pop", "Crunchy Bites", "Fizzy Pop"],
+            "sales_share_of_category": [0.1, 0.1, 0.05, 0.75],
+        },
+        id="share-across_stores_without_geography",
     ),
 ]
 
@@ -380,7 +419,7 @@ class TestSalesMetrics:
                 BRAND: ["Crunchy Bites", "Fizzy Pop"],
                 "sales": [42.0, 8.0],
                 "sales_share_of_category": [0.84, 0.16],
-                "items_moved": [8, 2],
+                "units": [8, 2],
                 "avg_price": [5.25, 4.0],
                 "markdown_spend": [0.0, 2.0],
                 "weighted_avg_pct_price_cut": [np.nan, 0.2],
@@ -389,6 +428,40 @@ class TestSalesMetrics:
             }
         )
         assert_frame_equal(result, expected)
+
+    def test_geography_cols_scope_the_category_share(self):
+        """With geography_cols, a brand's share is of the sales in its own store, not of every store's."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [10, 10, 20, 20],
+                BRAND: ["Crunchy Bites", "Fizzy Pop", "Crunchy Bites", "Fizzy Pop"],
+                cols.unit_spend: [100.0, 100.0, 50.0, 750.0],
+            }
+        )
+        result = SalesMetrics(df, group_col=[cols.store_id, BRAND], geography_cols=cols.store_id).df
+        result = result.sort_values([cols.store_id, BRAND]).reset_index(drop=True)
+        assert result["sales_share_of_category"].tolist() == [0.5, 0.5, 0.0625, 0.9375]
+
+    def test_base_price_is_sales_plus_markdown_per_unit(self):
+        """On complete lines the base price equals (sales + markdown_spend) / units from the class's own columns."""
+        df = pd.DataFrame(
+            {
+                BRAND: ["Crunchy Bites", "Crunchy Bites", "Fizzy Pop", "Fizzy Pop"],
+                cols.unit_spend: [99.0, 50.0, 8.0, 6.0],
+                cols.unit_qty: [1, 1, 2, 3],
+                cols.unit_discount: [1.0, 50.0, 0.0, 2.0],
+            }
+        )
+        result = SalesMetrics(df, group_col=BRAND).df.sort_values(BRAND).reset_index(drop=True)
+        from_own_columns = (result["sales"] + result["markdown_spend"]) / result["units"]
+        assert result["weighted_avg_base_price"].tolist() == [99.5, 3.2]
+        assert result["weighted_avg_base_price"].tolist() == from_own_columns.tolist()
+
+    def test_geography_col_outside_group_col_raises(self):
+        """A geography column that is not grouped by cannot scope the share."""
+        df = pd.DataFrame({cols.store_id: [10, 20], BRAND: ["Crunchy Bites", "Fizzy Pop"], cols.unit_spend: [5.0, 7.0]})
+        with pytest.raises(ValueError, match=f"geography_cols column '{cols.store_id}' must also be in group_col"):
+            SalesMetrics(df, group_col=BRAND, geography_cols=cols.store_id)
 
     def test_accepts_ibis_table(self):
         """An ibis Table input gives the same result as the pandas frame it wraps."""
@@ -407,7 +480,7 @@ class TestSalesMetrics:
         ("optional_cols", "expected_cols"),
         [
             ([], [BRAND, "sales", "sales_share_of_category"]),
-            ([cols.unit_qty], [BRAND, "sales", "sales_share_of_category", "items_moved", "avg_price"]),
+            ([cols.unit_qty], [BRAND, "sales", "sales_share_of_category", "units", "avg_price"]),
             (
                 [cols.unit_discount],
                 [
@@ -443,7 +516,7 @@ class TestSalesMetrics:
                     {
                         "sales": [np.nan],
                         "sales_share_of_category": [np.nan],
-                        "items_moved": pd.Series([None], dtype="object"),
+                        "units": pd.Series([None], dtype="object"),
                         "avg_price": [np.nan],
                         "markdown_spend": [np.nan],
                         "weighted_avg_pct_price_cut": [np.nan],
@@ -459,7 +532,7 @@ class TestSalesMetrics:
                         BRAND: pd.Series([], dtype="object"),
                         **{col: pd.Series([], dtype="float64") for col in ALL_METRIC_COLS},
                     }
-                ).astype({"items_moved": "int64"}),
+                ).astype({"units": "int64"}),
             ),
         ],
         ids=["no_grouping_gives_one_null_row", "grouped_gives_no_rows"],
@@ -490,7 +563,8 @@ class TestSalesMetrics:
         with pytest.raises(ValueError, match=match):
             SalesMetrics(df, group_col=group_col)
 
-    def test_reads_table_once(self, count_table_reads):
+    @pytest.mark.parametrize("geography_cols", [None, BRAND], ids=["whole_input", "within_geography"])
+    def test_reads_table_once(self, count_table_reads, geography_cols):
         """Every column, the category share included, comes from one read of the transactions table."""
         df = pd.DataFrame(
             {
@@ -500,4 +574,4 @@ class TestSalesMetrics:
                 cols.unit_discount: [0.0, 1.0],
             }
         )
-        assert count_table_reads(SalesMetrics(df, group_col=BRAND).table) == 1
+        assert count_table_reads(SalesMetrics(df, group_col=BRAND, geography_cols=geography_cols).table) == 1

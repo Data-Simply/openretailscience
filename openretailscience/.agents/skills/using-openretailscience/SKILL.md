@@ -101,10 +101,10 @@ Prefer reading the relevant script over assembling calls from signatures alone.
 | BTYD summary (frequency/recency/T/monetary) for pymc-marketing CLV models | `experimental.clv.CLVStats` |
 | Sales, units, share of category, average/base price, markdown | `experimental.metrics.sales_metrics.SalesMetrics` |
 | Baseline / base / incremental / bump sales, promo lift | `experimental.metrics.baseline_metrics.BaselineMetrics` |
-| Base sales by promotion condition | `experimental.metrics.promo_decomposition.PromoDecomposition` |
+| Sales, base and lift by promotion condition | `experimental.metrics.promo_decomposition.PromoDecomposition` |
 | % of stores, ACV, % ACV, % CWD, velocity | `experimental.metrics.store_distribution.StoreDistributionMetrics` |
-| TDP, average items per store | `experimental.metrics.item_distribution.ItemDistributionMetrics` |
-| Weeks in distribution, AWW / CWW | `experimental.metrics.weekly_distribution.WeeklyDistributionMetrics` |
+| TDP, items per store, items moved | `experimental.metrics.item_distribution.ItemDistributionMetrics` |
+| Weeks in distribution, distribution weeks | `experimental.metrics.weekly_distribution.WeeklyDistributionMetrics` |
 | Rank items by several weighted metrics | `analysis.composite_rank.CompositeRank` |
 | Great-circle customer-to-store distance | `analysis.haversine.haversine_distance` |
 
