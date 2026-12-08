@@ -15,6 +15,7 @@ PROMO_FLAG_COLS = ["feature", "display"]
 CONDITION = "promo_condition"
 CATEGORY = "category_name"
 SIZE = "product_name"
+SEGMENT = "customer_segment"
 WEEKS = 12
 TEN_WEEKS = 10
 FEATURE_WEEK = 5
@@ -24,7 +25,7 @@ METRIC_COLS = [
     "sales",
     "base_decomposed_sales",
     "incremental_decomposed_sales",
-    "pct_base_decomposed_sales",
+    "share_of_decomposed_base",
     "pct_base_decomposed_sales_to_total_sales",
     "pct_incremental_decomposed_sales",
 ]
@@ -53,7 +54,7 @@ def _expected(rows, group_cols=()):
     frame["incremental_decomposed_sales"] = frame["sales"] - frame["base_decomposed_sales"]
     groups = frame.groupby([frame[col].fillna("") for col in group_cols] or np.zeros(len(frame)))
     for column, share in [
-        ("base_decomposed_sales", "pct_base_decomposed_sales"),
+        ("base_decomposed_sales", "share_of_decomposed_base"),
         ("incremental_decomposed_sales", "pct_incremental_decomposed_sales"),
     ]:
         frame[share] = frame[column] / groups[column].transform("sum")
@@ -174,14 +175,73 @@ class TestPromoDecomposition:
         expected = _expected([("feature", 200.0, 100.0, 370.0), ("none", 170.0, 200.0, 370.0)])
         assert_frame_equal(_sorted(result), expected)
 
-    def test_post_promotion_week_is_exactly_one_calendar_week_later(self, baseline_weeks):
-        """Week 6 has no row, so week 7 follows no promotion: the level is 800 over 9 open weeks, not 700 over 8."""
+    @pytest.mark.parametrize(
+        ("spend", "feature_week", "dropped_weeks", "rows"),
+        [
+            # Week 6 has no row, so week 7 follows no promotion and week 6 is unknown: the level is 800 / 8.
+            (
+                [300.0 if week == FEATURE_WEEK else 100.0 for week in range(TEN_WEEKS)],
+                FEATURE_WEEK,
+                [FEATURE_WEEK + 1],
+                [("feature", 300.0, 100.0, 1100.0), ("none", 800.0, 800.0, 1100.0)],
+            ),
+            (
+                [100.0, 100.0, 300.0, 100.0, 100.0, 100.0],
+                2,
+                [3],
+                [("feature", 300.0, 100.0, 700.0), ("none", 400.0, 400.0, 700.0)],
+            ),
+            # Week 4's only line has NULL spend, so week 4 is unknown; week 9 follows the feature and takes 500.
+            (
+                _spiked({4: np.nan}),
+                8,
+                [],
+                [("feature", 500.0, 500.0, 5500.0), ("none", 5000.0, 5000.0, 5500.0)],
+            ),
+        ],
+        ids=["week_after_has_no_row", "gap_after_the_feature", "null_spend_week"],
+    )
+    def test_week_without_a_row_is_unknown_when_nothing_else_sold(
+        self, baseline_weeks, spend, feature_week, dropped_weeks, rows
+    ):
+        """A week with no row, in a store that sold nothing else that week, is out of the level's weeks."""
         df = baseline_weeks(
-            [300.0 if week == FEATURE_WEEK else 100.0 for week in range(TEN_WEEKS)],
-            flags={"feature": [1 if week == FEATURE_WEEK else 0 for week in range(TEN_WEEKS)]},
-        ).drop(index=FEATURE_WEEK + 1)
+            spend, flags={"feature": [1 if week == feature_week else 0 for week in range(len(spend))]}
+        ).drop(index=dropped_weeks)
         result = PromoDecomposition(df, promo_flag_cols="feature").df
-        expected = _expected([("feature", 300.0, 800.0 / 9, 1100.0), ("none", 800.0, 800.0, 1100.0)])
+        assert_frame_equal(_sorted(result), _expected(rows))
+
+    def test_segments_of_one_store_item_week_share_its_condition(self, baseline_weeks):
+        """Week 5 has a featured Loyalty line and a plain Walk-in line: both are in the feature condition.
+
+        The store-item-week's level of 100 is shared 300 : 100 by spend.
+        """
+        weeks = baseline_weeks([100.0] * TEN_WEEKS, store_id=101, flags={"feature": [0] * TEN_WEEKS})
+        weeks = weeks.assign(**{SEGMENT: "Loyalty"})
+        week_five = weeks.iloc[[FEATURE_WEEK] * 2].assign(
+            **{SEGMENT: ["Loyalty", "Walk-in"], cols.unit_spend: [300.0, 100.0], "feature": [1, 0]}
+        )
+        df = pd.concat([weeks.drop(index=FEATURE_WEEK), week_five], ignore_index=True)
+        result = PromoDecomposition(df, promo_flag_cols="feature", group_col=SEGMENT).df
+        expected = _expected(
+            [
+                ("feature", "Loyalty", 300.0, 75.0, 1200.0),
+                ("none", "Loyalty", 900.0, 900.0, 1200.0),
+                ("feature", "Walk-in", 100.0, 25.0, 100.0),
+            ],
+            group_cols=[SEGMENT],
+        )
+        assert_frame_equal(_sorted(result, [SEGMENT, CONDITION]), expected)
+
+    def test_rows_without_a_store_keep_their_sales_as_base(self, baseline_weeks):
+        """A NULL store's featured week keeps its 150 as base and its next week is not held out."""
+        featured = {"feature": [1 if week == FEATURE_WEEK else 0 for week in range(TEN_WEEKS)]}
+        stored = baseline_weeks([100.0] * TEN_WEEKS, store_id=101, flags={"feature": [0] * TEN_WEEKS})
+        no_store = baseline_weeks(
+            [150.0 if week == FEATURE_WEEK else 50.0 for week in range(TEN_WEEKS)], flags=featured
+        ).assign(**{cols.store_id: np.nan})
+        result = PromoDecomposition(pd.concat([stored, no_store], ignore_index=True), promo_flag_cols="feature").df
+        expected = _expected([("feature", 150.0, 150.0, 1600.0), ("none", 1450.0, 1450.0, 1600.0)])
         assert_frame_equal(_sorted(result), expected)
 
     @pytest.mark.parametrize(
@@ -304,10 +364,11 @@ class TestPromoDecomposition:
             (None, ["feature", "tpr"], "promo_flag_cols references columns not present"),
             (cols.unit_spend, PROMO_FLAG_COLS, "Input data is missing required columns"),
             (cols.transaction_date, PROMO_FLAG_COLS, "Input data is missing required columns"),
+            (cols.product_id, PROMO_FLAG_COLS, f"Input data is missing required columns: \\['{cols.product_id}'\\]"),
         ],
     )
     def test_missing_column_raises(self, two_promotions, drop_col, promo_flag_cols, match):
-        """Spend, date and every promotion flag column are required."""
+        """Spend, date, product and every promotion flag column are required."""
         df = two_promotions if drop_col is None else two_promotions.drop(columns=[drop_col])
         with pytest.raises(ValueError, match=match):
             PromoDecomposition(df, promo_flag_cols=promo_flag_cols)

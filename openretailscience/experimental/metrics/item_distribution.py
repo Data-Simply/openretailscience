@@ -36,28 +36,20 @@ if TYPE_CHECKING:
 
 _ITEM_SELLS = "__orsm_item_sells__"
 _GROUP_SELLS = "__orsm_group_sells__"
-_ITEM_STORE_FIRST = "__orsm_item_store_first__"
 _GROUP_STORE_FIRST = "__orsm_group_store_first__"
 _STORE_FIRST = "__orsm_store_first__"
 _STORE_WEIGHTS = "__orsm_store_weights__"
-_GROUP_CATEGORY_STORE_FIRST = "__orsm_group_category_store_first__"
-_GROUP_CATEGORY_FIRST = "__orsm_group_category_first__"
-_CATEGORY_TOTAL = "__orsm_category_total__"
 _SALES = "__orsm_sales__"
 _KNOWN_SALES = "__orsm_known_sales__"
-_KNOWN_STORES = "__orsm_known_stores__"
 _ITEM_ACV = "__orsm_item_acv__"
 _GROUP_ACV = "__orsm_group_acv__"
 _ITEM_CWD_NUM = "__orsm_item_cwd_num__"
-_ITEM_CWD_DEN = "__orsm_item_cwd_den__"
 _ITEM_CWD = "__orsm_item_cwd__"
 _GROUP_CWD_NUM = "__orsm_group_cwd_num__"
-_GROUP_CWD_DEN = "__orsm_group_cwd_den__"
 _TOTAL_ACV = "__orsm_total_acv__"
 _ACV_ITEMS = "__orsm_acv_items__"
 _CWD_ITEMS = "__orsm_cwd_items__"
 _ALL_WEEKS = "__orsm_all_weeks__"
-_ZERO_WHEN_EMPTY = (_ITEM_ACV, _ITEM_CWD_NUM)
 
 
 def _flagged_cells(
@@ -68,86 +60,51 @@ def _flagged_cells(
     geography_cols: list[str],
     store_acv_col: str | None,
 ) -> ibis.Table:
-    """Aggregates to group x item x category x store cells with weights and the first-of flags the sums need."""
+    """Aggregates to item x store cells with weights and the first-of flags the group sums need."""
     store_col = get_option("column.store_id")
-    cell_keys = unique([*item_keys, *category_cols, store_col])
-    item_store = unique([*item_keys, store_col])
+    cell_keys = unique([*item_keys, store_col])
     group_store = unique([*group_cols, store_col])
     cells = weighted_cells(table, cell_keys, store_col, get_option("column.unit_spend"), category_cols, store_acv_col)
-    cells = cells.mutate(**{_ITEM_SELLS: selling(cells, cell_keys, item_store, store_col)})
+    cells = cells.mutate(**{_ITEM_SELLS: selling(cells, cell_keys, cell_keys, store_col)})
     # A store sells the group when it sells any of the group's items.
     cells = cells.mutate(**{_GROUP_SELLS: cells[_ITEM_SELLS].max().over(group_by=group_store)})
-    group_sells = cells[_GROUP_SELLS] == 1
     has_store = cells[store_col].notnull()  # noqa: PD004 (ibis API)
-    flags = {
-        _ITEM_STORE_FIRST: first_in(cell_keys, item_store, cells[_ITEM_SELLS] == 1),
-        _GROUP_STORE_FIRST: first_in(cell_keys, group_store, group_sells),
-        _STORE_FIRST: first_in(cell_keys, unique([*geography_cols, store_col]), has_store),
-    }
-    if len(category_cols) > 0:
-        flags[_GROUP_CATEGORY_STORE_FIRST] = first_in(
-            cell_keys, unique([*group_cols, *category_cols, store_col]), group_sells
-        )
-    return cells.mutate(**flags)
-
-
-def _per_item(
-    cells: ibis.Table, group_cols: list[str], item_keys: list[str], category_cols: list[str], geography_cols: list[str]
-) -> ibis.Table:
-    """Sums the cells to one row per item with its own and its group's distribution numerators and denominators."""
-    store_col = get_option("column.store_id")
-    mid_keys = unique([*item_keys, *category_cols])
-    mid_aggs = {
-        _SALES: _[SPEND].sum(),
-        _STORE_WEIGHTS: _[STORE_ACV].sum(where=_[_STORE_FIRST] == 1),
-        _ITEM_ACV: _[STORE_ACV].sum(where=_[_ITEM_STORE_FIRST] == 1),
-        _GROUP_ACV: _[STORE_ACV].sum(where=_[_GROUP_STORE_FIRST] == 1),
-    }
-    if len(category_cols) > 0:
-        mid_aggs[_ITEM_CWD_NUM] = _[CATEGORY_STORE].sum(where=_[_ITEM_SELLS] == 1)
-        mid_aggs[_GROUP_CWD_NUM] = _[CATEGORY_STORE].sum(where=_[_GROUP_CATEGORY_STORE_FIRST] == 1)
-    # An item no store sells has 0 distribution, not NULL.
-    item_aggs = {name: _[name].sum().fill_null(0) if name in _ZERO_WHEN_EMPTY else _[name].sum() for name in mid_aggs}
-    if len(category_cols) > 0:
-        mid_aggs[_KNOWN_SALES] = _[SPEND].sum(where=_[store_col].notnull())  # noqa: PD004 (ibis API)
-        mid_aggs[_KNOWN_STORES] = _[store_col].count()
-    mid = cells.group_by(mid_keys).aggregate(**mid_aggs)
-
-    if len(category_cols) > 0:
-        # Mid rows are one per (item, category); each category total enters an item, and a group, once, and only
-        # through rows at known stores.
-        group_category = unique([*group_cols, *category_cols])
-        mid = mid.mutate(
-            **{
-                _CATEGORY_TOTAL: mid[_KNOWN_SALES].sum().over(group_by=[*geography_cols, *category_cols]),
-                _GROUP_CATEGORY_FIRST: first_in(
-                    mid_keys, group_category, mid[_KNOWN_STORES].sum().over(group_by=group_category) > 0
-                ),
-            },
-        )
-        item_aggs[_ITEM_CWD_DEN] = _[_CATEGORY_TOTAL].sum(where=_[_KNOWN_STORES] > 0)
-        item_aggs[_GROUP_CWD_DEN] = _[_CATEGORY_TOTAL].sum(where=_[_GROUP_CATEGORY_FIRST] == 1)
-    per_item = mid.group_by(item_keys).aggregate(**item_aggs)
-    if len(category_cols) > 0:
-        per_item = per_item.mutate(**{_ITEM_CWD: _[_ITEM_CWD_NUM] / _[_ITEM_CWD_DEN].nullif(0)})
-    return per_item
+    return cells.mutate(
+        **{
+            _GROUP_STORE_FIRST: first_in(cell_keys, group_store, cells[_GROUP_SELLS] == 1),
+            _STORE_FIRST: first_in(cell_keys, unique([*geography_cols, store_col]), has_store),
+        },
+    )
 
 
 def _per_group(
-    per_item: ibis.Table, group_cols: list[str], category_cols: list[str], geography_cols: list[str]
+    cells: ibis.Table, group_cols: list[str], category_cols: list[str], geography_cols: list[str]
 ) -> ibis.Table:
-    """Sums the items to one row per group and adds the geography's store weight and the items-per-store ratios."""
-    group_aggs = {name: _[name].sum() for name in [_SALES, _STORE_WEIGHTS, _ITEM_ACV, _GROUP_ACV]}
+    """Sums the cells to one row per group with the geography's store weight, category total and the ratios."""
+    store_col = get_option("column.store_id")
+    # A group no store sells has 0 distribution, not NULL.
+    group_aggs = {
+        _SALES: _[SPEND].sum(),
+        _STORE_WEIGHTS: _[STORE_ACV].sum(where=_[_STORE_FIRST] == 1),
+        _ITEM_ACV: _[STORE_ACV].sum(where=_[_ITEM_SELLS] == 1).fill_null(0),
+        _GROUP_ACV: _[STORE_ACV].sum(where=_[_GROUP_STORE_FIRST] == 1),
+    }
     if len(category_cols) > 0:
-        group_aggs.update({name: _[name].sum() for name in [_ITEM_CWD, _GROUP_CWD_NUM, _GROUP_CWD_DEN]})
-    per_group = (per_item.group_by(group_cols) if len(group_cols) > 0 else per_item).aggregate(**group_aggs)
+        group_aggs[_ITEM_CWD_NUM] = _[CATEGORY_STORE].sum(where=_[_ITEM_SELLS] == 1).fill_null(0)
+        group_aggs[_GROUP_CWD_NUM] = _[CATEGORY_STORE].sum(where=_[_GROUP_STORE_FIRST] == 1)
+        group_aggs[_KNOWN_SALES] = _[SPEND].sum(where=_[store_col].notnull())  # noqa: PD004 (ibis API)
+    per_group = (cells.group_by(group_cols) if len(group_cols) > 0 else cells).aggregate(**group_aggs)
     parts = {
         _TOTAL_ACV: per_group[_STORE_WEIGHTS].sum().over(group_by=geography_cols).nullif(0),
         _ACV_ITEMS: per_group[_ITEM_ACV] / per_group[_GROUP_ACV].nullif(0),
     }
     if len(category_cols) > 0:
-        group_cwd = per_group[_GROUP_CWD_NUM] / per_group[_GROUP_CWD_DEN].nullif(0)
-        parts[_CWD_ITEMS] = per_group[_ITEM_CWD] / group_cwd.nullif(0)
+        # The category's spend at the geography's known stores, summed over every group of that category.
+        category_total = per_group[_KNOWN_SALES].sum().over(group_by=unique([*geography_cols, *category_cols]))
+        category_total = category_total.nullif(0)
+        parts[_ITEM_CWD] = per_group[_ITEM_CWD_NUM] / category_total
+        group_cwd = per_group[_GROUP_CWD_NUM] / category_total
+        parts[_CWD_ITEMS] = parts[_ITEM_CWD] / group_cwd.nullif(0)
     return per_group.mutate(**parts)
 
 
@@ -195,11 +152,9 @@ class ItemDistributionMetrics:
 
     - ``tdp``: the sum over the group's items of each item's % ACV, in points (0-100 per item).
     - ``tdp_cwd`` (needs ``category_col``): the same with each item's % CWD: its selling stores weighted by their
-      spend in the item's categories, over those categories' total spend.
+      spend in the group's category, over the category's total spend.
     - ``avg_items_per_store``: ``tdp`` over the group's own % ACV in points.
-    - ``avg_items_per_store_cwd`` (needs ``category_col``): ``tdp_cwd`` over the group's own % CWD in points. The
-      group's % CWD weights a selling store only by its spend in the categories where it has a row of the group, so
-      for a group spanning several categories this can exceed the number of items a store carries.
+    - ``avg_items_per_store_cwd`` (needs ``category_col``): ``tdp_cwd`` over the group's own % CWD in points.
     - ``sales_per_tdp``: the group's sales per ``tdp`` point.
     - ``sales_per_tdp_cwd`` (needs ``category_col``): the group's sales per ``tdp_cwd`` point.
     - ``avg_weekly_items`` (needs ``period`` and ``transaction_date``): items per store formed each week, with
@@ -219,10 +174,11 @@ class ItemDistributionMetrics:
     Args:
         df (pd.DataFrame | ibis.Table): Transaction data.
         group_col (str | list[str] | None, optional): Column(s) the item distributions are summed over, e.g.
-            ``"brand_name"``. May include the store or category column. Defaults to None for one total row.
+            ``"brand_name"``. May include the store column. Defaults to None for one total row.
         product_col (str | list[str] | None, optional): Column(s) identifying an item. Defaults to
             ``get_option("column.product_id")``.
-        category_col (str | None, optional): Category column for the CWD columns. Defaults to None.
+        category_col (str | None, optional): Category column for the CWD columns; must be one of the ``group_col``
+            columns, so each row sits in one category. Defaults to None.
         period (str | None, optional): ``"W"`` (or ``"week"``) for the weekly columns. Defaults to None.
         geography_cols (str | list[str] | None, optional): ``group_col`` column(s) holding the group's geography,
             e.g. ``"region"``. Defaults to None for the whole input.
@@ -232,13 +188,14 @@ class ItemDistributionMetrics:
     Raises:
         TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``category_col``, ``store_acv_col`` or
             ``period`` is not a string, or ``period`` is set and ``transaction_date`` is not a date or datetime.
-        ValueError: If a required column or a named column is missing, a ``geography_cols`` column is not in
-            ``group_col``, ``period`` is not weekly, or ``period`` is set and ``transaction_date`` is timezone-aware.
+        ValueError: If a required column or a named column is missing, ``category_col`` or a ``geography_cols``
+            column is not in ``group_col``, ``period`` is not weekly, or ``period`` is set and ``transaction_date`` is
+            timezone-aware.
 
     Examples:
         >>> from openretailscience.experimental.metrics.item_distribution import ItemDistributionMetrics
         >>> metrics = ItemDistributionMetrics(
-        ...     transactions, group_col="brand", product_col="product", category_col="category"
+        ...     transactions, group_col=["category", "brand"], product_col="product", category_col="category"
         ... )
         >>> deepest_ranges = metrics.df.sort_values("avg_items_per_store", ascending=False).head(5)
     """
@@ -268,6 +225,7 @@ class ItemDistributionMetrics:
         )
         if category_col is not None:
             ensure_single_column(df, category_col, "category_col")
+            ensure_columns_within([category_col], group_cols, "category_col", "group_col")
         category_cols = [category_col] if category_col is not None else []
         if store_acv_col is not None:
             ensure_single_column(df, store_acv_col, "store_acv_col")
@@ -286,8 +244,7 @@ class ItemDistributionMetrics:
         item_keys = unique([*group_cols, *product_cols])
 
         cells = _flagged_cells(df, group_cols, item_keys, category_cols, geo_cols, store_acv_col)
-        per_item = _per_item(cells, group_cols, item_keys, category_cols, geo_cols)
-        per_group = _per_group(per_item, group_cols, category_cols, geo_cols)
+        per_group = _per_group(cells, group_cols, category_cols, geo_cols)
 
         if period is not None:
             self.table = _weekly_columns(per_group, group_cols[:-1], category_cols)

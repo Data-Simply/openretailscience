@@ -338,10 +338,28 @@ VALUE_CASES = [
         id="discount_of_exactly_five_percent_is_a_price_cut",
     ),
     pytest.param(
-        {cols.unit_spend: [-10.0, 12.0], cols.unit_discount: [-2.0, 3.0]},
+        {cols.unit_spend: [2.85, 99.0], cols.unit_discount: [0.15, 1.0]},
+        None,
+        {"markdown_spend": [0.15]},
+        id="five_percent_in_binary_floats_is_a_price_cut",
+    ),
+    pytest.param(
+        {cols.unit_spend: [8.0, 8.0, -8.0], cols.unit_qty: [1, 1, -1], cols.unit_discount: [2.0, 2.0, -2.0]},
+        None,
+        {"markdown_spend": [2.0], "weighted_avg_pct_price_cut": [0.2], "weighted_avg_base_price": [10.0]},
+        id="return_of_a_price_cut_reverses_its_markdown",
+    ),
+    pytest.param(
+        {cols.unit_spend: [10.0, 12.0], cols.unit_discount: [-2.0, 3.0]},
         None,
         {"markdown_spend": [3.0], "weighted_avg_pct_price_cut": [0.2]},
-        id="negative_discount_is_not_a_price_cut",
+        id="surcharge_is_not_a_price_cut",
+    ),
+    pytest.param(
+        {cols.unit_spend: [10.0, 8.0], cols.unit_qty: [2, 1], cols.unit_discount: [np.nan, 2.0]},
+        None,
+        {"markdown_spend": [2.0], "weighted_avg_base_price": [20.0 / 3]},
+        id="nan_discount_is_no_discount",
     ),
     pytest.param(
         {cols.unit_spend: [10.0, np.nan, 6.0], cols.unit_qty: [2, 1, 1], cols.unit_discount: [0.0, 2.0, 2.0]},
@@ -365,10 +383,10 @@ VALUE_CASES = [
             "markdown_spend": [0.0],
             "weighted_avg_pct_price_cut": [np.nan],
             "weighted_avg_pct_price_reduction": [np.nan],
-            # Only the first line has spend, discount and quantity: 10 / 2.
-            "weighted_avg_base_price": [5.0],
+            # The NULL-spend line is removed and the NULL discount counts as 0: (10 + 6) / 3.
+            "weighted_avg_base_price": [16.0 / 3],
         },
-        id="nan_discount_line_is_not_a_price_cut",
+        id="nan_spend_line_is_removed_and_nan_discount_is_zero",
     ),
     pytest.param(
         {

@@ -1,8 +1,9 @@
-"""Base sales per store-item-week cell, estimated inside the query as a store-item level times a weekly index.
+"""Base sales per series-week, estimated inside the query as a series level times a weekly index.
 
-Shared by ``BaselineMetrics`` and ``PromoDecomposition``. A series is one store and product within a group (and
-category); a cell is one series in one week. Cells marked ``EXCLUDED`` (promoted, or the week after a promotion)
-are left out of the estimate and take ``level x index`` as their base; every other cell keeps its actual sales.
+Shared by ``BaselineMetrics`` and ``PromoDecomposition``. A series is one product in one store (and category); a
+series-week is one series in one week. A cell is a series-week within one value of the caller's group columns, so a
+group column that varies inside a series-week splits it into several cells. Every decision is made per series-week
+and each cell takes its share of the series-week's estimate. Rows with a NULL store form no series.
 """
 
 from __future__ import annotations
@@ -19,24 +20,34 @@ if TYPE_CHECKING:
     import ibis.expr.types as ir
 
 WEEK_UNIT = "week"
+PROMOTED = "__orsm_promoted__"
 EXCLUDED = "__orsm_excluded__"
 BASE = "__orsm_base__"
 EXPECTED = "__orsm_expected__"
 BASE_UNITS = "__orsm_base_units__"
 
+_IN_SERIES = "__orsm_in_series__"
+_SERIES_WEEK_SPEND = "__orsm_series_week_spend__"
+_SERIES_WEEK_UNITS = "__orsm_series_week_units__"
+_SERIES_WEEK_CELLS = "__orsm_series_week_cells__"
+_FIRST_CELL = "__orsm_first_cell__"
+_KNOWN_RANK = "__orsm_known_rank__"
+_LAST_PROMOTED_WEEK = "__orsm_last_promoted_week__"
+_KEPT = "__orsm_kept__"
 _MEAN = "__orsm_mean__"
 _FIRST_WEEK = "__orsm_first_week__"
+_SERIES_WEEKS = "__orsm_series_weeks__"
+_KNOWN_WEEKS = "__orsm_known_weeks__"
 _OPEN_WEEKS = "__orsm_open_weeks__"
-_GAPS_PER_CELL = "__orsm_gaps_per_cell__"
 _INDEX = "__orsm_index__"
 _LEVEL = "__orsm_level__"
 _UNIT_LEVEL = "__orsm_unit_level__"
 
 
-def series_keys(table: ibis.Table, group_cols: list[str], category_cols: list[str]) -> list[str]:
-    """Returns the columns of one series: the group, the category and whichever of store and product exist."""
+def series_keys(table: ibis.Table, category_cols: list[str]) -> list[str]:
+    """Returns the columns of one series: the category and whichever of store and product the table has."""
     stores_products = [get_option("column.store_id"), get_option("column.product_id")]
-    return unique([*group_cols, *category_cols, *[col for col in stores_products if col in table.columns]])
+    return unique([*category_cols, *[col for col in stores_products if col in table.columns]])
 
 
 def week_cells(table: ibis.Table, keys: list[str], **aggs: ir.Value) -> ibis.Table:
@@ -44,7 +55,7 @@ def week_cells(table: ibis.Table, keys: list[str], **aggs: ir.Value) -> ibis.Tab
 
     Args:
         table (ibis.Table): Transaction-level data.
-        keys (list[str]): The series columns.
+        keys (list[str]): The group and series columns.
         **aggs (ir.Value): Further per-cell aggregates.
 
     Returns:
@@ -57,87 +68,138 @@ def week_cells(table: ibis.Table, keys: list[str], **aggs: ir.Value) -> ibis.Tab
     return weekly.group_by([*keys, WEEK_COL]).aggregate(**{SPEND: _[spend_col].sum().cast("float64")}, **aggs)
 
 
-def estimate(cells: ibis.Table, group_cols: list[str], category_cols: list[str]) -> ibis.Table:
-    """Adds each cell's base sales, expected sales and, with ``NET_QUANTITY``, base units.
+def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], flag_cols: list[str]) -> ibis.Table:
+    """Adds each cell's promotion flags, base sales, expected sales and, with ``NET_QUANTITY``, base units.
 
-    For series c and week w, with the index partition being the category (or the whole input):
+    A series-week is promoted when a cell of it has a ``flag_cols`` flag on, and is excluded from the estimate when
+    promoted or when its series was promoted exactly one calendar week earlier. For series c and week w, with the
+    index partition being the category (or the whole input):
 
-    - ``m_c`` is the mean spend of c's kept cells, and ``index_w`` the partition's kept spend in week w over the sum
-      of ``m_c`` of those cells, or 1 when the partition has no kept cell that week.
-    - ``level_c`` is the sum of c's kept spend deflated by the index, over c's open weeks: the calendar weeks from
-      its first to its last cell, less its excluded cells. A week with no row is open with zero sales. With no
-      open week the ratio is pooled over the series of the same group and product, when there is a product column,
-      and is otherwise NULL.
+    - ``m_c`` is the mean spend of c's kept series-weeks, and ``index_w`` the partition's kept spend in week w over
+      the sum of ``m_c`` of those series-weeks, or 1 when the partition has no kept series-week that week.
+    - ``level_c`` is the sum of c's kept spend deflated by the index, over c's open weeks: the known weeks from its
+      first series-week to its last, less its excluded ones. A week is known when the store sold anything in the
+      category that week (all stores together without a store column). With no open week the ratio is pooled over
+      the same product and category in every store, and is NULL without a store column.
 
     Args:
-        cells (ibis.Table): One row per series and week with ``WEEK_COL``, ``SPEND``, ``EXCLUDED`` (1 or 0) and
-            optionally ``NET_QUANTITY``.
-        group_cols (list[str]): The caller's group columns.
+        cells (ibis.Table): One row per cell with ``WEEK_COL``, ``SPEND``, ``flag_cols`` (1 or 0) and optionally
+            ``NET_QUANTITY``.
+        series (list[str]): The series columns, from ``series_keys`` on a table with a product column.
         category_cols (list[str]): The category column, or empty for one index over the whole input.
+        flag_cols (list[str]): The cells' 1/0 promotion flags.
 
     Returns:
-        ibis.Table: ``cells`` plus ``EXPECTED`` (``level x index``, summing over a series to its level in every
-            week of its span), ``BASE`` (spend on a kept cell, else ``level x index``) and, with ``NET_QUANTITY``,
-            ``BASE_UNITS`` (units on a kept cell, else the unit level x index capped at actual units). NULL where
-            the level is NULL.
+        ibis.Table: ``cells`` with each of ``flag_cols`` taken over its series-week, plus ``PROMOTED`` and
+            ``EXCLUDED`` (1 or 0, never 1 on a row with no store), ``EXPECTED`` (``level x index`` plus the series'
+            known weeks with no row spread over its series-weeks), ``BASE`` (actual sales, or ``level x index`` on
+            an excluded series-week) and, with ``NET_QUANTITY``, ``BASE_UNITS`` (actual units, or the unit level x
+            index capped at the series-week's units). A series-week's estimates are shared among its cells by
+            spend (units for ``BASE_UNITS``), equally when that total is zero. NULL where the level is NULL. Rows
+            with no store keep their actual sales and units in all three.
     """
-    series = series_keys(cells, group_cols, category_cols)
-    product_col = get_option("column.product_id")
-    pool = unique([*group_cols, product_col]) if product_col in cells.columns else []
-    pool = pool if set(pool) != set(series) else []
-
-    kept = cells[EXCLUDED] == 0
+    store_col = get_option("column.store_id")
     week = cells[WEEK_COL]
-    first_week = week.min().over(group_by=series)
-    span = week.max().over(group_by=series).delta(first_week, unit=WEEK_UNIT) + 1
+    series_week = [*series, WEEK_COL]
+    has_units = NET_QUANTITY in cells.columns
+    in_series = cells[store_col].notnull() if store_col in series else ibis.literal(value=True)
+    known_partition = [*category_cols, store_col] if store_col in series else category_cols
+    by_series_week = {flag: cells[flag].max().over(group_by=series_week) for flag in flag_cols}
+    by_series_week |= {
+        _SERIES_WEEK_SPEND: cells[SPEND].sum().over(group_by=series_week),
+        _SERIES_WEEK_CELLS: week.count().over(group_by=series_week),
+        _FIRST_CELL: (ibis.row_number().over(group_by=series_week, order_by=WEEK_COL) == 0).ifelse(1, 0),
+    }
+    if has_units:
+        by_series_week[_SERIES_WEEK_UNITS] = strict_sum(cells[NET_QUANTITY], group_by=series_week)
     cells = cells.mutate(
+        **by_series_week,
         **{
-            _MEAN: cells[SPEND].mean(where=kept).over(group_by=series),
-            _FIRST_WEEK: first_week,
-            _OPEN_WEEKS: (span - cells[EXCLUDED].sum().over(group_by=series)).cast("float64"),
-            _GAPS_PER_CELL: span / week.count().over(group_by=series).cast("float64") - 1,
+            _IN_SERIES: in_series.ifelse(1, 0),
+            _KNOWN_RANK: ibis.dense_rank().over(group_by=known_partition, order_by=WEEK_COL),
+            # From the cells' own flags: a week with a flagged cell is promoted, so only an unflagged week reads this.
+            _LAST_PROMOTED_WEEK: week.max(where=sum(cells[flag] for flag in flag_cols) > 0).over(
+                ibis.cumulative_window(group_by=series, order_by=WEEK_COL),
+            ),
         },
     )
 
-    kept = cells[EXCLUDED] == 0
+    in_series = cells[_IN_SERIES] == 1
+    promoted = in_series & (sum(cells[flag] for flag in flag_cols) > 0)
+    follows = (cells[WEEK_COL].delta(cells[_LAST_PROMOTED_WEEK], unit=WEEK_UNIT) == 1).fill_null(False)
+    excluded = promoted | (in_series & follows)
+    cells = cells.mutate(
+        **{
+            PROMOTED: promoted.ifelse(1, 0),
+            EXCLUDED: excluded.ifelse(1, 0),
+            _KEPT: (in_series & ~excluded).ifelse(1, 0),
+        },
+    )
+
+    first_cell = cells[_FIRST_CELL] == 1
+    known_rank = cells[_KNOWN_RANK]
+    known_weeks = known_rank.max().over(group_by=series) - known_rank.min().over(group_by=series) + 1
+    excluded_weeks = cells[WEEK_COL].count(where=first_cell & (cells[EXCLUDED] == 1)).over(group_by=series)
+    cells = cells.mutate(
+        **{
+            _MEAN: cells[_SERIES_WEEK_SPEND].mean(where=first_cell & (cells[_KEPT] == 1)).over(group_by=series),
+            _FIRST_WEEK: cells[WEEK_COL].min().over(group_by=series),
+            _SERIES_WEEKS: cells[WEEK_COL].count(where=first_cell).over(group_by=series).cast("float64"),
+            _KNOWN_WEEKS: known_weeks.cast("float64"),
+            _OPEN_WEEKS: (cells[_IN_SERIES] * (known_weeks - excluded_weeks)).cast("float64"),
+        },
+    )
+
+    kept = cells[_KEPT] == 1
     partition_week = [*category_cols, WEEK_COL]
-    kept_mean = cells[_MEAN].sum(where=kept).over(group_by=partition_week)
+    kept_mean = cells[_MEAN].sum(where=kept & (cells[_FIRST_CELL] == 1)).over(group_by=partition_week)
     cells = cells.mutate(
         **{_INDEX: (cells[SPEND].sum(where=kept).over(group_by=partition_week) / kept_mean.nullif(0)).fill_null(1)},
     )
 
-    has_units = NET_QUANTITY in cells.columns
+    pool = [*category_cols, get_option("column.product_id")] if store_col in series else []
     levels = {_LEVEL: _level(cells, SPEND, series, pool)}
     if has_units:
         levels[_UNIT_LEVEL] = _level(cells, NET_QUANTITY, series, pool)
     cells = cells.mutate(**levels)
 
+    in_series = cells[_IN_SERIES] == 1
     excluded = cells[EXCLUDED] == 1
-    estimated = cells[_LEVEL] * cells[_INDEX]
+    spend_share = _share(cells[SPEND], cells[_SERIES_WEEK_SPEND], cells[_SERIES_WEEK_CELLS])
+    gaps_per_series_week = (cells[_KNOWN_WEEKS] - cells[_SERIES_WEEKS]) / cells[_SERIES_WEEKS]
+    expected = cells[_LEVEL] * (cells[_INDEX] + gaps_per_series_week) * spend_share
     outputs = {
-        # A week of the span with no row has no cell to carry its expected sales: its level, at index 1, is
-        # spread over the series' cells.
-        EXPECTED: cells[_LEVEL] * (cells[_INDEX] + cells[_GAPS_PER_CELL]),
-        BASE: excluded.ifelse(estimated, cells[SPEND]),
+        EXPECTED: in_series.ifelse(expected, cells[SPEND]),
+        BASE: excluded.ifelse(cells[_LEVEL] * cells[_INDEX] * spend_share, cells[SPEND]),
     }
     if has_units:
-        units = cells[NET_QUANTITY]
+        units, series_week_units = cells[NET_QUANTITY], cells[_SERIES_WEEK_UNITS]
         estimated_units = cells[_UNIT_LEVEL] * cells[_INDEX]
         # No ELSE: NULL units or a NULL estimate give NULL, where LEAST would skip the NULL on some engines.
-        capped = ibis.cases((estimated_units <= units, estimated_units), (units < estimated_units, units))
-        outputs[BASE_UNITS] = excluded.ifelse(capped, units)
+        capped = ibis.cases(
+            (estimated_units <= series_week_units, estimated_units),
+            (series_week_units < estimated_units, series_week_units),
+        )
+        unit_share = _share(units, series_week_units, cells[_SERIES_WEEK_CELLS])
+        outputs[BASE_UNITS] = excluded.ifelse(capped * unit_share, units)
     return cells.mutate(**outputs)
+
+
+def _share(value: ir.FloatingValue, total: ir.FloatingValue, n_cells: ir.IntegerValue) -> ir.FloatingValue:
+    """Returns a cell's share of its series-week, ``value / total``, or an equal share when the total is zero."""
+    return (total == 0).ifelse(1 / n_cells.cast("float64"), value / total.nullif(0))
 
 
 def _level(cells: ibis.Table, value_col: str, series: list[str], pool: list[str]) -> ir.FloatingValue:
     """Returns the series level of ``value_col``, pooled over ``pool`` for a series with no open week."""
-    deflated = (cells[value_col] / cells[_INDEX].nullif(0)).sum(where=cells[EXCLUDED] == 0)
+    deflated = (cells[value_col] / cells[_INDEX].nullif(0)).sum(where=cells[_KEPT] == 1)
     open_weeks = cells[_OPEN_WEEKS]
     own = deflated.over(group_by=series).fill_null(0) / open_weeks.nullif(0)
     if len(pool) == 0:
         return own
-    # Each series' open weeks enter the pool once, through its first cell.
-    pooled_weeks = open_weeks.sum(where=cells[WEEK_COL] == cells[_FIRST_WEEK]).over(group_by=pool)
+    # Each series' open weeks enter the pool once, through the first cell of its first week.
+    series_first = (cells[WEEK_COL] == cells[_FIRST_WEEK]) & (cells[_FIRST_CELL] == 1)
+    pooled_weeks = open_weeks.sum(where=series_first).over(group_by=pool)
     pooled = deflated.over(group_by=pool).fill_null(0) / pooled_weeks.nullif(0)
     return (open_weeks > 0).ifelse(own, pooled)
 

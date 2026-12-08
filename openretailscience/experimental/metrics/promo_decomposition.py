@@ -14,16 +14,8 @@ from openretailscience.core.validation import (
     ensure_single_column,
     ensure_tznaive_datetime,
 )
-from openretailscience.experimental.metrics._base_sales import (
-    BASE,
-    EXCLUDED,
-    WEEK_UNIT,
-    estimate,
-    series_keys,
-    strict_sum,
-    week_cells,
-)
-from openretailscience.experimental.metrics._distribution import SPEND, WEEK_COL
+from openretailscience.experimental.metrics._base_sales import BASE, estimate, series_keys, strict_sum, week_cells
+from openretailscience.experimental.metrics._distribution import SPEND, unique
 from openretailscience.options import get_option
 
 if TYPE_CHECKING:
@@ -34,7 +26,6 @@ NONE_CONDITION = "none"
 PROMO_CONDITION_COL = "promo_condition"
 LABEL_SEPARATOR = "_"
 
-_PROMOTED = "__orsm_promoted__"
 _SALES_TOTAL = "__orsm_sales_total__"
 _BASE_TOTAL = "__orsm_base_total__"
 _INCREMENTAL_TOTAL = "__orsm_incremental_total__"
@@ -60,33 +51,37 @@ def _condition_label(cells: ibis.Table, flag_cells: dict[str, str]) -> ir.String
 class PromoDecomposition:
     """Sales, base and incremental sales per promotion condition, estimated per store, item and week.
 
-    A store-item-week's condition is the exact combination of ``promo_flag_cols`` active on any of its lines, the
-    active names joined with ``"_"`` in ``promo_flag_cols`` order (``feature=1, display=1`` is
+    A series is one ``product_id`` in one store, within ``category_col`` when given; a series-week is one series in
+    one week. A series-week's condition is the exact combination of ``promo_flag_cols`` active on any of its lines,
+    the active names joined with ``"_"`` in ``promo_flag_cols`` order (``feature=1, display=1`` is
     ``"feature_display"``), or ``"none"``. A flag is active when it is non-zero and not missing. Each label is one
     exact combination, so conditions are mutually exclusive: a broader condition, such as any feature, is the sum of
     the rows whose label includes it (``"feature"``, ``"feature_display"``). Flag names containing ``"_"`` can make
     two combinations share a label. A price-cut flag passed in should follow the 5% rule of ``BaselineMetrics``.
 
-    A store-item-week with an active flag, and the same store-item's week exactly one calendar week later, are left
-    out of the estimate and take ``level x index`` as their base; the later week keeps the condition its own flags
-    give it, usually ``"none"``. Every other store-item-week's base is its actual sales. The level and index are
-    those of ``BaselineMetrics`` with these weeks left out in place of price cuts, and the index is within
-    ``category_col`` when given. A store-item-week with no base makes its condition NaN in every base column, never
-    a partial sum.
+    A series-week with an active flag, and the same series' week one calendar week later when it has a row, are held
+    out and take ``level x index`` as their base; the later week keeps the condition its own flags give it, usually
+    ``"none"``. Every other series-week's base is its actual sales. The level and index are those of
+    ``BaselineMetrics`` with these weeks held out in place of price cuts, so weeks with no row count the same way and
+    group columns never change the estimate: a group column varying inside a series-week shares its base by spend,
+    equally when the spend is zero. A series-week with no base makes its condition NaN in every base column, never a
+    partial sum.
 
     Output columns, one row per group and ``promo_condition``:
 
     - ``sales``: sum of spend.
     - ``base_decomposed_sales``: summed base.
     - ``incremental_decomposed_sales``: ``sales - base_decomposed_sales``.
-    - ``pct_base_decomposed_sales``: over the group's base summed across conditions.
+    - ``share_of_decomposed_base``: the condition's base over the sum of the decomposed bases, summing to 1 per
+      group. That total can differ from ``BaselineMetrics.base_sales``, which reads price cuts rather than flags.
     - ``pct_base_decomposed_sales_to_total_sales``: over the group's sales.
     - ``pct_incremental_decomposed_sales``: over the group's incremental sales summed across conditions.
 
-    Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. ``store_id`` and ``product_id`` are
-    used when the table has them. ``table`` (ibis, lazy) and ``df`` (pandas) have the group columns as ordinary
-    columns, in no particular order; NULL group values form their own group. Shares are 0-1 proportions; a zero
-    denominator, or a NaN term in a cross-condition sum, gives NaN.
+    Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. With ``store_id``, rows with a NULL
+    store keep the condition of their flags but are never held out: their base is their actual sales. ``table``
+    (ibis, lazy) and ``df`` (pandas) have the group columns as ordinary columns, in no particular order; NULL group
+    values form their own group. Shares are 0-1 proportions; a zero denominator, or a NaN term in a cross-condition
+    sum, gives NaN.
 
     To decompose a subset (a category, a pack size), filter the table first. For one size's base as a share of the
     sales of every size, run this class on the filtered table and divide ``base_decomposed_sales`` by ``sales`` from
@@ -97,8 +92,8 @@ class PromoDecomposition:
         promo_flag_cols (str | list[str]): The boolean or numeric promotion flag column(s), e.g. feature and display.
         group_col (str | list[str] | None, optional): Column(s) to group by, in addition to ``promo_condition``.
             Defaults to None.
-        category_col (str | None, optional): Category column bounding the weekly index. Defaults to None for the
-            whole input.
+        category_col (str | None, optional): Category column bounding the series and the weekly index. Defaults to
+            None for the whole input.
 
     Raises:
         TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, a ``promo_flag_cols`` column is not boolean
@@ -109,7 +104,9 @@ class PromoDecomposition:
 
     Examples:
         >>> from openretailscience.experimental.metrics.promo_decomposition import PromoDecomposition
-        >>> flagged = transactions.assign(feature=transactions["transaction_date"].dt.day <= 7)
+        >>> flagged = transactions.assign(
+        ...     product_id=transactions["product"], feature=transactions["transaction_date"].dt.day <= 7
+        ... )
         >>> decomposition = PromoDecomposition(flagged, promo_flag_cols="feature", group_col="category")
         >>> feature_lift = decomposition.df.query("promo_condition == 'feature'")
     """
@@ -145,24 +142,16 @@ class PromoDecomposition:
             ensure_single_column(table, category_col, "category_col")
         category_cols = [category_col] if category_col is not None else []
         date_col = get_option("column.transaction_date")
-        ensure_data_has_columns(table, [get_option("column.unit_spend"), date_col])
+        ensure_data_has_columns(table, [get_option("column.unit_spend"), date_col, get_option("column.product_id")])
         ensure_tznaive_datetime(table, date_col)
 
-        series = series_keys(table, group_cols, category_cols)
+        series = series_keys(table, category_cols)
         flag_cells = {col: f"__orsm_flag_{position}__" for position, col in enumerate(flag_cols)}
-        cells = week_cells(table, series, **{flag_cells[col]: _active(table[col]).max() for col in flag_cols})
-        cells = cells.mutate(
-            **{
-                _PROMOTED: (sum(cells[cell_col] for cell_col in flag_cells.values()) > 0).ifelse(1, 0),
-                PROMO_CONDITION_COL: _condition_label(cells, flag_cells),
-            },
+        cells = week_cells(
+            table, unique([*group_cols, *series]), **{flag_cells[col]: _active(table[col]).max() for col in flag_cols}
         )
-        previous = ibis.window(group_by=series, order_by=WEEK_COL)
-        follows_promotion = (cells[_PROMOTED].lag().over(previous) == 1) & (
-            cells[WEEK_COL].delta(cells[WEEK_COL].lag().over(previous), unit=WEEK_UNIT) == 1
-        )
-        cells = cells.mutate(**{EXCLUDED: ((cells[_PROMOTED] == 1) | follows_promotion).ifelse(1, 0)})
-        cells = estimate(cells, group_cols, category_cols)
+        cells = estimate(cells, series, category_cols, list(flag_cells.values()))
+        cells = cells.mutate(**{PROMO_CONDITION_COL: _condition_label(cells, flag_cells)})
 
         conditions = cells.group_by([*group_cols, PROMO_CONDITION_COL]).aggregate(
             **{SPEND: cells[SPEND].sum(), BASE: strict_sum(cells[BASE])},
@@ -181,7 +170,7 @@ class PromoDecomposition:
             sales=conditions[SPEND],
             base_decomposed_sales=base,
             incremental_decomposed_sales=incremental,
-            pct_base_decomposed_sales=base / conditions[_BASE_TOTAL].nullif(0),
+            share_of_decomposed_base=base / conditions[_BASE_TOTAL].nullif(0),
             pct_base_decomposed_sales_to_total_sales=base / conditions[_SALES_TOTAL].nullif(0),
             pct_incremental_decomposed_sales=incremental / conditions[_INCREMENTAL_TOTAL].nullif(0),
         )

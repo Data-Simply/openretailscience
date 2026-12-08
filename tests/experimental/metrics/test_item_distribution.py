@@ -37,6 +37,14 @@ BEVERAGE_PRODUCTS = {
     CATEGORY_COL: ["Beverages"] * 5,
     cols.unit_spend: [12.0, 12.0, 0.0, 0.0, 6.0],
 }
+# Sauces spend 101=10, 102=10: 501 sells in both (100 points), 503 only in 101 (50). Snacks spend 101=10, 102=30:
+# 502 sells only in 102 (75 points), 504 in both (100).
+SAUCES_AND_SNACKS = {
+    cols.store_id: [101, 102, 101, 102, 101, 102],
+    cols.product_id: [501, 501, 503, 502, 504, 504],
+    CATEGORY_COL: ["Sauces", "Sauces", "Sauces", "Snacks", "Snacks", "Snacks"],
+    cols.unit_spend: [5.0, 10.0, 5.0, 20.0, 10.0, 10.0],
+}
 
 # Store ACV 101=5.98, 102=7.01, all Sauces. Product 502's only line is a return, so no store sells it.
 UNSOLD_PRODUCT = {
@@ -60,12 +68,6 @@ def _select(result: pd.DataFrame, group_cols: list[str], metric_cols: list[str])
 def brand_products():
     """Three products of one brand across three stores."""
     return pd.DataFrame(BRAND_PRODUCTS)
-
-
-@pytest.fixture
-def beverage_products():
-    """Two Beverages products sold in different store sets."""
-    return pd.DataFrame(BEVERAGE_PRODUCTS)
 
 
 @pytest.fixture
@@ -114,9 +116,13 @@ class TestTotalPointsOfDistribution:
                 {"brand_name": ["Heinz", "Kraft"], "tdp": [80.0, 100.0]},
             ),
             # 501 holds 24 of 30 Beverages spend (80 points), 502 the other 6 (20 points).
-            (BEVERAGE_PRODUCTS, {"category_col": CATEGORY_COL}, {"tdp_cwd": [100.0]}),
+            (
+                BEVERAGE_PRODUCTS,
+                {"group_col": CATEGORY_COL, "category_col": CATEGORY_COL},
+                {CATEGORY_COL: ["Beverages"], "tdp_cwd": [100.0]},
+            ),
         ],
-        ids=["acv_ungrouped", "acv_by_brand_sums_own_products", "cwd_ungrouped"],
+        ids=["acv_ungrouped", "acv_by_brand_sums_own_products", "cwd_by_category"],
     )
     def test_sums_item_distribution_in_points(self, frame, kwargs, expected):
         """Each item adds 0-100 points, weighted by store ACV or, for the CWD column, by category spend."""
@@ -195,11 +201,23 @@ class TestAvgItemsPerStore:
         result = ItemDistributionMetrics(pd.DataFrame(frame), group_col=group_col).df
         assert_frame_equal(_select(result, group_cols, ["avg_items_per_store"]), pd.DataFrame(expected))
 
-    def test_cwd(self, beverage_products):
-        """100 CWD points over a group sold in every Beverages store, by two items in disjoint stores."""
-        result = ItemDistributionMetrics(beverage_products, category_col=CATEGORY_COL).df
-        expected = pd.DataFrame({"avg_items_per_store_cwd": [1.0]})
-        assert_frame_equal(result[["avg_items_per_store_cwd"]], expected)
+    @pytest.mark.parametrize(
+        ("frame", "expected"),
+        [
+            (BEVERAGE_PRODUCTS, {CATEGORY_COL: ["Beverages"], "tdp_cwd": [100.0], "avg_items_per_store_cwd": [1.0]}),
+            (
+                SAUCES_AND_SNACKS,
+                {CATEGORY_COL: ["Sauces", "Snacks"], "tdp_cwd": [150.0, 175.0], "avg_items_per_store_cwd": [1.5, 1.75]},
+            ),
+        ],
+        ids=["items_in_disjoint_stores", "store_weights_per_category"],
+    )
+    def test_cwd(self, frame, expected):
+        """``tdp_cwd`` over the CWD points of the category's selling stores, each weighted by its own category spend."""
+        result = ItemDistributionMetrics(pd.DataFrame(frame), group_col=CATEGORY_COL, category_col=CATEGORY_COL).df
+        assert_frame_equal(
+            _select(result, [CATEGORY_COL], ["tdp_cwd", "avg_items_per_store_cwd"]), pd.DataFrame(expected)
+        )
 
 
 class TestAvgWeeklyItems:
@@ -296,19 +314,22 @@ class TestSalesPerTdp:
         assert_frame_equal(result[["sales_per_tdp"]], pd.DataFrame({"sales_per_tdp": [3.0]}))
 
     @pytest.mark.parametrize(
-        ("snacks_only", "kwargs", "metric_col", "expected"),
+        ("snacks_only", "group_cols", "kwargs", "metric_col", "expected"),
         [
             (
                 False,
+                ["brand_name", CATEGORY_COL],
                 {"category_col": CATEGORY_COL},
                 "sales_per_tdp_cwd",
                 {
                     "brand_name": ["Pringles", "Tropicana", "Walkers"],
+                    CATEGORY_COL: ["Snacks", "Beverages", "Snacks"],
                     "value": [1.8846153846153846, 2.0, 2.5344827586206895],
                 },
             ),
             (
                 True,
+                ["brand_name"],
                 {},
                 "sales_per_tdp",
                 {"brand_name": ["Pringles", "Walkers"], "value": [1.8846153846153846, 2.5344827586206895]},
@@ -316,7 +337,7 @@ class TestSalesPerTdp:
         ],
         ids=["cwd_column", "filter_to_category_then_acv"],
     )
-    def test_sales_per_tdp_cwd_matches_filter_first(self, snacks_only, kwargs, metric_col, expected):
+    def test_sales_per_tdp_cwd_matches_filter_first(self, snacks_only, group_cols, kwargs, metric_col, expected):
         """Pringles sells 140 in stores holding 260 of the 350 Snacks spend: 140 per 74.29 points is 1.8846."""
         df = pd.DataFrame(
             {
@@ -328,9 +349,9 @@ class TestSalesPerTdp:
             },
         )
         df = df[df[CATEGORY_COL] == "Snacks"] if snacks_only else df
-        result = ItemDistributionMetrics(df, group_col="brand_name", **kwargs).df
+        result = ItemDistributionMetrics(df, group_col=group_cols, **kwargs).df
         expected = pd.DataFrame(expected).rename(columns={"value": metric_col})
-        assert_frame_equal(_select(result, ["brand_name"], [metric_col]), expected)
+        assert_frame_equal(_select(result, group_cols, [metric_col]), expected)
 
 
 class TestGeography:
@@ -343,6 +364,7 @@ class TestGeography:
                 "region",
                 {
                     "region": ["North", "South"],
+                    CATEGORY_COL: ["Sauces", "Sauces"],
                     "tdp": [150.0, 100.0],
                     "tdp_cwd": [150.0, 100.0],
                     "avg_items_per_store": [1.5, 1.0],
@@ -353,6 +375,7 @@ class TestGeography:
                 None,
                 {
                     "region": ["North", "South"],
+                    CATEGORY_COL: ["Sauces", "Sauces"],
                     "tdp": [30.0, 80.0],
                     "tdp_cwd": [30.0, 80.0],
                     "avg_items_per_store": [1.5, 1.0],
@@ -365,45 +388,23 @@ class TestGeography:
     def test_denominators_cover_the_geography(self, north_south_stores, geography_cols, expected):
         """North stores 101 and 102 weigh 100 each and South store 201 800; 501 sells only in 101, 502 everywhere."""
         df = north_south_stores.assign(**{CATEGORY_COL: "Sauces"})
+        group_cols = ["region", CATEGORY_COL]
         result = ItemDistributionMetrics(
-            df, group_col="region", category_col=CATEGORY_COL, geography_cols=geography_cols
+            df, group_col=group_cols, category_col=CATEGORY_COL, geography_cols=geography_cols
         ).df
         expected = pd.DataFrame(expected)
-        assert_frame_equal(_select(result, ["region"], list(expected.columns[1:])), expected)
+        assert_frame_equal(_select(result, group_cols, list(expected.columns[2:])), expected)
 
 
 class TestNullsOverlapsAndZeroDenominators:
     """NULL stores and dates, groups overlapping the category or store column, and zero denominators.
 
-    A group whose only stores are NULL has a row, with zero ACV distribution and NaN for the ratios over it.
+    A group whose only stores are NULL has a row, with zero distribution and NaN for the ratios over it.
     """
 
     @pytest.mark.parametrize(
         ("group_col", "expected"),
         [
-            (
-                None,
-                {
-                    "tdp": [91 / 40 * 100],
-                    "tdp_cwd": [(1 + 31 / 37 + 24 / 30) * 100],
-                    "avg_items_per_store": [91 / 40],
-                    "avg_items_per_store_cwd": [1 + 31 / 37 + 24 / 30],
-                    "sales_per_tdp": [51 / 227.5],
-                    "sales_per_tdp_cwd": [51 / ((1 + 31 / 37 + 24 / 30) * 100)],
-                },
-            ),
-            (
-                "brand_name",
-                {
-                    "brand_name": ["Heinz", "Kraft", None],
-                    "tdp": [75.0, 77.5, 75.0],
-                    "tdp_cwd": [100.0, 31 / 37 * 100, 80.0],
-                    "avg_items_per_store": [1.0, 1.0, 1.0],
-                    "avg_items_per_store_cwd": [1.0, 1.0, 1.0],
-                    "sales_per_tdp": [22 / 75, 18 / 77.5, 11 / 75],
-                    "sales_per_tdp_cwd": [0.22, 18 / (31 / 37 * 100), 11 / 80],
-                },
-            ),
             (
                 CATEGORY_COL,
                 {
@@ -430,34 +431,38 @@ class TestNullsOverlapsAndZeroDenominators:
                 },
             ),
             (
-                cols.store_id,
+                # The NULL-store groups have no selling store in categories with known spend: zero CWD points.
+                [cols.store_id, CATEGORY_COL],
                 {
-                    cols.store_id: [10.0, 20.0, 30.0, NAN],
-                    "tdp": [157.5, 45.0, 25.0, 0.0],
-                    "tdp_cwd": [63 / 27 * 100, (6 / 27 + 1) * 100, 100.0, NAN],
-                    "avg_items_per_store": [3.0, 2.0, 1.0, NAN],
-                    "avg_items_per_store_cwd": [3.0, (6 / 27 + 1) / 0.3, 1.0, NAN],
-                    "sales_per_tdp": [21 / 157.5, 0.2, 0.4, NAN],
-                    "sales_per_tdp_cwd": [21 / (63 / 27 * 100), 9 / ((6 / 27 + 1) * 100), 0.1, NAN],
+                    cols.store_id: [10.0, 20.0, 20.0, 30.0, NAN, NAN],
+                    CATEGORY_COL: ["Sauces", "Sauces", "Snacks", None, "Sauces", "Snacks"],
+                    "tdp": [157.5, 22.5, 22.5, 25.0, 0.0, 0.0],
+                    "tdp_cwd": [63 / 27 * 100, 6 / 27 * 100, 100.0, 100.0, 0.0, 0.0],
+                    "avg_items_per_store": [3.0, 1.0, 1.0, 1.0, NAN, NAN],
+                    "avg_items_per_store_cwd": [3.0, 1.0, 1.0, 1.0, NAN, NAN],
+                    "sales_per_tdp": [21 / 157.5, 6 / 22.5, 3 / 22.5, 0.4, NAN, NAN],
+                    "sales_per_tdp_cwd": [21 / (63 / 27 * 100), 6 / (6 / 27 * 100), 0.03, 0.1, NAN, NAN],
                 },
             ),
         ],
-        ids=["ungrouped", "brand", "category", "brand_and_category", "store"],
+        ids=["category", "brand_and_category", "store_and_category"],
     )
     def test_full_period_columns(self, null_store_rows, group_col, expected):
         """NULL-store rows count only toward sales: known stores hold ACV 40 of 51, Sauces 27, Snacks 3."""
-        group_cols = [] if group_col is None else [group_col] if isinstance(group_col, str) else group_col
+        group_cols = [group_col] if isinstance(group_col, str) else group_col
         result = ItemDistributionMetrics(null_store_rows, group_col=group_col, category_col=CATEGORY_COL).df
         assert_frame_equal(_select(result, group_cols, FULL_PERIOD_COLS), pd.DataFrame(expected))
 
     def test_group_without_a_selling_store_has_zero_distribution(self):
         """502 has rows but no selling store: it adds 0.0 points and every ratio over them is NaN."""
+        group_cols = [cols.product_id, CATEGORY_COL]
         result = ItemDistributionMetrics(
-            pd.DataFrame(UNSOLD_PRODUCT), group_col=cols.product_id, category_col=CATEGORY_COL
+            pd.DataFrame(UNSOLD_PRODUCT), group_col=group_cols, category_col=CATEGORY_COL
         ).df
         expected = pd.DataFrame(
             {
                 cols.product_id: [501, 502],
+                CATEGORY_COL: ["Sauces", "Sauces"],
                 "tdp": [100.0, 0.0],
                 "tdp_cwd": [100.0, 0.0],
                 "avg_items_per_store": [1.0, NAN],
@@ -466,7 +471,7 @@ class TestNullsOverlapsAndZeroDenominators:
                 "sales_per_tdp_cwd": [15.98 / 100, NAN],
             },
         )
-        assert_frame_equal(_select(result, [cols.product_id], FULL_PERIOD_COLS), expected)
+        assert_frame_equal(_select(result, group_cols, FULL_PERIOD_COLS), expected)
 
     def test_null_store_spend_leaves_the_store_weights(self):
         """Store 101 sells 90 of item 501 and an unknown store 10 of 502: 501 holds all known ACV, 502 none."""
@@ -484,20 +489,13 @@ class TestNullsOverlapsAndZeroDenominators:
         ("group_col", "expected"),
         [
             (
-                None,
+                ["brand_name", CATEGORY_COL],
                 {
-                    "avg_weekly_items": [(2.0 + 1.3) / 2],
-                    "avg_weekly_items_cwd": [(42 / 21 + (6 / 27 + 24 / 30)) / 2],
-                    "items_moved": [(1.4 + 1.3) / 2],
-                },
-            ),
-            (
-                "brand_name",
-                {
-                    "brand_name": ["Heinz", "Kraft", None],
-                    "avg_weekly_items": [1.0, 1.0, 1.0],
-                    "avg_weekly_items_cwd": [1.0, 1.0, 1.0],
-                    "items_moved": [0.5, 0.35, 0.5],
+                    "brand_name": ["Heinz", "Kraft", None, None],
+                    CATEGORY_COL: ["Sauces", "Sauces", "Sauces", "Snacks"],
+                    "avg_weekly_items": [1.0, 1.0, 1.0, 1.0],
+                    "avg_weekly_items_cwd": [1.0, 1.0, 1.0, 1.0],
+                    "items_moved": [0.5, 0.35, 0.35, 0.15],
                 },
             ),
             (
@@ -510,20 +508,21 @@ class TestNullsOverlapsAndZeroDenominators:
                 },
             ),
             (
-                cols.store_id,
+                [cols.store_id, CATEGORY_COL],
                 {
-                    cols.store_id: [10.0, 20.0, NAN],
-                    "avg_weekly_items": [1.5, 2.0, NAN],
-                    "avg_weekly_items_cwd": [1.5, (6 / 27 + 1) / 0.3, NAN],
-                    "items_moved": [1.05, 0.3, 0.0],
+                    cols.store_id: [10.0, 20.0, 20.0, NAN, NAN],
+                    CATEGORY_COL: ["Sauces", "Sauces", "Snacks", "Sauces", "Snacks"],
+                    "avg_weekly_items": [1.5, 1.0, 1.0, NAN, NAN],
+                    "avg_weekly_items_cwd": [1.5, 1.0, 1.0, NAN, NAN],
+                    "items_moved": [1.05, 0.15, 0.15, 0.0, 0.0],
                 },
             ),
         ],
-        ids=["ungrouped", "brand", "category", "store"],
+        ids=["brand_and_category", "category", "store_and_category"],
     )
     def test_weekly_columns(self, null_store_rows, group_col, expected):
         """Undated rows are dropped (store 30 and the NULL category with them); NULL-store rows count in no week."""
-        group_cols = [] if group_col is None else [group_col]
+        group_cols = [group_col] if isinstance(group_col, str) else group_col
         result = ItemDistributionMetrics(
             null_store_rows,
             group_col=group_col,
@@ -549,11 +548,16 @@ class TestNullsOverlapsAndZeroDenominators:
                 cols.unit_spend: [0.0, 0.0, 0.0],
             },
         )
-        result = ItemDistributionMetrics(df, group_col="brand_name", category_col=CATEGORY_COL, period=period).df
+        group_cols = ["brand_name", CATEGORY_COL]
+        result = ItemDistributionMetrics(df, group_col=group_cols, category_col=CATEGORY_COL, period=period).df
         expected = pd.DataFrame(
-            {"brand_name": ["Branston", "Heinz", "Kraft"], **{col: [NAN] * 3 for col in metric_cols}}
+            {
+                "brand_name": ["Branston", "Heinz", "Kraft"],
+                CATEGORY_COL: ["Pickles", "Sauces", "Sauces"],
+                **{col: [NAN] * 3 for col in metric_cols},
+            },
         )
-        assert_frame_equal(_select(result, ["brand_name"], metric_cols), expected)
+        assert_frame_equal(_select(result, group_cols, metric_cols), expected)
 
 
 class TestShape:
@@ -564,9 +568,10 @@ class TestShape:
         [
             ({"group_col": "brand_name"}, ["brand_name", "tdp", "avg_items_per_store", "sales_per_tdp"]),
             (
-                {"group_col": "brand_name", "category_col": CATEGORY_COL},
+                {"group_col": ["brand_name", CATEGORY_COL], "category_col": CATEGORY_COL},
                 [
                     "brand_name",
+                    CATEGORY_COL,
                     "tdp",
                     "tdp_cwd",
                     "avg_items_per_store",
@@ -577,8 +582,8 @@ class TestShape:
             ),
             ({"group_col": "brand_name", "period": "W"}, ["brand_name", "avg_weekly_items", "items_moved"]),
             (
-                {"group_col": "brand_name", "category_col": CATEGORY_COL, "period": "W"},
-                ["brand_name", "avg_weekly_items", "avg_weekly_items_cwd", "items_moved"],
+                {"group_col": ["brand_name", CATEGORY_COL], "category_col": CATEGORY_COL, "period": "W"},
+                ["brand_name", CATEGORY_COL, "avg_weekly_items", "avg_weekly_items_cwd", "items_moved"],
             ),
         ],
         ids=["minimum", "category", "weekly", "weekly_category"],
@@ -635,7 +640,7 @@ class TestShape:
         """Every optional argument supplied, the query still reads the transactions once."""
         metric = ItemDistributionMetrics(
             null_store_rows,
-            group_col="brand_name",
+            group_col=["brand_name", CATEGORY_COL],
             product_col=cols.product_id,
             category_col=CATEGORY_COL,
             period=period,
@@ -651,7 +656,7 @@ class TestShape:
         """SQL Server has no boolean select-list values, so no flag may be a bare predicate."""
         metric = ItemDistributionMetrics(
             null_store_rows,
-            group_col="brand_name",
+            group_col=["brand_name", CATEGORY_COL],
             product_col=cols.product_id,
             category_col=CATEGORY_COL,
             period=period,
@@ -759,6 +764,18 @@ class TestValidation:
                 "geography_cols column 'region' must also be in group_col",
             ),
             (
+                {
+                    cols.store_id: [10, 20],
+                    cols.product_id: [501, 502],
+                    CATEGORY_COL: ["Sauces", "Snacks"],
+                    "brand_name": ["Heinz", "Walkers"],
+                    cols.unit_spend: [10.0, 20.0],
+                },
+                {"group_col": "brand_name", "category_col": CATEGORY_COL},
+                ValueError,
+                f"category_col column '{CATEGORY_COL}' must also be in group_col",
+            ),
+            (
                 {cols.store_id: [10, 20], cols.product_id: [501, 502], cols.unit_spend: [10.0, 20.0]},
                 {"store_acv_col": [cols.unit_spend]},
                 TypeError,
@@ -776,6 +793,7 @@ class TestValidation:
             "date_column_not_a_date",
             "timezone_aware_date",
             "geography_outside_group",
+            "category_outside_group",
             "store_acv_col_list",
         ],
     )

@@ -232,13 +232,15 @@ and so does anything that cannot be estimated.
 
 Rules the classes share:
 
-- A store sells a group on positive net `unit_quantity` (net spend when there is no `unit_quantity` column), so
-  returns-only stores do not count.
+- A store sells a group on positive net `unit_quantity` (net spend when there is no `unit_quantity` column or the
+  store has no quantity recorded), so returns-only stores do not count.
 - Store weight (ACV) is `store_acv_col` (each store's yearly ACV, same on every row of the store) when passed, else
   the store's spend over the input; then ACV and per-million columns only compare between inputs of equal length.
 - `geography_cols` names the `group_col` columns that are places (region, store); "all stores" totals and the
-  category share are then taken within each place.
-- A line is a price cut when `unit_discount / (unit_spend + unit_discount) >= 0.05`.
+  category share are then taken within each place. For `SalesMetrics`, put a period column there too.
+- `category_col` in the distribution classes must also be in `group_col`: CWD is measured inside one category, e.g.
+  `group_col=["category", "brand"], category_col="category"`.
+- A line is a price cut when `unit_discount / (unit_spend + unit_discount) >= 0.05`; a NULL discount is no discount.
 - NULL `store_id` rows count in `sales` only; NULL `transaction_date` rows are dropped by every weekly measure.
 
 - `SalesMetrics(df, *, group_col=None, geography_cols=None)`. Needs `unit_spend`; `unit_quantity`, `unit_discount`
@@ -246,41 +248,44 @@ Rules the classes share:
   `avg_price`, `markdown_spend` (price-cut lines), `weighted_avg_pct_price_cut` /
   `weighted_avg_pct_price_reduction` (currently computed the same way), `weighted_avg_base_price`
   (`(sales + markdown_spend) / units`).
-- `BaselineMetrics(df, *, group_col=None, category_col=None, store_acv_col=None)`. Needs `unit_spend`,
-  `transaction_date` (tz-naive); uses `store_id` and `product_id` when present. Base is estimated per store, item
-  and week: an unpromoted store-item-week keeps its sales, a promoted one (any price-cut line) takes the
-  store-item's unpromoted level times that week's index (unpromoted store-items against their usual sales, within
-  `category_col` when given). Results add up across groups. `sales` always. `unit_discount` adds `base_sales`,
+- `BaselineMetrics(df, *, group_col=None, category_col=None, geography_cols=None, store_acv_col=None)`. Needs
+  `unit_spend`, `transaction_date` (tz-naive); uses `store_id` when present. Base is estimated per store, item and
+  week: a promoted store-item-week (any price-cut line) and the store-item's following week are held out and take
+  the store-item's level times that week's index (store-items not held out against their usual sales, within
+  `category_col` when given); every other store-item-week keeps its sales. Results add up across any grouping.
+  `sales` always. `unit_discount` with `product_id` adds `base_sales`,
   `incremental_sales`, `baseline_sales`, `normal_sales` / `bump_sales` (currently computed the same way as base /
   incremental), `pct_baseline_sales_to_total_sales` and `pct_incremental_sales_to_total_sales` (over the group's
   own sales), `pct_increase_in_sales` and `pct_promoted_sales_incremental` (promoted store-item-weeks),
   `incremental_sales_per_markdown_spend`, `base_sales_share_of_category_base`,
   `incremental_sales_share_of_category_incremental`, `base_sales_share_of_total_category`,
-  `incremental_sales_share_of_category_volume`; plus `unit_quantity` adds `avg_weekly_base_volume`. `store_id`
-  adds `avg_weekly_sales_per_mm_acv` and, with `unit_discount`, `base_sales_per_mm_acv`,
+  `incremental_sales_share_of_category_volume` (the four shares within `geography_cols` when given); plus
+  `unit_quantity` adds `avg_weekly_base_volume`. `store_id` adds `avg_weekly_sales_per_mm_acv` and, with the base
+  columns, `base_sales_per_mm_acv`,
   `avg_weekly_base_sales_per_mm_acv`, `avg_weekly_incremental_sales_per_mm_acv` (per million ACV of the stores
   selling the group). The index is unsteady on a small input. Feature and display flags are not used here.
-- `PromoDecomposition(df, *, promo_flag_cols, group_col=None, category_col=None)`. One row per group and
+- `PromoDecomposition(df, *, promo_flag_cols, group_col=None, category_col=None)`. Needs `unit_spend`,
+  `transaction_date` and `product_id`. One row per group and
   `promo_condition` (the exact combination of active flag names joined by `_`, or `"none"`; a broader condition
   is the sum of the rows whose label includes it): `sales`, `base_decomposed_sales`,
-  `incremental_decomposed_sales`, `pct_base_decomposed_sales` (sums to 1 per group),
+  `incremental_decomposed_sales`, `share_of_decomposed_base` (sums to 1 per group),
   `pct_base_decomposed_sales_to_total_sales`, `pct_incremental_decomposed_sales`. Estimated as in
   `BaselineMetrics` with flagged store-item-weeks held out; the store-item's week after a flagged one is held out
   too and keeps its own label, so the post-promotion dip is negative incremental under `"none"`.
 - `StoreDistributionMetrics(df, *, group_col=None, category_col=None, category_value=None, geography_cols=None,
   store_acv_col=None)`. Needs `unit_spend`, `store_id`. `sales`, `stores`, `stores_pct`, `selling_store_weight` /
-  `total_acv` (in millions), `pct_acv`, `pct_cwd` and `sales_per_point_cwd` (need `category_col`),
+  `total_acv` (in millions), `pct_acv`, `pct_cwd` and `sales_per_point_cwd` (need `category_col`, in `group_col`),
   `avg_sales_per_store_selling`, `sales_per_mm_acv` (per million ACV of the stores selling the group),
   `sales_per_point_acv_distribution`, `added_sales_if_100pct_dist`, `sales_per_1k_category_sales` (needs
   `category_col` and `category_value`). The store universe is the stores in the input, so a single-product or
   partial extract overstates distribution. Per product: `group_col="product_id"`.
 - `ItemDistributionMetrics(df, *, group_col=None, product_col=None, category_col=None, period=None,
   geography_cols=None, store_acv_col=None)`. `product_col` (default `product_id`) is the item; `group_col` what
-  items are summed over. `tdp`, `avg_items_per_store`, `sales_per_tdp`, and with `category_col` `tdp_cwd`,
-  `avg_items_per_store_cwd`, `sales_per_tdp_cwd`. With `period="W"` (needs `transaction_date`) the result holds
+  items are summed over. `tdp`, `avg_items_per_store`, `sales_per_tdp`, and with `category_col` (in `group_col`)
+  `tdp_cwd`, `avg_items_per_store_cwd`, `sales_per_tdp_cwd`. With `period="W"` (needs `transaction_date`) the result holds
   only `avg_weekly_items`, `avg_weekly_items_cwd` and `items_moved` (average weekly TDP / 100).
 - `WeeklyDistributionMetrics(df, *, group_col=None, category_col=None, period="week", geography_cols=None,
   store_acv_col=None)`. Needs `unit_spend`, `store_id`, `transaction_date`. `weeks_in_dist`, `distribution_weeks`
   (weekly % ACV summed), `avg_weekly_share_all_weeks` (that sum over every week from the input's first to its
-  last), `avg_weekly_pct_acv` (that sum over `weeks_in_dist`), and with `category_col`
+  last), `avg_weekly_pct_acv` (that sum over `weeks_in_dist`), and with `category_col` (in `group_col`)
   `distribution_weeks_cwd`, `avg_weekly_share_all_weeks_cwd`, `avg_weekly_cwd`.
