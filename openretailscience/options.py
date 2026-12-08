@@ -20,6 +20,16 @@ TOML_NULL = "<NULL>"
 # Below every measured typo of a real key (lowest 0.83), above most non-standard column names.
 _SUGGESTION_CUTOFF = 0.8
 _LIST_OPTIONS = "openretailscience.options.list_options()"
+# Removed keys an old openretailscience.toml may still set. The fuzzy match would suggest the unit_spend and
+# unit_quantity options, which would map promoted sales onto total sales.
+_REMOVED_PROMO_OPTIONS = frozenset(
+    {
+        "column.promo_unit_spend",
+        "column.promo_unit_quantity",
+        "column.agg.promo_unit_spend",
+        "column.agg.promo_unit_quantity",
+    },
+)
 
 
 class Options:
@@ -282,6 +292,12 @@ class Options:
         if pat in self._options:
             return
         key = pat.lower()
+        if key in _REMOVED_PROMO_OPTIONS:
+            msg = (
+                f"Unknown option '{pat}'. The promotional spend and quantity options were removed. Promotion is "
+                "read from the discount on each line: map that column with 'column.unit_discount' and delete this key."
+            )
+            raise ValueError(msg)
         # A key typed under column. names a column, so a plot option is never what it meant (column.source).
         options = [k for k in self._options if k.startswith("column.")] if key.startswith("column.") else self._options
         close = difflib.get_close_matches(key, options, n=1, cutoff=_SUGGESTION_CUTOFF)

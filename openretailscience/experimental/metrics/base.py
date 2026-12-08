@@ -10,21 +10,23 @@ if TYPE_CHECKING:
 ACV_PER_MM = 1_000_000
 # A line counts as price-reduced only when its discount is at least this share of its undiscounted price.
 MIN_PRICE_REDUCTION = 0.05
+# Slack on that comparison: 0.15 / 3.00 is a hair under 0.05 in binary floats.
+PRICE_REDUCTION_TOLERANCE = 1e-9
 
 
 def is_price_cut(spend: ir.NumericValue, discount: ir.NumericValue) -> ir.BooleanValue:
     """Tests whether a line's discount is at least ``MIN_PRICE_REDUCTION`` of its undiscounted price.
 
-    NULL when spend or discount is NULL, so such a line is in neither side of a filtered sum.
+    Also true for the return of such a line, whose spend and discount are both negative, so summing the discount
+    over these lines nets a return off. NULL when spend or discount is NULL.
 
     Args:
         spend (ir.NumericValue): The line's spend after discount.
         discount (ir.NumericValue): The line's discount.
 
     Returns:
-        ir.BooleanValue: Whether the line is a price cut.
+        ir.BooleanValue: Whether the line is a price cut or the return of one.
     """
     # Cast first: on Spark and Snowflake a DECIMAL ratio keeps about 6 decimal places.
     share = discount.cast("float64") / (spend + discount).cast("float64").nullif(0)
-    # A returned line has a negative discount over a negative price, which is a positive share.
-    return (discount > 0) & (share >= MIN_PRICE_REDUCTION)
+    return share >= MIN_PRICE_REDUCTION - PRICE_REDUCTION_TOLERANCE

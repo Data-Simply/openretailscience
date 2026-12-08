@@ -49,7 +49,7 @@ def weighted_cells(
         unit_spend_col (str): Spend column.
         category_cols (list[str]): The category column, or empty when no category weighting is wanted.
         store_acv_col (str | None, optional): Column holding each store's weight, the same on every row of a store.
-            Defaults to None, for the store's spend over the whole table.
+            Defaults to None, for the store's spend over the whole table, or 0 when that is not positive.
 
     Returns:
         ibis.Table: ``keys`` plus ``SPEND``, ``NET_QUANTITY`` when the table has ``unit_quantity``, ``STORE_ACV``
@@ -65,7 +65,9 @@ def weighted_cells(
         aggs[STORE_ACV] = _[store_acv_col].max().cast("float64")
     cells = table.group_by(keys).aggregate(**aggs)
     if store_acv_col is None:
-        weights = {STORE_ACV: cells[SPEND].sum().over(group_by=store_col)}
+        store_spend = cells[SPEND].sum().over(group_by=store_col)
+        # A store whose returns outweigh its sales would otherwise shrink the all-store total below the selling stores'.
+        weights = {STORE_ACV: (store_spend > 0).ifelse(store_spend, 0)}
     else:
         weights = {STORE_ACV: cells[STORE_ACV].max().over(group_by=store_col)}
     if len(category_cols) > 0:
@@ -84,11 +86,15 @@ def selling(cells: ibis.Table, keys: list[str], level: list[str], store_col: str
 
     Returns:
         ir.IntegerValue: 1 where the store is not NULL and the net quantity over ``level`` (net spend when the
-            table has no ``unit_quantity``) is above zero, else 0. Constant within each ``level`` value.
+            table has no ``unit_quantity`` or the quantity is all NULL there) is above zero, else 0. Constant within
+            each ``level`` value.
     """
-    net = cells[NET_QUANTITY] if NET_QUANTITY in cells.columns else cells[SPEND]
+    nets = [cells[name] for name in (NET_QUANTITY, SPEND) if name in cells.columns]
     if not set(keys) <= set(level):
-        net = net.sum().over(group_by=level)
+        nets = [net.sum().over(group_by=level) for net in nets]
+    # A store with no quantity recorded on any line of the level is judged on its spend. SQL Server and SQLite
+    # reject a one-argument COALESCE.
+    net = ibis.coalesce(*nets) if len(nets) > 1 else nets[0]
     return (cells[store_col].notnull() & (net > 0)).ifelse(1, 0)
 
 

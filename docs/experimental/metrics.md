@@ -38,7 +38,7 @@ which you can map to your own with the [options system](../getting_started/optio
 | Base, baseline, bump, incremental and normal sales | [Baseline](#baseline-metrics) | `base_sales`, `baseline_sales`, `bump_sales`, `incremental_sales`, `normal_sales` |
 | Distribution weeks | [Weekly Distribution](#weekly-distribution-metrics) | `distribution_weeks`, `avg_weekly_share_all_weeks`, `distribution_weeks_cwd`, `avg_weekly_share_all_weeks_cwd` |
 | % ACV weighted distribution | [Store Distribution](#store-distribution-metrics) | `pct_acv` |
-| % base or incremental decomposed sales | [Promotion Decomposition](#promotion-decomposition) | `pct_base_decomposed_sales`, `pct_base_decomposed_sales_to_total_sales`, `pct_incremental_decomposed_sales` |
+| % base or incremental decomposed sales | [Promotion Decomposition](#promotion-decomposition) | `share_of_decomposed_base`, `pct_base_decomposed_sales_to_total_sales`, `pct_incremental_decomposed_sales` |
 | % CWD | [Store Distribution](#store-distribution-metrics) | `pct_cwd` |
 | % increase in sales | [Baseline](#baseline-metrics) | `pct_increase_in_sales` |
 | % of stores | [Store Distribution](#store-distribution-metrics) | `stores`, `stores_pct` |
@@ -66,24 +66,32 @@ A few rules are shared by the classes, so they are stated once here.
 
 **Selling stores.** A store sells a group when the group's net `unit_quantity` in that store is above zero, over
 the period or the week being measured. A store with only returns or zero-quantity lines for the group does not
-sell it. Without a `unit_quantity` column the test is net spend above zero, so adding the column can change the
-distribution columns. A selling store counts with its full weight; partial stocking does not scale it down.
+sell it. Without a `unit_quantity` column, or for a store with no quantity recorded for the group, the test is
+net spend above zero, so adding the column can change the distribution columns. A selling store counts with its
+full weight; partial stocking does not scale it down.
 
 **Store weight (ACV).** ACV (All Commodity Volume) is a store's sales across all products, a measure of its size.
 Pass `store_acv_col`, a column holding each store's yearly ACV, to use your own figures. Without it a store's
 weight is its spend across the whole input, which grows with the length of the input: compare the ACV and
-per-million columns only between inputs covering the same length of time.
+per-million columns only between inputs covering the same length of time. A store whose returns outweigh its sales
+has no weight.
 
 **Places.** Totals described as "all stores" (store counts, total ACV, category totals) and the category share
 cover the whole input. When `group_col` includes a place, such as a region, name it in `geography_cols` and those
 totals cover that place only, so a group is measured against the stores of its own region.
 
+**Categories.** Category-weighted distribution (CWD) is measured inside one category, so the column you pass as
+`category_col` must also be one of the `group_col` columns. A brand sold in two categories gets a row, and a CWD,
+for each.
+
 **Price cuts.** A line counts as a price cut when its `unit_discount` is at least 5% of its undiscounted price,
-`unit_spend + unit_discount`. Smaller discounts are treated as everyday price noise.
+`unit_spend + unit_discount`. Smaller discounts are treated as everyday price noise. The return of a price-cut line
+takes its discount back off the markdown total.
 
 **Missing values.** Rows with a NULL `store_id` count toward `sales` and nothing else: no store count, store
-weight or category total includes them. Rows with a NULL `transaction_date` are left out of every class that works
-by week. A figure that cannot be estimated is NaN, never 0.
+weight, category total, base estimate or per-million figure includes them. Rows with a NULL `transaction_date` are
+left out of every class that works by week. A NULL `unit_discount` means no discount. A figure that cannot be
+estimated is NaN, never 0.
 
 **Weeks.** A week is the calendar week your database truncates a date to, so its first day follows the database's
 setting (Monday on DuckDB). The same data can fall into slightly different weeks on another engine.
@@ -106,9 +114,9 @@ $$
 $$
 
 **Share of category** (`sales_share_of_category`) is the group's sales as a 0-1 proportion of the sales of all
-groups. The input is taken to be one category. When you also group by a place, such as a region or a store, name
-those columns in `geography_cols` and the share is taken within each place: a brand's share of its region's sales,
-not of every region's.
+groups. The input is taken to be one category. When you also group by a place or a period, such as a region, a
+store or a week, name those columns in `geography_cols` and the share is taken within each one: a brand's share of
+its region's sales that week, not of every region's over the whole input.
 
 **Units** (`units`) is total units sold, the sum of `unit_quantity`. **Average price** (`avg_price`) is spend per
 unit. Once a group combines pack sizes, its price per unit mixes those sizes, so compare it only between groups
@@ -119,8 +127,8 @@ $$
 $$
 
 **Markdown spend** (`markdown_spend`) is the sales given up to [price cuts](#how-the-classes-count), the sum of
-`unit_discount` over the price-cut lines. A line with no spend or no discount recorded is never a price cut. It
-reflects the discounts actually recorded, not a re-priced counterfactual.
+`unit_discount` over the price-cut lines. A line with no spend recorded is never a price cut. It reflects the
+discounts actually recorded, not a re-priced counterfactual.
 
 **Weighted average % price cut** (`weighted_avg_pct_price_cut`) is the depth of promotional discounting: how far
 promoted prices fall below the regular price, as a 0-1 proportion (0.25 means price-cut lines sold 25% below the
@@ -138,7 +146,7 @@ $$
 **Weighted average base price** (`weighted_avg_base_price`) is the everyday selling price: sales with the markdown
 added back, per unit. Adding the markdown back recovers the price each unit would have carried without its price
 cut. Because it divides summed spend by summed units, a high-volume item weighs more in a brand's base price than
-a low-volume one. Lines missing spend, discount or quantity are left out of both sides.
+a low-volume one. Lines missing spend or quantity are left out of both sides.
 
 $$
 \text{Base Price} = \frac{\text{Sales} + \text{Markdown Spend}}{\text{Units}}
@@ -186,48 +194,52 @@ metrics.df.sort_values("sales", ascending=False)[[
 
 `BaselineMetrics` separates what a group would have sold anyway from the lift on top. It decides promotion and
 estimates base sales for each store, item and week, then adds those up to the group, so base and incremental sales
-do not depend on how you group: the total equals the sum over brands, stores or items.
+do not depend on how you group: the total equals the sum over brands, stores, items or years.
 
-`unit_spend` and `transaction_date` are required. `store_id` and `product_id` are used when the data has them;
-without either, each group is treated as one series. The base and incremental columns appear when the data has
-`unit_discount`, `avg_weekly_base_volume` also needs `unit_quantity`, and the per-MM-ACV columns need `store_id`.
+`unit_spend` and `transaction_date` are required. The base and incremental columns appear when the data has
+`unit_discount` and `product_id`, and `store_id` is used when the data has it. `avg_weekly_base_volume` also needs
+`unit_quantity`, and the per-MM-ACV columns need `store_id`.
 
-A store-item-week is **promoted** when any of its lines is a [price cut](#how-the-classes-count). An unpromoted
-store-item-week keeps its actual sales as its base. A promoted one takes an estimate built from two parts:
+A store-item-week is **promoted** when any of its lines is a [price cut](#how-the-classes-count). That week is
+held out of the estimate, and so is the same store-item's following week, because shoppers who stocked up buy less
+then. Every other store-item-week keeps its actual sales as its base. A held-out one takes an estimate built from
+two parts:
 
-- The store-item's **level** is its average weekly sales over its unpromoted weeks, from its first week to its
-  last. A week with no row counts as unpromoted with zero sales.
-- The week's **index** is how the store-items that were unpromoted that week sold against their own usual
-  unpromoted sales. An index of 1.1 means the week ran 10% above usual, so season, weather, holidays and trend all
+- The store-item's **level** is its average weekly sales over the weeks that were not held out, from its first
+  week to its last. A week with no row counts as zero sales when the store sold something else in the category
+  that week (anything else, without `category_col`). Otherwise the week is unknown and left out.
+- The week's **index** is how the store-items that were not held out that week sold against their own usual
+  sales. An index of 1.1 means the week ran 10% above usual, so season, weather, holidays and trend all
   enter through it. It is computed within the category when you pass `category_col`, and over the whole input
   otherwise.
 
 $$
-\text{Index}_w = \frac{\sum_{i \,\text{unpromoted in}\, w} \text{Sales}_{i,w}}
-{\sum_{i \,\text{unpromoted in}\, w} \text{Usual Sales}_i}
+\text{Index}_w = \frac{\sum_{i \,\text{not held out in}\, w} \text{Sales}_{i,w}}
+{\sum_{i \,\text{not held out in}\, w} \text{Usual Sales}_i}
 $$
 
 $$
 \text{Base}_{i,w} =
 \begin{cases}
-\text{Sales}_{i,w} & \text{if not promoted} \\
-\text{Level}_i \times \text{Index}_w & \text{if promoted}
+\text{Sales}_{i,w} & \text{if not held out} \\
+\text{Level}_i \times \text{Index}_w & \text{if held out}
 \end{cases}
 $$
 
 **Base sales** (`base_sales`) is what the group would have sold without promotion, the sum of the base over its
 store-item-weeks. **Incremental sales** (`incremental_sales`) is actual minus base. It is lift above the estimate
-rather than a measured causal effect, and a promoted store-item-week that sold below its estimate adds a negative
-amount.
+rather than a measured causal effect, and a held-out store-item-week that sold below its estimate adds a negative
+amount. When a group column varies within a store-item-week (a customer segment, say), each group takes a share of
+that week's base in proportion to its spend.
 
 $$
 \text{Incremental Sales} = \text{Sales} - \text{Base Sales}
 $$
 
-**Baseline sales** (`baseline_sales`) is expected sales with no promotion at all: level times index in every week
-of each store-item's span, promoted or not. **Normal sales** (`normal_sales`) is currently computed the same way
-as base sales, and **bump sales** (`bump_sales`) the same way as incremental sales. Their fuller definitions count
-only price reductions and main feature ads as promotion, and this class sees price cuts only.
+**Baseline sales** (`baseline_sales`) is expected sales with no promotion at all: level times index in every
+known week of each store-item's span, held out or not. **Normal sales** (`normal_sales`) is currently computed the
+same way as base sales, and **bump sales** (`bump_sales`) the same way as incremental sales. Their fuller
+definitions count only price reductions and main feature ads as promotion, and this class sees price cuts only.
 
 **% increase in sales** (`pct_increase_in_sales`) is the lift on the promoted store-item-weeks as a proportion of
 their base. It is NaN for a group with no promotion.
@@ -237,11 +249,11 @@ $$
 $$
 
 **% promoted sales incremental** (`pct_promoted_sales_incremental`) is the share of promoted sales that was
-incremental: near 1 means almost all promoted sales were new, a low value means most would have sold anyway. The
-denominator is all sales of the promoted store-item-weeks.
+incremental: near 1 means almost all promoted sales were new, a low value means most would have sold anyway. Both
+sides cover the promoted store-item-weeks only.
 
 $$
-\%\text{Promoted Sales Incremental} = \frac{\text{Incremental Sales}}{\text{Promoted Sales}}
+\%\text{Promoted Sales Incremental} = \frac{\text{Promoted Sales} - \text{Promoted Base}}{\text{Promoted Sales}}
 $$
 
 **Incremental sales per markdown spend** (`incremental_sales_per_markdown_spend`) is the return on the discount:
@@ -256,7 +268,8 @@ $$
 sales.
 
 **Share of category** for base and incremental sales comes in four columns, all 0-1 proportions. The category is
-the whole input, or each value of `category_col` when you pass it. `base_sales_share_of_category_base` and
+the whole input, or each value of `category_col` when you pass it, within each `geography_cols` place when the
+grouping includes one. `base_sales_share_of_category_base` and
 `incremental_sales_share_of_category_incremental` divide by the same measure summed over the category's groups, so
 the groups sum to 1. If any group in that sum is NaN, so are the shares. When the category's incremental sales are
 near zero or negative, the incremental shares become very large or change sign.
@@ -272,7 +285,7 @@ $$
 group over the period. The weekly columns, `avg_weekly_sales_per_mm_acv`, `avg_weekly_base_sales_per_mm_acv` and
 `avg_weekly_incremental_sales_per_mm_acv`, divide by the ACV of the stores selling the group each week, summed
 over the weeks, so a store counts only in the weeks it sold the group. With `store_acv_col` the weekly columns do
-not depend on the length of the input.
+not depend on the length of the input. Rows with no store are left out of both sides.
 
 $$
 \text{Avg Weekly Sales per MM ACV} = \frac{\text{Sales}}
@@ -280,8 +293,8 @@ $$
 $$
 
 **Average weekly base volume** (`avg_weekly_base_volume`) is base units per week. Base units are actual units on
-unpromoted store-item-weeks and the unit level times the index on promoted ones, never more than the units
-actually sold. They are divided by the weeks from the input's first week to its last.
+store-item-weeks that were not held out and the unit level times the index on held-out ones, never more than the
+units actually sold. They are divided by the weeks from the input's first week to its last.
 
 Example:
 
@@ -292,6 +305,7 @@ from openretailscience.experimental.metrics.baseline_metrics import BaselineMetr
 weeks = list(pd.date_range("2024-01-01", periods=12, freq="7D"))
 transactions = pd.DataFrame({
     "brand_name": ["Meadow Farm"] * 12 + ["Greenvale"] * 12,
+    "product_id": [501] * 12 + [502] * 12,
     "transaction_date": weeks * 2,
     "unit_spend": [
         500.0, 510.0, 495.0, 820.0, 505.0, 500.0, 515.0, 490.0, 800.0, 505.0, 510.0, 500.0,
@@ -313,21 +327,24 @@ metrics.df.sort_values("brand_name")[[
 <!-- markdownlint-disable MD013 -->
 | brand_name   |   sales |   base_sales |   incremental_sales |   pct_increase_in_sales |   incremental_sales_per_markdown_spend |
 |:-------------|--------:|-------------:|--------------------:|------------------------:|---------------------------------------:|
-| Greenvale    |    3765 |      3614.34 |             150.66  |                0.503307 |                                2.511   |
-| Meadow Farm  |    6650 |      6040.3  |             609.704 |                0.603491 |                                2.65089 |
+| Greenvale    |    3765 |      3623.63 |             141.374 |                0.500921 |                                2.35623 |
+| Meadow Farm  |    6650 |      6045.93 |             604.068 |                0.605873 |                                2.62638 |
 <!-- markdownlint-enable MD013 -->
 
-A store-item promoted in every week of its span has no level of its own, so it takes the level of the same product
-across the group's other stores. Without a `product_id` column there is nothing to borrow from: its base is NaN,
-and so is every base-derived column of its group, since a partial sum would understate the base.
+A store-item held out in every week of its span has no level of its own, so it takes the level of the same product
+across all stores. When no store has one, or the data has no `store_id`, its base is NaN, and so is every
+base-derived column of its group, since a partial sum would understate the base.
 
 !!! warning "What the estimate does not capture"
-    - The index needs many unpromoted store-items each week to be steady. On a small input, one item's unusual
-      week moves the index for every other item. In a week where nothing is unpromoted the index is 1.
-    - A store-item that sells only when promoted, with empty weeks in between, has a level of zero, so all of its
-      sales are incremental.
-    - The week after a promotion is treated like any other week, so a dip from shoppers who stocked up stays in
-      base sales. [Promotion Decomposition](#promotion-decomposition) holds that week out.
+    - The index needs many store-items outside promotion each week to be steady. On a small input, or in a week
+      when nearly the whole category is promoted, one item's unusual week moves the base of every other item. In
+      a week where every store-item is held out the index is 1.
+    - The level is an average over the store-item's whole span. For an item whose sales are rising or falling,
+      the base lags behind: too low late in a rise, too high late in a decline.
+    - A promotion that takes sales from the items around it lowers the index, and with it the promoted item's
+      base.
+    - A store-item that sells only when promoted, in a store that sold the rest of the category in between, has
+      a level of zero, so all of its sales are incremental.
     - Feature and display activity is not an input. A store-item-week promoted that way without a price cut counts
       as unpromoted, and its lift stays in base sales.
 
@@ -336,8 +353,8 @@ and so is every base-derived column of its group, since a partial sum would unde
 `PromoDecomposition` splits a group's sales, base sales and incremental sales across merchandising conditions: how
 much each type of promotion sold, and how much of that would have sold anyway. Pass the 0/1 or boolean indicator
 columns to decompose by in `promo_flag_cols`, for example `["feature", "display"]`. The result has one row per
-group and condition, with the condition in the `promo_condition` column. `unit_spend` and `transaction_date` are
-required, and `store_id` and `product_id` are used when the data has them.
+group and condition, with the condition in the `promo_condition` column. `unit_spend`, `transaction_date` and
+`product_id` are required, and `store_id` is used when the data has it.
 
 A store-item-week's condition is the exact combination of flags active on any of its lines: the active names
 joined with `_` in `promo_flag_cols` order (`feature_display` when both are set, `none` when none are). Conditions
@@ -345,9 +362,9 @@ are therefore mutually exclusive, and a broader one is a sum of rows: any featur
 `feature_display`. If you pass a price-cut flag, build it with the [5% rule](#how-the-classes-count).
 
 Base sales are estimated as in [Baseline Metrics](#baseline-metrics), with flagged store-item-weeks held out in
-place of price cuts. The same store-item's week straight after a flagged week is held out too and takes the
-estimate as its base, because shoppers who stocked up buy less that week. It keeps its own condition, usually
-`none`, so that dip shows as negative incremental sales under `none`.
+place of price cuts, so the two classes can give different base totals for the same data. The week after a flagged
+week is held out too and keeps its own condition, usually `none`, so the dip from shoppers who stocked up shows as
+negative incremental sales under `none`.
 
 **Sales** (`sales`) is the spend of the store-item-weeks in the condition. **Base decomposed sales**
 (`base_decomposed_sales`) is their base, and **incremental decomposed sales** (`incremental_decomposed_sales`) is
@@ -357,13 +374,13 @@ $$
 \text{Base Decomposed Sales}_c = \sum_{(i,w) \in c} \text{Base}_{i,w}
 $$
 
-**% base decomposed sales** (`pct_base_decomposed_sales`) is each condition's base as a 0-1 proportion of the
+**Share of decomposed base** (`share_of_decomposed_base`) is each condition's base as a 0-1 proportion of the
 group's base across all conditions, so the conditions sum to 1. `pct_base_decomposed_sales_to_total_sales` divides
 by the group's actual sales instead. `pct_incremental_decomposed_sales` is each condition's incremental sales as a
 proportion of the group's incremental sales across all conditions.
 
 $$
-\%\text{Base Decomposed Sales}_c = \frac{\text{Base Decomposed Sales}_c}{\text{Total Base Sales}}
+\text{Share of Decomposed Base}_c = \frac{\text{Base Decomposed Sales}_c}{\sum_c \text{Base Decomposed Sales}_c}
 $$
 
 A condition holding a store-item-week whose base cannot be estimated is NaN in every base column.
@@ -379,6 +396,7 @@ import pandas as pd
 from openretailscience.experimental.metrics.promo_decomposition import PromoDecomposition
 
 transactions = pd.DataFrame({
+    "product_id": 501,
     "transaction_date": pd.date_range("2024-01-01", periods=12, freq="7D"),
     "unit_spend": [500.0, 510.0, 495.0, 820.0, 505.0, 500.0, 640.0, 490.0, 800.0, 505.0, 510.0, 500.0],
     "feature": [0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0],
@@ -388,17 +406,17 @@ transactions = pd.DataFrame({
 decomposition = PromoDecomposition(transactions, promo_flag_cols=["feature", "display"])
 decomposition.df.sort_values("promo_condition")[[
     "promo_condition", "sales", "base_decomposed_sales",
-    "incremental_decomposed_sales", "pct_base_decomposed_sales",
+    "incremental_decomposed_sales", "share_of_decomposed_base",
 ]]
 ```
 
 <!-- markdownlint-disable MD013 -->
-| promo_condition   |   sales |   base_decomposed_sales |   incremental_decomposed_sales |   pct_base_decomposed_sales |
-|:------------------|--------:|------------------------:|-------------------------------:|----------------------------:|
-| display           |     640 |                   502.5 |                          137.5 |                   0.0833333 |
-| feature           |     800 |                   502.5 |                          297.5 |                   0.0833333 |
-| feature_display   |     820 |                   502.5 |                          317.5 |                   0.0833333 |
-| none              |    4515 |                  4522.5 |                           -7.5 |                   0.75      |
+| promo_condition   |   sales |   base_decomposed_sales |   incremental_decomposed_sales |   share_of_decomposed_base |
+|:------------------|--------:|------------------------:|-------------------------------:|---------------------------:|
+| display           |     640 |                   502.5 |                          137.5 |                  0.0833333 |
+| feature           |     800 |                   502.5 |                          297.5 |                  0.0833333 |
+| feature_display   |     820 |                   502.5 |                          317.5 |                  0.0833333 |
+| none              |    4515 |                  4522.5 |                           -7.5 |                   0.75     |
 <!-- markdownlint-enable MD013 -->
 
 The `none` row's incremental sales are the three weeks that followed a promotion, measured against their estimate.
@@ -417,8 +435,8 @@ the [stores selling](#how-the-classes-count) each group, weights them by store s
 (CWD), and divides sales by those measures.
 
 `unit_spend` and `store_id` are required. `pct_cwd` and `sales_per_point_cwd` appear when you pass `category_col`,
-and `sales_per_1k_category_sales` when you also pass `category_value`. To measure each product, pass the product
-column as `group_col`; `group_col` may also include the store or category column.
+which must also be in `group_col`, and `sales_per_1k_category_sales` when you also pass `category_value`. To
+measure each product, pass the product column as `group_col`; `group_col` may also include the store column.
 
 **Sales** (`sales`) is the sum of `unit_spend`.
 
@@ -443,11 +461,9 @@ $$
 $$
 
 **% CWD** (category weighted distribution, `pct_cwd`) is the share of category sales held by the stores that sell
-the group, weighting each store by its spend in the group's own category. Groups in different categories are
-measured against different denominators, and NULL categories are kept as a category of their own. A group sold in
-several categories sums numerator and denominator across them, but a selling store only adds its spend in the
-categories where it has a row of the group. For such a group the result can be lower than the usual measure, which
-weights a selling store by its spend in all of the group's categories.
+the group, weighting each store by its spend in the group's [category](#how-the-classes-count). Groups in
+different categories are measured against different denominators, and NULL categories are kept as a category of
+their own.
 
 $$
 \%\text{CWD} = \frac{\sum_{s \in S_g} \text{CategorySales}_s}{\sum_{s \in S} \text{CategorySales}_s}
@@ -487,16 +503,16 @@ $$
 
 **Sales per thousand category sales selling** (`sales_per_1k_category_sales`) is sales per 1,000 of
 `category_value` sales in the stores that sell the group. A selling store's full category spend is included, so the
-denominator reflects reachable category demand rather than total category demand. The group's sales are not
-limited to `category_value`, so out-of-category rows in the group mix into the numerator. A group whose selling
-stores have no spend in `category_value` gets NaN.
+denominator reflects reachable category demand rather than total category demand. A group in another category is
+measured against `category_value` all the same, and one whose selling stores have no spend in `category_value`
+gets NaN.
 
 $$
 \text{Sales per 1K Category Sales} = \frac{\text{Sales}}{\text{Category Sales in Selling Stores} \,/\, 1{,}000}
 $$
 
-A group no store sells has zero distribution: `stores`, `selling_store_weight` and `pct_acv` are 0, and the ratios
-that divide by them are NaN.
+A group no store sells has zero distribution: `stores`, `selling_store_weight`, `pct_acv` and `pct_cwd` are 0, and
+the ratios that divide by them are NaN.
 
 Example:
 
@@ -514,18 +530,20 @@ transactions = pd.DataFrame({
     "unit_spend": [400.0, 250.0, 300.0, 150.0, 100.0, 200.0, 80.0, 60.0],
 })
 
-metrics = StoreDistributionMetrics(transactions, group_col="brand_name", category_col="category_name")
+metrics = StoreDistributionMetrics(
+    transactions, group_col=["category_name", "brand_name"], category_col="category_name"
+)
 metrics.df.sort_values("brand_name")[
-    ["brand_name", "stores", "stores_pct", "pct_acv", "pct_cwd", "avg_sales_per_store_selling"]
+    ["category_name", "brand_name", "stores", "stores_pct", "pct_acv", "pct_cwd", "avg_sales_per_store_selling"]
 ]
 ```
 
 <!-- markdownlint-disable MD013 -->
-| brand_name   |   stores |   stores_pct |   pct_acv |   pct_cwd |   avg_sales_per_store_selling |
-|:-------------|---------:|-------------:|----------:|----------:|------------------------------:|
-| Crunchy Co   |        3 |         0.75 |  0.818182 |  1        |                       153.333 |
-| Greenvale    |        2 |         0.5  |  0.798701 |  0.861111 |                       165     |
-| Meadow Farm  |        3 |         0.75 |  0.961039 |  1        |                       250     |
+| category_name   | brand_name   |   stores |   stores_pct |   pct_acv |   pct_cwd |   avg_sales_per_store_selling |
+|:----------------|:-------------|---------:|-------------:|----------:|----------:|------------------------------:|
+| Snacks          | Crunchy Co   |        3 |         0.75 |  0.818182 |  1        |                       153.333 |
+| Dairy           | Greenvale    |        2 |         0.5  |  0.798701 |  0.861111 |                       165     |
+| Dairy           | Meadow Farm  |        3 |         0.75 |  0.961039 |  1        |                       250     |
 <!-- markdownlint-enable MD013 -->
 
 !!! danger "Broken: the store universe is inferred from your data"
@@ -542,7 +560,8 @@ metrics.df.sort_values("brand_name")[
 between them and how many of them a selling store carries. `product_col` names the item whose distribution is
 measured (default `product_id`) and `group_col` names what the items are summed over, such as a brand.
 
-`unit_spend`, `store_id` and the item column are required. The `_cwd` columns appear when you pass `category_col`.
+`unit_spend`, `store_id` and the item column are required. The `_cwd` columns appear when you pass `category_col`,
+which must also be in `group_col`.
 A [store sells](#how-the-classes-count) an item on positive net quantity, and sells the group when it sells any of
 the group's items.
 
@@ -618,7 +637,7 @@ metrics.df.sort_values("brand_name")[["brand_name", "tdp", "avg_items_per_store"
 sold in, and its weighted distribution averaged or summed across the weeks.
 
 `unit_spend`, `store_id` and `transaction_date` are required, and the `_cwd` columns appear when you pass
-`category_col`. For each week, the group's % ACV or % CWD is computed from the
+`category_col`, which must also be in `group_col`. For each week, the group's % ACV or % CWD is computed from the
 [stores that sold it](#how-the-classes-count) that week, each contributing its full weight. Store weights and the
 denominator stay full-period, so only the set of selling stores varies by week. `period` (default `"week"`) sets
 the bucket every column counts in.

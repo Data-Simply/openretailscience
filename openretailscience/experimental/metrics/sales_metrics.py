@@ -43,18 +43,18 @@ class SalesMetrics:
     - ``avg_price`` (spend, quantity): ``sum(unit_spend) / sum(unit_quantity)``. Above the level of one pack
       size this mixes sizes, so it only compares groups with the same pack mix.
     - ``markdown_spend`` (discount): sum of ``unit_discount`` over price-cut lines. A line is a price cut when its
-      discount is at least 5% of ``unit_spend + unit_discount``.
+      discount is at least 5% of ``unit_spend + unit_discount``; the return of one nets its discount off.
     - ``weighted_avg_pct_price_cut`` and ``weighted_avg_pct_price_reduction`` (spend, discount): currently computed
       the same way, ``markdown_spend`` over ``unit_spend + unit_discount`` of the price-cut lines, a 0-1 proportion.
       The two differ in which stores and promotions count, which the transactions do not record.
     - ``weighted_avg_base_price`` (spend, quantity, discount): the price per unit before price cuts,
-      ``(sales + markdown_spend) / units`` over the lines that have spend, discount and quantity.
+      ``(sales + markdown_spend) / units`` over the lines that have spend and quantity.
 
     Every column is float64 whatever the spend and discount types, except ``units``, which keeps the quantity's
     type.
 
-    NULL spend, quantity and discount values are skipped by the sums. A line with NULL spend or NULL discount is
-    never a price cut. A ratio whose denominator is zero is NaN. A NULL group value is its own group.
+    NULL spend and quantity values are skipped by the sums, and a NULL discount counts as 0. A line with NULL spend
+    is never a price cut. A ratio whose denominator is zero is NaN. A NULL group value is its own group.
 
     To measure a subset of rows (a period, a set of stores), filter the table before passing it in.
 
@@ -65,9 +65,9 @@ class SalesMetrics:
             and ``unit_discount`` (per-line discount, 0 when not promoted).
         group_col (str | list[str] | None, optional): Column(s) to group by. Defaults to None for a single
             total row.
-        geography_cols (str | list[str] | None, optional): The ``group_col`` column(s) that are places rather
-            than products (region, store). ``sales_share_of_category`` is then a share within each place.
-            Defaults to None for a share of the whole input.
+        geography_cols (str | list[str] | None, optional): The ``group_col`` column(s) that are places or periods
+            rather than products (region, store, week). ``sales_share_of_category`` is then a share within each
+            place and period. Defaults to None for a share of the whole input.
 
     Raises:
         TypeError: If df is not a pandas DataFrame or an Ibis Table, or group_col or geography_cols is not a str
@@ -112,7 +112,7 @@ class SalesMetrics:
             aggs["units"] = qty.sum()
             aggs["avg_price"] = sales / qty.sum().nullif(0)
         if has_discount:
-            discount = table[discount_col]
+            discount = table[discount_col].fill_null(0)
             price_cut = is_price_cut(spend, discount)
             markdown = price_cut.ifelse(discount, 0)
             pct_price_reduction = discount.sum(where=price_cut).cast("float64") / (spend + discount).sum(
@@ -122,7 +122,7 @@ class SalesMetrics:
             aggs["weighted_avg_pct_price_cut"] = pct_price_reduction
             aggs["weighted_avg_pct_price_reduction"] = pct_price_reduction
         if has_qty and has_discount:
-            complete = spend.notnull() & discount.notnull() & qty.notnull()  # noqa: PD004 (ibis API)
+            complete = spend.notnull() & qty.notnull()  # noqa: PD004 (ibis API)
             aggs["weighted_avg_base_price"] = (spend + markdown).sum(where=complete).cast("float64") / qty.sum(
                 where=complete
             ).nullif(0)

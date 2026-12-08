@@ -5,8 +5,11 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
+import ibis
+
 from openretailscience.core.validation import (
     ensure_columns,
+    ensure_columns_within,
     ensure_data_has_columns,
     ensure_ibis_table,
     ensure_single_column,
@@ -15,8 +18,8 @@ from openretailscience.core.validation import (
 from openretailscience.experimental.metrics._base_sales import (
     BASE,
     BASE_UNITS,
-    EXCLUDED,
     EXPECTED,
+    PROMOTED,
     WEEK_UNIT,
     estimate,
     series_keys,
@@ -36,10 +39,10 @@ from openretailscience.experimental.metrics.base import ACV_PER_MM, is_price_cut
 from openretailscience.options import get_option
 
 if TYPE_CHECKING:
-    import ibis
     import ibis.expr.types as ir
     import pandas as pd
 
+_PRICE_CUT = "__orsm_price_cut__"
 _DISCOUNT = "__orsm_discount__"
 _PROMOTED_SALES = "__orsm_promoted_sales__"
 _PROMOTED_BASE = "__orsm_promoted_base__"
@@ -53,20 +56,23 @@ _PERIOD_WEIGHT = "__orsm_period_weight__"
 _CATEGORY_SALES = "__orsm_category_sales__"
 _CATEGORY_BASE = "__orsm_category_base__"
 _CATEGORY_INCREMENTAL = "__orsm_category_incremental__"
+_STORE_SALES = "__orsm_store_sales__"
+_STORE_BASE = "__orsm_store_base__"
 
 
-def _cells(table: ibis.Table, keys: list[str], store_acv_col: str | None) -> ibis.Table:
-    """Aggregates to series x week cells; with ``unit_discount`` a cell is excluded when any line is a price cut."""
-    spend_col = get_option("column.unit_spend")
-    discount_col = get_option("column.unit_discount")
+def _cells(table: ibis.Table, keys: list[str], store_acv_col: str | None, has_base: bool) -> ibis.Table:
+    """Aggregates to cells per ``keys`` and week, with their price-cut flag and markdown when ``has_base``."""
     quantity_col = get_option("column.unit_quantity")
+    store_col = get_option("column.store_id")
     aggs = {}
     if quantity_col in table.columns:
         aggs[NET_QUANTITY] = table[quantity_col].sum().cast("float64")
-    if discount_col in table.columns:
-        price_cut = is_price_cut(table[spend_col], table[discount_col])
-        aggs[EXCLUDED] = price_cut.ifelse(1, 0).max()
-        aggs[_DISCOUNT] = table[discount_col].sum(where=price_cut).cast("float64")
+    if has_base:
+        discount = table[get_option("column.unit_discount")]
+        price_cut = is_price_cut(table[get_option("column.unit_spend")], discount)
+        aggs[_PRICE_CUT] = (price_cut & (discount > 0)).ifelse(1, 0).max()
+        stored = table[store_col].notnull() if store_col in table.columns else ibis.literal(value=True)  # noqa: PD004 (ibis API)
+        aggs[_DISCOUNT] = discount.sum(where=price_cut & stored).cast("float64")
     if store_acv_col is not None:
         aggs[STORE_ACV] = table[store_acv_col].max().cast("float64")
     return week_cells(table, keys, **aggs)
@@ -104,7 +110,12 @@ def _store_weights(
 
     store_keys = unique([*group_cols, *category_cols, store_col])
     stores = _rollup(weeks, store_keys, [*plain, _SELLING_WEEKS], strict)
-    weight = stores[STORE_ACV] if STORE_ACV in stores.columns else stores[SPEND].sum().over(group_by=store_col)
+    if STORE_ACV in stores.columns:
+        weight = stores[STORE_ACV]
+    else:
+        store_spend = stores[SPEND].sum().over(group_by=store_col)
+        # A store whose returns outweigh its sales carries no weight rather than a negative one.
+        weight = (store_spend > 0).ifelse(store_spend, 0)
     group_store = unique([*group_cols, store_col])
     sells = selling(stores, store_keys, group_store, store_col)
     stores = stores.mutate(**{_WEIGHT: weight, _SELLS_FIRST: first_in(store_keys, group_store, sells == 1)})
@@ -120,16 +131,20 @@ def _per_group(
     table: ibis.Table,
     group_cols: list[str],
     category_cols: list[str],
+    geography_cols: list[str],
     store_acv_col: str | None,
 ) -> ibis.Table:
     """Rolls the cells up to one row per group with every total the output columns need."""
-    cells = _cells(table, series_keys(table, group_cols, category_cols), store_acv_col)
+    store_col = get_option("column.store_id")
+    has_base = get_option("column.unit_discount") in table.columns and get_option("column.product_id") in table.columns
+    series = series_keys(table, category_cols)
+    cells = _cells(table, unique([*group_cols, *series]), store_acv_col, has_base)
     plain, strict = [SPEND], []
     if NET_QUANTITY in cells.columns:
         plain.append(NET_QUANTITY)
-    if EXCLUDED in cells.columns:
-        cells = estimate(cells, group_cols, category_cols)
-        promoted = cells[EXCLUDED] == 1
+    if has_base:
+        cells = estimate(cells, series, category_cols, [_PRICE_CUT])
+        promoted = cells[PROMOTED] == 1
         cells = cells.mutate(
             **{
                 _PROMOTED_SALES: promoted.ifelse(cells[SPEND], 0.0),
@@ -143,17 +158,23 @@ def _per_group(
         if BASE_UNITS in cells.columns:
             strict.append(BASE_UNITS)
 
-    if get_option("column.store_id") in table.columns:
+    if store_col in table.columns:
         cells = _store_weights(cells, group_cols, category_cols, plain, strict)
-        plain += [_WEEKLY_WEIGHT, _PERIOD_WEIGHT]
+        stored = cells[store_col].notnull()  # noqa: PD004 (ibis API)
+        cells = cells.mutate(**{_STORE_SALES: stored.ifelse(cells[SPEND], 0.0)})
+        plain += [_WEEKLY_WEIGHT, _PERIOD_WEIGHT, _STORE_SALES]
+        if has_base:
+            cells = cells.mutate(**{_STORE_BASE: stored.ifelse(cells[BASE], 0.0)})
+            strict.append(_STORE_BASE)
     group_categories = _rollup(cells, unique([*group_cols, *category_cols]), plain, strict)
-    if BASE in group_categories.columns:
+    if has_base:
         incremental = group_categories[SPEND] - group_categories[BASE]
+        totals_within = [*category_cols, *geography_cols]
         group_categories = group_categories.mutate(
             **{
-                _CATEGORY_SALES: group_categories[SPEND].sum().over(group_by=category_cols),
-                _CATEGORY_BASE: strict_sum(group_categories[BASE], group_by=category_cols),
-                _CATEGORY_INCREMENTAL: strict_sum(incremental, group_by=category_cols),
+                _CATEGORY_SALES: group_categories[SPEND].sum().over(group_by=totals_within),
+                _CATEGORY_BASE: strict_sum(group_categories[BASE], group_by=totals_within),
+                _CATEGORY_INCREMENTAL: strict_sum(incremental, group_by=totals_within),
             },
         )
         plain.append(_CATEGORY_SALES)
@@ -169,6 +190,7 @@ def _outputs(groups: ibis.Table) -> dict[str, ir.Value]:
     if has_base:
         base, incremental = groups[BASE], sales - groups[BASE]
         promoted_base = groups[_PROMOTED_BASE]
+        promoted_incremental = groups[_PROMOTED_SALES] - promoted_base
         outputs |= {
             "base_sales": base,
             "incremental_sales": incremental,
@@ -177,8 +199,8 @@ def _outputs(groups: ibis.Table) -> dict[str, ir.Value]:
             "bump_sales": incremental,
             "pct_baseline_sales_to_total_sales": groups[EXPECTED] / sales.nullif(0),
             "pct_incremental_sales_to_total_sales": incremental / sales.nullif(0),
-            "pct_increase_in_sales": (groups[_PROMOTED_SALES] - promoted_base) / promoted_base.nullif(0),
-            "pct_promoted_sales_incremental": incremental / groups[_PROMOTED_SALES].nullif(0),
+            "pct_increase_in_sales": promoted_incremental / promoted_base.nullif(0),
+            "pct_promoted_sales_incremental": promoted_incremental / groups[_PROMOTED_SALES].nullif(0),
             "incremental_sales_per_markdown_spend": incremental / groups[_DISCOUNT].nullif(0),
             "base_sales_share_of_category_base": base / groups[_CATEGORY_BASE].nullif(0),
             "incremental_sales_share_of_category_incremental": incremental / groups[_CATEGORY_INCREMENTAL].nullif(0),
@@ -190,12 +212,14 @@ def _outputs(groups: ibis.Table) -> dict[str, ir.Value]:
         outputs["avg_weekly_base_volume"] = groups[BASE_UNITS] / (span + 1)
     if _WEEKLY_WEIGHT in groups.columns:
         weekly_mm = (groups[_WEEKLY_WEIGHT] / ACV_PER_MM).nullif(0)
-        outputs["avg_weekly_sales_per_mm_acv"] = sales / weekly_mm
+        store_sales = groups[_STORE_SALES]
+        outputs["avg_weekly_sales_per_mm_acv"] = store_sales / weekly_mm
         if has_base:
+            store_base = groups[_STORE_BASE]
             outputs |= {
-                "base_sales_per_mm_acv": groups[BASE] / (groups[_PERIOD_WEIGHT] / ACV_PER_MM).nullif(0),
-                "avg_weekly_base_sales_per_mm_acv": groups[BASE] / weekly_mm,
-                "avg_weekly_incremental_sales_per_mm_acv": (sales - groups[BASE]) / weekly_mm,
+                "base_sales_per_mm_acv": store_base / (groups[_PERIOD_WEIGHT] / ACV_PER_MM).nullif(0),
+                "avg_weekly_base_sales_per_mm_acv": store_base / weekly_mm,
+                "avg_weekly_incremental_sales_per_mm_acv": (store_sales - store_base) / weekly_mm,
             }
     return outputs
 
@@ -203,51 +227,60 @@ def _outputs(groups: ibis.Table) -> dict[str, ir.Value]:
 class BaselineMetrics:
     """Base, incremental and baseline sales per group, estimated per store, item and week inside one query.
 
-    A line is a price cut when ``unit_discount`` is positive and at least 5% of its undiscounted price
-    (``unit_discount / (unit_spend + unit_discount)``); a store-item-week is promoted when any of its lines is.
-    Feature and display flags are not used, and the week after a promotion is treated like any other week.
+    A series is one ``product_id`` in one store, within ``category_col`` when given; a series-week is one series in
+    one week. The estimate is made per series-week and group columns only decide how results are summed: when a
+    group column varies inside a series-week, each of its groups takes a share of the series-week's estimates by
+    spend (base units by units), or an equal share when the series-week's spend is zero. Base and incremental sales
+    therefore add up across any grouping, provided no group is NaN.
 
-    A promoted store-item-week's base is ``level x index``. The level is the store-item's unpromoted sales, each week
-    deflated by its index, over its unpromoted calendar weeks from its first week to its last; a week with no row
-    counts as unpromoted with zero sales. The index is a week's unpromoted sales over the summed mean unpromoted sales
-    of the store-items behind them, within the category when ``category_col`` is given, and 1 in a week with no
-    unpromoted store-item. A store-item promoted in every week of its span takes the level pooled over the group's
-    stores selling the same ``product_id``; without that column its base is NaN. A NaN base makes its group NaN in
-    every column built on base, never a partial sum. Base and incremental sales add up across groups, provided none
-    is NaN.
+    A series-week is promoted when any of its lines has a positive ``unit_discount`` of at least 5% of its
+    undiscounted price (``unit_discount / (unit_spend + unit_discount)``). Feature and display flags are not used.
+    A promoted series-week, and the same series' week one calendar week later when it has a row, are held out and
+    take ``level x index`` as their base; every other series-week keeps its actual sales.
 
-    Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. ``store_id`` and ``product_id`` are
-    used when the table has them. ``table`` (ibis, lazy) and ``df`` (pandas) have the ``group_col`` columns as
-    ordinary columns, in no particular order; NULL group values form their own group. Shares are 0-1 proportions;
-    a zero denominator gives NaN.
+    The level is the series' kept sales, each week deflated by its index, over its open weeks: the weeks from its
+    first series-week to its last in which the store sold anything in the category (anything at all without
+    ``category_col``; all stores together without ``store_id``), less the held-out ones. Such a week with no row for
+    the series counts as zero sales; any other week with no row is left out. The index is a week's kept sales over
+    the summed mean kept sales of the series behind them, within the category, and 1 in a week with none. A series
+    with no open week borrows the level pooled over the same product and category in every store; without
+    ``store_id`` there is nothing to pool and its base is NaN. A NaN base makes its group NaN in every column built
+    on base, never a partial sum.
+
+    Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. With ``store_id``, rows with a NULL
+    store count toward ``sales`` only: they are never held out, their base and baseline are their actual sales, and
+    they are left out of the markdown and of the per-million columns. ``table`` (ibis, lazy) and ``df`` (pandas)
+    have the ``group_col`` columns as ordinary columns, in no particular order; NULL group values form their own
+    group. Shares are 0-1 proportions; a zero denominator gives NaN.
 
     Output columns, with the inputs each needs beyond ``unit_spend`` and ``transaction_date``:
 
     - ``sales``: sum of spend.
-    - ``unit_discount`` adds:
+    - ``unit_discount`` and ``product_id`` add:
 
-      - ``base_sales``: actual sales of unpromoted store-item-weeks plus ``level x index`` of promoted ones.
+      - ``base_sales``: actual sales of kept series-weeks plus ``level x index`` of held-out ones.
       - ``incremental_sales``: ``sales - base_sales``.
-      - ``baseline_sales``: expected sales without promotion, ``level x index`` in every week of each
-        store-item's span. A week with no row takes index 1.
+      - ``baseline_sales``: expected sales without promotion, ``level x index`` in every series-week plus the level
+        in each week counted as zero sales.
       - ``normal_sales`` and ``bump_sales``: currently computed the same way as ``base_sales`` and
         ``incremental_sales``.
       - ``pct_baseline_sales_to_total_sales``, ``pct_incremental_sales_to_total_sales``: over the group's sales.
-      - ``pct_increase_in_sales``: (sales - base) / base, on promoted store-item-weeks only.
-      - ``pct_promoted_sales_incremental``: incremental sales over all sales of promoted store-item-weeks.
-      - ``incremental_sales_per_markdown_spend``: incremental sales over ``unit_discount`` of price-cut lines.
+      - ``pct_increase_in_sales``: (sales - base) / base of promoted series-weeks, not the weeks after them.
+      - ``pct_promoted_sales_incremental``: (sales - base) / sales of promoted series-weeks.
+      - ``incremental_sales_per_markdown_spend``: incremental sales over the ``unit_discount`` of every line at
+        least 5% off, a return of one netting its discount off.
       - ``base_sales_share_of_category_base``, ``incremental_sales_share_of_category_incremental``: over the same
         column summed across groups; NaN when any group in that sum is NaN.
       - ``base_sales_share_of_total_category``, ``incremental_sales_share_of_category_volume``: over total sales.
 
-      With ``category_col`` these totals are the category's; a group selling in several categories divides by the
-      sum of their totals.
+      With ``category_col`` these totals are the category's, and with ``geography_cols`` the geography's; a group
+      selling in several categories divides by the sum of their totals.
 
-    - ``unit_discount`` and ``unit_quantity`` add ``avg_weekly_base_volume``: base units (actual on unpromoted
-      store-item-weeks, the unit level x index capped at actual units on promoted ones) over the calendar weeks from
-      the input's first week to its last.
+    - ``unit_discount``, ``product_id`` and ``unit_quantity`` add ``avg_weekly_base_volume``: base units (actual on
+      kept series-weeks, the unit level x index capped at actual units on held-out ones) over the calendar weeks
+      from the input's first week to its last.
     - ``store_id`` adds ``avg_weekly_sales_per_mm_acv``: sales over the summed weekly weight of the stores selling
-      the group that week, per 1,000,000. With ``unit_discount`` it also adds ``avg_weekly_base_sales_per_mm_acv``
+      the group that week, per 1,000,000. With the base columns it also adds ``avg_weekly_base_sales_per_mm_acv``
       and ``avg_weekly_incremental_sales_per_mm_acv`` on that divisor, and ``base_sales_per_mm_acv``: base sales
       over the weight of the stores selling the group over the period, per 1,000,000. A store's weight is its
       ``store_acv_col`` value, or its spend over the input. A store sells a group when the group's net
@@ -256,22 +289,27 @@ class BaselineMetrics:
     Args:
         df (pd.DataFrame | ibis.Table): Transaction data.
         group_col (str | list[str] | None, optional): Column(s) to group by. Defaults to None for one total row.
-        category_col (str | None, optional): Category column bounding the weekly index and the category totals.
-            Defaults to None for the whole input.
+        category_col (str | None, optional): Category column bounding the series, the weekly index and the category
+            totals. Defaults to None for the whole input.
+        geography_cols (str | list[str] | None, optional): ``group_col`` column(s) holding the group's geography,
+            within which the share-of-category columns take their totals. Defaults to None for every geography.
         store_acv_col (str | None, optional): Numeric column holding each store's weight, the same on every row of
             a store. Needs ``store_id``. Defaults to None, for the store's spend.
 
     Raises:
-        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``category_col`` or ``store_acv_col`` is not
-            a single column name, ``store_acv_col`` is not numeric, or ``transaction_date`` is not a date or
-            datetime.
-        ValueError: If a required or named column is missing, ``store_acv_col`` is given without a ``store_id``
-            column, or ``transaction_date`` is timezone-aware.
+        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``group_col`` or ``geography_cols`` is not a
+            str or list of str, ``category_col`` or ``store_acv_col`` is not a single column name, ``store_acv_col``
+            is not numeric, or ``transaction_date`` is not a date or datetime.
+        ValueError: If a required or named column is missing, a ``geography_cols`` column is not in ``group_col``,
+            ``store_acv_col`` is given without a ``store_id`` column, or ``transaction_date`` is timezone-aware.
 
     Examples:
         >>> from openretailscience.experimental.metrics.baseline_metrics import BaselineMetrics
         >>> on_offer = transactions["transaction_date"].dt.month == 12
-        >>> priced = transactions.assign(unit_discount=(0.2 * transactions["unit_spend"]).where(on_offer, 0.0))
+        >>> priced = transactions.assign(
+        ...     product_id=transactions["product"],
+        ...     unit_discount=(0.2 * transactions["unit_spend"]).where(on_offer, 0.0),
+        ... )
         >>> metrics = BaselineMetrics(priced, group_col="product", category_col="category")
         >>> biggest_lifts = metrics.df.nlargest(3, "incremental_sales")
     """
@@ -282,6 +320,7 @@ class BaselineMetrics:
         *,
         group_col: str | list[str] | None = None,
         category_col: str | None = None,
+        geography_cols: str | list[str] | None = None,
         store_acv_col: str | None = None,
     ) -> None:
         """Builds the lazy metric query."""
@@ -289,6 +328,8 @@ class BaselineMetrics:
         table = ensure_ibis_table(df)
 
         group_cols = ensure_columns(table, group_col, "group_col") if group_col is not None else []
+        geography = ensure_columns(table, geography_cols, "geography_cols") if geography_cols is not None else []
+        ensure_columns_within(geography, group_cols, "geography_cols", "group_col")
         if category_col is not None:
             ensure_single_column(table, category_col, "category_col")
         category_cols = [category_col] if category_col is not None else []
@@ -305,7 +346,7 @@ class BaselineMetrics:
         ensure_data_has_columns(table, [get_option("column.unit_spend"), date_col])
         ensure_tznaive_datetime(table, date_col)
 
-        groups = _per_group(table, group_cols, category_cols, store_acv_col)
+        groups = _per_group(table, group_cols, category_cols, geography, store_acv_col)
         self.table = groups.select(*group_cols, **_outputs(groups))
 
     @functools.cached_property
