@@ -22,7 +22,8 @@ BRAND_PRODUCTS = {
     "brand_name": ["Heinz"] * 6,
     cols.unit_spend: [10.0, 10.0, 10.0, 20.0, 20.0, 30.0],
 }
-# 501 in stores 10 and 20, 502 in all three; Beverages spend 10=12, 20=12, 30=6.
+# Beverages spend 10=12, 20=12, 30=6. 501 sells in stores 10 and 20; 502 sells only in 30, its lines in 10 and 20 having
+# no spend.
 BEVERAGE_PRODUCTS = {
     cols.store_id: [10, 20, 10, 20, 30],
     cols.product_id: [501, 501, 502, 502, 502],
@@ -96,8 +97,8 @@ class TestTotalPointsOfDistribution:
                 {"group_col": "brand_name"},
                 {"brand_name": ["Heinz", "Kraft"], "tdp": [80.0, 100.0]},
             ),
-            # 501 holds 24 of 30 Beverages spend (80 points), 502 all of it (100 points).
-            (BEVERAGE_PRODUCTS, {"category_col": CATEGORY_COL}, {"tdp_cwd": [180.0]}),
+            # 501 holds 24 of 30 Beverages spend (80 points), 502 the other 6 (20 points).
+            (BEVERAGE_PRODUCTS, {"category_col": CATEGORY_COL}, {"tdp_cwd": [100.0]}),
         ],
         ids=["acv_ungrouped", "acv_by_brand_sums_own_products", "cwd_ungrouped"],
     )
@@ -115,6 +116,20 @@ class TestTotalPointsOfDistribution:
         result = ItemDistributionMetrics(table).df
         expected = pd.DataFrame({"tdp": [230.0], "avg_items_per_store": [2.3], "sales_per_tdp": [100.0 / 230.0]})
         assert_frame_equal(result[list(expected.columns)], expected)
+
+    def test_returns_and_zero_value_lines_add_no_distribution(self):
+        """Store ACV 101=8.48, 102=7.01, 103=5.00: 501 sells only in 101 (102 returns it, 103 has a zero line)."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 101, 102, 102, 103, 103],
+                cols.product_id: [501, 502, 501, 502, 501, 502],
+                cols.unit_qty: [2, 1, -1, 4, 0, 2],
+                cols.unit_spend: [5.98, 2.50, -2.99, 10.00, 0.0, 5.00],
+            },
+        )
+        result = ItemDistributionMetrics(df).df
+        expected = pd.DataFrame({"tdp": [(8.48 / 20.49 + 1.0) * 100], "avg_items_per_store": [8.48 / 20.49 + 1.0]})
+        assert_frame_equal(result[["tdp", "avg_items_per_store"]], expected)
 
 
 class TestAvgItemsPerStore:
@@ -157,9 +172,9 @@ class TestAvgItemsPerStore:
         assert_frame_equal(_select(result, group_cols, ["avg_items_per_store"]), pd.DataFrame(expected))
 
     def test_cwd(self, beverage_products):
-        """180 CWD points over a group present in every Beverages store."""
+        """100 CWD points over a group sold in every Beverages store, by two items in disjoint stores."""
         result = ItemDistributionMetrics(beverage_products, category_col=CATEGORY_COL).df
-        expected = pd.DataFrame({"avg_items_per_store_cwd": [1.8]})
+        expected = pd.DataFrame({"avg_items_per_store_cwd": [1.0]})
         assert_frame_equal(result[["avg_items_per_store_cwd"]], expected)
 
 
@@ -176,8 +191,9 @@ class TestAvgWeeklyItems:
                     cols.transaction_date: pd.to_datetime(["2025-01-06"] * 6 + ["2025-01-13"] * 3),
                     cols.unit_spend: [20.0, 30.0, 15.0, 0.0, 20.0, 15.0, 0.0, 0.0, 0.0],
                 },
-                # Week 1: 230 points over 100 = 2.3. Week 2: 130 points over 80 = 1.625.
-                (2.3 + 1.625) / 2,
+                # Week 1: 501 in {10, 20}, 502 in {10, 30}, 503 in {10}: 200 points over 100 = 2.0. Week 2 has only
+                # lines without spend, so no store sells and it leaves the average.
+                2.0,
             ),
             (
                 {
@@ -266,33 +282,33 @@ class TestNullsOverlapsAndZeroDenominators:
             (
                 None,
                 {
-                    "tdp": [178.43137254901958],
-                    "tdp_cwd": [321.2195121951219],
-                    "avg_items_per_store": [2.275],
-                    "avg_items_per_store_cwd": [3.2121951219512193],
-                    "sales_per_tdp": [0.28582417582417585],
+                    "tdp": [91 / 40 * 100],
+                    "tdp_cwd": [(1 + 31 / 37 + 24 / 30) * 100],
+                    "avg_items_per_store": [91 / 40],
+                    "avg_items_per_store_cwd": [1 + 31 / 37 + 24 / 30],
+                    "sales_per_tdp": [51 / 227.5],
                 },
             ),
             (
                 "brand_name",
                 {
                     "brand_name": ["Heinz", "Kraft", None],
-                    "tdp": [58.82352941176471, 60.78431372549019, 58.82352941176471],
-                    "tdp_cwd": [100.0, 75.60975609756098, 145.60975609756096],
+                    "tdp": [75.0, 77.5, 75.0],
+                    "tdp_cwd": [100.0, 31 / 37 * 100, 80.0],
                     "avg_items_per_store": [1.0, 1.0, 1.0],
-                    "avg_items_per_store_cwd": [1.0, 1.0, 1.9258064516129032],
-                    "sales_per_tdp": [0.374, 0.29612903225806453, 0.187],
+                    "avg_items_per_store_cwd": [1.0, 1.0, 1.0],
+                    "sales_per_tdp": [22 / 75, 18 / 77.5, 11 / 75],
                 },
             ),
             (
                 CATEGORY_COL,
                 {
                     CATEGORY_COL: ["Sauces", "Snacks", None],
-                    "tdp": [141.17647058823528, 17.647058823529413, 19.607843137254903],
-                    "tdp_cwd": [235.4838709677419, 170.0, 100.0],
+                    "tdp": [180.0, 22.5, 25.0],
+                    "tdp_cwd": [(1 + 42 / 27) * 100, 100.0, 100.0],
                     "avg_items_per_store": [2.4, 1.0, 1.0],
-                    "avg_items_per_store_cwd": [2.354838709677419, 1.7, 1.0],
-                    "sales_per_tdp": [0.21958333333333335, 0.5666666666666667, 0.51],
+                    "avg_items_per_store_cwd": [1 + 42 / 27, 1.0, 1.0],
+                    "sales_per_tdp": [31 / 180, 10 / 22.5, 10 / 25],
                 },
             ),
             (
@@ -300,72 +316,81 @@ class TestNullsOverlapsAndZeroDenominators:
                 {
                     "brand_name": ["Heinz", "Kraft", "Kraft", None, None],
                     CATEGORY_COL: ["Sauces", "Sauces", None, "Sauces", "Snacks"],
-                    "tdp": [
-                        58.82352941176471,
-                        41.17647058823529,
-                        19.607843137254903,
-                        41.17647058823529,
-                        17.647058823529413,
-                    ],
-                    "tdp_cwd": [100.0, 67.74193548387096, 100.0, 67.74193548387096, 170.0],
+                    "tdp": [75.0, 52.5, 25.0, 52.5, 22.5],
+                    "tdp_cwd": [100.0, 21 / 27 * 100, 100.0, 21 / 27 * 100, 100.0],
                     "avg_items_per_store": [1.0, 1.0, 1.0, 1.0, 1.0],
-                    "avg_items_per_store_cwd": [1.0, 1.0, 1.0, 1.0, 1.7],
-                    "sales_per_tdp": [0.374, 0.1942857142857143, 0.51, 0.02428571428571429, 0.5666666666666667],
+                    "avg_items_per_store_cwd": [1.0, 1.0, 1.0, 1.0, 1.0],
+                    "sales_per_tdp": [22 / 75, 8 / 52.5, 10 / 25, 1 / 52.5, 10 / 22.5],
                 },
             ),
             (
                 cols.store_id,
                 {
                     cols.store_id: [10.0, 20.0, 30.0, NAN],
-                    "tdp": [123.52941176470588, 35.294117647058826, 19.607843137254903, NAN],
-                    "tdp_cwd": [203.2258064516129, 49.354838709677416, 100.0, 152.9032258064516],
+                    "tdp": [157.5, 45.0, 25.0, NAN],
+                    "tdp_cwd": [63 / 27 * 100, (6 / 27 + 1) * 100, 100.0, NAN],
                     "avg_items_per_store": [3.0, 2.0, 1.0, NAN],
-                    "avg_items_per_store_cwd": [3.0, 2.2483870967741937, 1.0, 5.699120234604105],
-                    "sales_per_tdp": [0.17, 0.255, 0.51, NAN],
+                    "avg_items_per_store_cwd": [3.0, (6 / 27 + 1) / 0.3, 1.0, NAN],
+                    "sales_per_tdp": [21 / 157.5, 0.2, 0.4, NAN],
                 },
             ),
         ],
         ids=["ungrouped", "brand", "category", "brand_and_category", "store"],
     )
     def test_full_period_columns(self, null_store_rows, group_col, expected):
-        """NULL stores leave the ACV columns but count as a store for the CWD columns."""
+        """NULL-store rows count only toward sales: known stores hold ACV 40 of 51, Sauces 27, Snacks 3."""
         group_cols = [] if group_col is None else [group_col] if isinstance(group_col, str) else group_col
         result = ItemDistributionMetrics(null_store_rows, group_col=group_col, category_col=CATEGORY_COL).df
         assert_frame_equal(_select(result, group_cols, FULL_PERIOD_COLS), pd.DataFrame(expected))
 
+    def test_null_store_spend_leaves_the_store_weights(self):
+        """Store 101 sells 90 of item 501 and an unknown store 10 of 502: 501 holds all known ACV, 502 none."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101.0, None],
+                cols.product_id: [501, 502],
+                cols.unit_spend: [90.0, 10.0],
+            },
+        )
+        result = ItemDistributionMetrics(df).df
+        assert_frame_equal(result[["tdp", "sales_per_tdp"]], pd.DataFrame({"tdp": [100.0], "sales_per_tdp": [1.0]}))
+
     @pytest.mark.parametrize(
         ("group_col", "expected"),
         [
-            (None, {"avg_weekly_items": [1.4333333333333333], "avg_weekly_items_cwd": [2.04291587602783]}),
+            (
+                None,
+                {"avg_weekly_items": [(2.0 + 1.3) / 2], "avg_weekly_items_cwd": [(42 / 21 + (6 / 27 + 24 / 30)) / 2]},
+            ),
             (
                 "brand_name",
                 {
                     "brand_name": ["Heinz", "Kraft", None],
                     "avg_weekly_items": [1.0, 1.0, 1.0],
-                    "avg_weekly_items_cwd": [1.0, 1.0, 1.5],
+                    "avg_weekly_items_cwd": [1.0, 1.0, 1.0],
                 },
             ),
             (
                 CATEGORY_COL,
                 {
-                    CATEGORY_COL: ["Sauces", "Snacks", None],
-                    "avg_weekly_items": [1.5, 1.0, 1.0],
-                    "avg_weekly_items_cwd": [1.5, 1.5, 1.0],
+                    CATEGORY_COL: ["Sauces", "Snacks"],
+                    "avg_weekly_items": [1.5, 1.0],
+                    "avg_weekly_items_cwd": [1.5, 1.0],
                 },
             ),
             (
                 cols.store_id,
                 {
-                    cols.store_id: [10.0, 20.0, 30.0, NAN],
-                    "avg_weekly_items": [1.5, 2.0, 1.0, NAN],
-                    "avg_weekly_items_cwd": [1.5, 2.2483870967741937, 1.0, 1.5],
+                    cols.store_id: [10.0, 20.0, NAN],
+                    "avg_weekly_items": [1.5, 2.0, NAN],
+                    "avg_weekly_items_cwd": [1.5, (6 / 27 + 1) / 0.3, NAN],
                 },
             ),
         ],
         ids=["ungrouped", "brand", "category", "store"],
     )
     def test_weekly_columns(self, null_store_rows, group_col, expected):
-        """A NULL date is a week of its own; NULL stores count only for the CWD variant."""
+        """Undated rows are dropped (store 30 and the NULL category with them); NULL-store rows count in no week."""
         group_cols = [] if group_col is None else [group_col]
         result = ItemDistributionMetrics(
             null_store_rows,

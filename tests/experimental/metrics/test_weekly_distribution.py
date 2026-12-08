@@ -12,7 +12,10 @@ cols = ColumnHelper()
 
 CATEGORY_COL = "category_0_name"
 NAN = float("nan")
-# Store ACV 10=40, 20=90 of 130. Weekly presence: {10, 20} = 1.0, {10} = 40/130, {10, 20} = 1.0, {20} = 90/130.
+WAREHOUSE_DIALECTS = ["mssql", "databricks", "snowflake", "bigquery"]
+# Store ACV 10=40, 20=90 of 130. Selling stores by week: {10, 20} = 1.0, {10} = 40/130, {20} = 90/130 (store 10's
+# line that week has no spend), {20} = 90/130.
+FOUR_WEEK_AWW = (1.0 + 40 / 130 + 90 / 130 + 90 / 130) / 4
 FOUR_WEEK_PRODUCT = {
     cols.store_id: [10, 20, 10, 10, 20, 20],
     cols.product_id: [501] * 6,
@@ -132,6 +135,23 @@ class TestWeeksInDistribution:
         )
         assert_frame_equal(_select(result, [cols.product_id, "brand_name"], ["weeks_in_dist"]), expected)
 
+    def test_a_week_with_only_a_return_is_not_in_distribution(self):
+        """501 sells in store 101 in week 1; in week 2 its only line is a return in store 102."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 102, 102],
+                cols.product_id: [501, 501, 502],
+                cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-13", "2025-01-13"]),
+                cols.unit_qty: [2, -1, 3],
+                cols.unit_spend: [5.98, -2.99, 7.50],
+            },
+        )
+        result = WeeklyDistributionMetrics(df, group_col=cols.product_id).df
+        expected = pd.DataFrame(
+            {cols.product_id: [501, 502], "weeks_in_dist": [1, 1], "aww": [5.98 / 10.49 / 2, 4.51 / 10.49 / 2]},
+        )
+        assert_frame_equal(_select(result, [cols.product_id], ["weeks_in_dist", "aww"]), expected)
+
 
 class TestWeightedWeeks:
     """Additive and cumulative weighted weeks and the weekly-averaged % ACV and % CWD."""
@@ -139,8 +159,15 @@ class TestWeightedWeeks:
     @pytest.mark.parametrize(
         ("frame", "expected"),
         [
-            # Weekly % ACV of 1.0, 40/130, 1.0 and 90/130 average to 0.75 and add to 3.0.
-            (FOUR_WEEK_PRODUCT, {cols.product_id: [501], "aww": [0.75], "cww": [3.0], "avg_weekly_pct_acv": [0.75]}),
+            (
+                FOUR_WEEK_PRODUCT,
+                {
+                    cols.product_id: [501],
+                    "aww": [FOUR_WEEK_AWW],
+                    "cww": [FOUR_WEEK_AWW * 4],
+                    "avg_weekly_pct_acv": [FOUR_WEEK_AWW],
+                },
+            ),
             (
                 {
                     cols.store_id: [10, 20],
@@ -164,7 +191,24 @@ class TestWeightedWeeks:
                     cols.product_id: [501, 999],
                     "aww": [2 / 3, 1 / 3],
                     "cww": [2.0, 1.0],
-                    "avg_weekly_pct_acv": [2 / 3, 1 / 3],
+                    "avg_weekly_pct_acv": [1.0, 1.0],
+                },
+            ),
+            # Store ACV 101=980, 102=310: 501 sells only in 101, in weeks 1 and 3; 502 sells in 102 every week.
+            (
+                {
+                    cols.store_id: [101, 101, 102, 102, 102],
+                    cols.product_id: [501, 501, 502, 502, 502],
+                    cols.transaction_date: pd.to_datetime(
+                        ["2025-01-06", "2025-01-20", "2025-01-06", "2025-01-13", "2025-01-20"],
+                    ),
+                    cols.unit_spend: [490.0, 490.0, 100.0, 110.0, 100.0],
+                },
+                {
+                    cols.product_id: [501, 502],
+                    "aww": [2 * 980 / 1290 / 3, 310 / 1290],
+                    "cww": [2 * 980 / 1290, 3 * 310 / 1290],
+                    "avg_weekly_pct_acv": [980 / 1290, 310 / 1290],
                 },
             ),
             # Store ACV 10=15, 20=20 of 35: weekly presence {10, 20}, {10}, {20}.
@@ -183,15 +227,45 @@ class TestWeightedWeeks:
                 },
             ),
         ],
-        ids=["four_weeks", "single_week_in_every_store", "week_without_sales_counts_as_zero", "partial_weeks"],
+        ids=[
+            "four_weeks",
+            "single_week_in_every_store",
+            "week_without_sales_counts_as_zero",
+            "absent_middle_week",
+            "partial_weeks",
+        ],
     )
     def test_acv(self, frame, expected):
-        """Weekly % ACV is summed over the weeks and divided by every week in the input."""
+        """Summed weekly % ACV over every week in the input is ``aww``; over the weeks in distribution, the average."""
         result = WeeklyDistributionMetrics(pd.DataFrame(frame), group_col=cols.product_id).df
         assert_frame_equal(
             _select(result, [cols.product_id], ["aww", "cww", "avg_weekly_pct_acv"]),
             pd.DataFrame(expected),
         )
+
+    @pytest.mark.parametrize(
+        ("period", "dates"),
+        [
+            ("day", ["2025-01-06", "2025-01-08"]),
+            ("week", ["2025-01-06", "2025-01-22"]),
+            ("month", ["2025-01-15", "2025-03-03"]),
+            ("quarter", ["2025-02-14", "2025-07-01"]),
+            ("year", ["2023-06-30", "2025-01-02"]),
+        ],
+    )
+    def test_period_count_spans_the_calendar(self, period, dates):
+        """With no rows in the middle period, every store sells 501 in two of three periods."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 102, 101, 102],
+                cols.product_id: [501] * 4,
+                cols.transaction_date: pd.to_datetime([dates[0], dates[0], dates[1], dates[1]]),
+                cols.unit_spend: [20.0, 30.0, 20.0, 30.0],
+            },
+        )
+        result = WeeklyDistributionMetrics(df, group_col=cols.product_id, period=period).df
+        expected = pd.DataFrame({cols.product_id: [501], "weeks_in_dist": [2], "aww": [2 / 3], "cww": [2.0]})
+        assert_frame_equal(_select(result, [cols.product_id], ["weeks_in_dist", "aww", "cww"]), expected)
 
     @pytest.mark.parametrize("spend_type", ["float64", "int64", "decimal(38, 2)"])
     def test_ratios_are_float_for_any_spend_type(self, spend_type):
@@ -199,7 +273,13 @@ class TestWeightedWeeks:
         table = ibis.memtable(pd.DataFrame(FOUR_WEEK_PRODUCT)).cast({cols.unit_spend: spend_type})
         result = WeeklyDistributionMetrics(table, group_col=cols.product_id).df
         expected = pd.DataFrame(
-            {cols.product_id: [501], "weeks_in_dist": [4], "aww": [0.75], "cww": [3.0], "avg_weekly_pct_acv": [0.75]},
+            {
+                cols.product_id: [501],
+                "weeks_in_dist": [4],
+                "aww": [FOUR_WEEK_AWW],
+                "cww": [FOUR_WEEK_AWW * 4],
+                "avg_weekly_pct_acv": [FOUR_WEEK_AWW],
+            },
         )
         assert_frame_equal(_select(result, [cols.product_id], list(expected.columns[1:])), expected)
 
@@ -214,7 +294,8 @@ class TestWeightedWeeks:
                     cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-06", "2025-01-13"]),
                     cols.unit_spend: [40.0, 60.0, 0.0],
                 },
-                {cols.product_id: [501], "aww_cwd": [0.7], "cww_cwd": [1.4], "avg_weekly_cwd": [0.7]},
+                # Store 10's week-2 line has no spend, so only week 1 is in distribution.
+                {cols.product_id: [501], "aww_cwd": [0.5], "cww_cwd": [1.0], "avg_weekly_cwd": [1.0]},
             ),
             (
                 {
@@ -228,14 +309,14 @@ class TestWeightedWeeks:
                     cols.product_id: [501, 999],
                     "aww_cwd": [0.5, 0.5],
                     "cww_cwd": [1.0, 1.0],
-                    "avg_weekly_cwd": [0.5, 0.5],
+                    "avg_weekly_cwd": [1.0, 1.0],
                 },
             ),
         ],
         ids=["two_weeks", "absent_one_week"],
     )
     def test_cwd(self, frame, expected):
-        """Category spend weights the stores; a week without the product counts as zero."""
+        """Category spend weights the stores; a week without the product counts as zero except in the average."""
         result = WeeklyDistributionMetrics(
             pd.DataFrame(frame),
             group_col=cols.product_id,
@@ -260,105 +341,116 @@ class TestNullsOverlapsAndZeroDenominators:
                 "brand_name",
                 {
                     "brand_name": ["Heinz", "Kraft", None],
-                    "weeks_in_dist": [2, 1, 3],
-                    "aww": [0.19607843137254902, 0.20261437908496732, 0.19607843137254902],
-                    "cww": [0.5882352941176471, 0.607843137254902, 0.5882352941176471],
-                    "avg_weekly_pct_acv": [0.19607843137254902, 0.20261437908496732, 0.19607843137254902],
-                    "aww_cwd": [1 / 3, 0.25203252032520324, 0.25203252032520324],
-                    "cww_cwd": [1.0, 0.7560975609756098, 0.7560975609756098],
-                    "avg_weekly_cwd": [1 / 3, 0.25203252032520324, 0.25203252032520324],
+                    "weeks_in_dist": [2, 1, 2],
+                    "aww": [30 / 90, 21 / 90, 30 / 90],
+                    "cww": [1.0, 21 / 30, 1.0],
+                    "avg_weekly_pct_acv": [30 / 60, 21 / 30, 30 / 60],
+                    "aww_cwd": [1 / 3, 21 / 81, 24 / 90],
+                    "cww_cwd": [1.0, 21 / 27, 24 / 30],
+                    "avg_weekly_cwd": [27 / 54, 21 / 27, 24 / 60],
                 },
             ),
             (
                 cols.product_id,
                 {
                     cols.product_id: [501, 502, 503, 504],
-                    "weeks_in_dist": [2, 1, 1, 3],
-                    "aww": [0.19607843137254902, 0.20261437908496732, NAN, 0.19607843137254902],
-                    "cww": [0.5882352941176471, 0.607843137254902, NAN, 0.5882352941176471],
-                    "avg_weekly_pct_acv": [0.19607843137254902, 0.20261437908496732, NAN, 0.19607843137254902],
-                    "aww_cwd": [1 / 3, 0.25203252032520324, 0.23333333333333334, 0.25203252032520324],
-                    "cww_cwd": [1.0, 0.7560975609756098, 0.7, 0.7560975609756098],
-                    "avg_weekly_cwd": [1 / 3, 0.25203252032520324, 0.23333333333333334, 0.25203252032520324],
+                    "weeks_in_dist": [2, 1, 0, 2],
+                    "aww": [30 / 90, 21 / 90, NAN, 30 / 90],
+                    "cww": [1.0, 21 / 30, NAN, 1.0],
+                    "avg_weekly_pct_acv": [30 / 60, 21 / 30, NAN, 30 / 60],
+                    "aww_cwd": [1 / 3, 21 / 81, NAN, 24 / 90],
+                    "cww_cwd": [1.0, 21 / 27, NAN, 24 / 30],
+                    "avg_weekly_cwd": [27 / 54, 21 / 27, NAN, 24 / 60],
                 },
             ),
             (
                 CATEGORY_COL,
                 {
-                    CATEGORY_COL: ["Sauces", "Snacks", None],
-                    "weeks_in_dist": [3, 2, 0],
-                    "aww": [1 / 3, 0.058823529411764705, 0.06535947712418301],
-                    "cww": [1.0, 0.1764705882352941, 0.19607843137254904],
-                    "avg_weekly_pct_acv": [1 / 3, 0.058823529411764705, 0.06535947712418301],
-                    "aww_cwd": [0.5591397849462365, 1 / 3, 1 / 3],
-                    "cww_cwd": [1.6774193548387095, 1.0, 1.0],
-                    "avg_weekly_cwd": [0.5591397849462365, 1 / 3, 1 / 3],
+                    CATEGORY_COL: ["Sauces", "Snacks"],
+                    "weeks_in_dist": [3, 1],
+                    "aww": [51 / 90, 9 / 90],
+                    "cww": [51 / 30, 9 / 30],
+                    "avg_weekly_pct_acv": [51 / 90, 9 / 30],
+                    "aww_cwd": [48 / 81, 1 / 3],
+                    "cww_cwd": [48 / 27, 1.0],
+                    "avg_weekly_cwd": [48 / 81, 1.0],
                 },
             ),
             (
                 ["brand_name", CATEGORY_COL],
                 {
-                    "brand_name": ["Heinz", "Kraft", "Kraft", None, None],
-                    CATEGORY_COL: ["Sauces", "Sauces", None, "Sauces", "Snacks"],
-                    "weeks_in_dist": [2, 1, 0, 1, 2],
-                    "aww": [
-                        0.19607843137254902,
-                        0.13725490196078433,
-                        0.06535947712418301,
-                        0.13725490196078433,
-                        0.058823529411764705,
-                    ],
-                    "cww": [
-                        0.5882352941176471,
-                        0.411764705882353,
-                        0.19607843137254904,
-                        0.411764705882353,
-                        0.1764705882352941,
-                    ],
-                    "avg_weekly_pct_acv": [
-                        0.19607843137254902,
-                        0.13725490196078433,
-                        0.06535947712418301,
-                        0.13725490196078433,
-                        0.058823529411764705,
-                    ],
-                    "aww_cwd": [1 / 3, 0.22580645161290322, 1 / 3, 0.22580645161290322, 1 / 3],
-                    "cww_cwd": [1.0, 0.6774193548387096, 1.0, 0.6774193548387096, 1.0],
-                    "avg_weekly_cwd": [1 / 3, 0.22580645161290322, 1 / 3, 0.22580645161290322, 1 / 3],
+                    "brand_name": ["Heinz", "Kraft", None, None],
+                    CATEGORY_COL: ["Sauces", "Sauces", "Sauces", "Snacks"],
+                    "weeks_in_dist": [2, 1, 1, 1],
+                    "aww": [30 / 90, 21 / 90, 21 / 90, 9 / 90],
+                    "cww": [1.0, 21 / 30, 21 / 30, 9 / 30],
+                    "avg_weekly_pct_acv": [30 / 60, 21 / 30, 21 / 30, 9 / 30],
+                    "aww_cwd": [1 / 3, 21 / 81, 21 / 81, 1 / 3],
+                    "cww_cwd": [1.0, 21 / 27, 21 / 27, 1.0],
+                    "avg_weekly_cwd": [27 / 54, 21 / 27, 21 / 27, 1.0],
                 },
             ),
             (
                 cols.store_id,
                 {
-                    cols.store_id: [10.0, 20.0, 30.0, NAN],
-                    "weeks_in_dist": [2, 1, 0, 2],
-                    "aww": [0.27450980392156865, 0.058823529411764705, 0.06535947712418301, NAN],
-                    "cww": [0.823529411764706, 0.1764705882352941, 0.19607843137254904, NAN],
-                    "avg_weekly_pct_acv": [0.27450980392156865, 0.058823529411764705, 0.06535947712418301, NAN],
-                    "aww_cwd": [0.45161290322580644, 0.07317073170731707, 1 / 3, 0.08943089430894309],
-                    "cww_cwd": [1.3548387096774193, 0.2195121951219512, 1.0, 0.2682926829268293],
-                    "avg_weekly_cwd": [0.45161290322580644, 0.07317073170731707, 1 / 3, 0.08943089430894309],
+                    cols.store_id: [10.0, 20.0, NAN],
+                    "weeks_in_dist": [2, 1, 0],
+                    "aww": [42 / 90, 9 / 90, NAN],
+                    "cww": [42 / 30, 9 / 30, NAN],
+                    "avg_weekly_pct_acv": [42 / 60, 9 / 30, NAN],
+                    "aww_cwd": [42 / 81, 9 / 90, NAN],
+                    "cww_cwd": [42 / 27, 9 / 30, NAN],
+                    "avg_weekly_cwd": [42 / 54, 9 / 30, NAN],
                 },
             ),
         ],
         ids=["brand", "product", "category", "brand_and_category", "store"],
     )
     def test_null_stores_dates_and_overlapping_groups(self, null_store_rows, group_col, expected):
-        """A NULL-date row counts toward presence but not the week counts; NULL stores count only for CWD."""
+        """Undated rows are dropped (store 30 and the NULL category with them); NULL-store rows count in no weight."""
         group_cols = [group_col] if isinstance(group_col, str) else group_col
         result = WeeklyDistributionMetrics(null_store_rows, group_col=group_col, category_col=CATEGORY_COL).df
         assert_frame_equal(_select(result, group_cols, WEEKLY_COLS), pd.DataFrame(expected))
 
+    def test_undated_rows_are_dropped(self):
+        """An undated row adds to no week and no store weight: one dated sale in the only store is full distribution."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 101],
+                cols.product_id: [501, 501],
+                cols.transaction_date: pd.to_datetime(["2025-01-06", None]),
+                cols.unit_spend: [5.0, 5.0],
+            },
+        )
+        result = WeeklyDistributionMetrics(df, group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501], "aww": [1.0], "avg_weekly_pct_acv": [1.0]})
+        assert_frame_equal(_select(result, [cols.product_id], ["aww", "avg_weekly_pct_acv"]), expected)
+
+    def test_null_store_spend_leaves_every_weight(self):
+        """Store 101 sells 501 for 100 and an unknown store 502 for 50, both Sauces: 501 is in full distribution."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101.0, None],
+                cols.product_id: [501, 502],
+                CATEGORY_COL: ["Sauces", "Sauces"],
+                cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-06"]),
+                cols.unit_spend: [100.0, 50.0],
+            },
+        )
+        result = WeeklyDistributionMetrics(df, group_col=cols.product_id, category_col=CATEGORY_COL).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], "aww": [1.0, NAN], "aww_cwd": [1.0, NAN]})
+        assert_frame_equal(_select(result, [cols.product_id], ["aww", "aww_cwd"]), expected)
+
     @pytest.mark.parametrize(
-        ("dates", "unit_spend", "expected_weeks"),
+        ("dates", "unit_spend", "expected_brands", "expected_weeks"),
         [
-            (["2025-01-06", "2025-01-13", None], [0.0, 0.0, 0.0], [0, 1, 1]),
-            ([None, None, None], [5.0, 7.0, 3.0], [0, 0, 0]),
+            (["2025-01-06", "2025-01-13", None], [0.0, 0.0, 0.0], ["Heinz", "Kraft"], [0, 0]),
+            ([None, None, None], [5.0, 7.0, 3.0], [], []),
         ],
         ids=["zero_spend", "no_dates"],
     )
-    def test_zero_and_null_denominators(self, dates, unit_spend, expected_weeks):
-        """Zero ACV or no dated week gives NaN rather than a division error."""
+    def test_zero_and_null_denominators(self, dates, unit_spend, expected_brands, expected_weeks):
+        """Zero ACV gives NaN rather than a division error; brands with only undated rows have no row."""
         df = pd.DataFrame(
             {
                 cols.store_id: [10, 20, None],
@@ -371,9 +463,9 @@ class TestNullsOverlapsAndZeroDenominators:
         result = WeeklyDistributionMetrics(df, group_col="brand_name", category_col=CATEGORY_COL).df
         expected = pd.DataFrame(
             {
-                "brand_name": ["Branston", "Heinz", "Kraft"],
-                "weeks_in_dist": expected_weeks,
-                **{col: [NAN] * 3 for col in WEEKLY_COLS[1:]},
+                "brand_name": pd.Series(expected_brands, dtype="object"),
+                "weeks_in_dist": pd.Series(expected_weeks, dtype="int64"),
+                **{col: pd.Series([NAN] * len(expected_brands), dtype="float64") for col in WEEKLY_COLS[1:]},
             },
         )
         assert_frame_equal(_select(result, ["brand_name"], WEEKLY_COLS), expected)
@@ -390,12 +482,12 @@ class TestNullsOverlapsAndZeroDenominators:
             {
                 "brand_name": ["Heinz", "Kraft", None],
                 "weeks_in_dist": [1, 1, 1],
-                "aww": [0.5882352941176471, 0.6078431372549019, 0.5882352941176471],
-                "cww": [0.5882352941176471, 0.6078431372549019, 0.5882352941176471],
-                "avg_weekly_pct_acv": [0.5882352941176471, 0.6078431372549019, 0.5882352941176471],
-                "aww_cwd": [1.0, 0.7560975609756098, 0.7560975609756098],
-                "cww_cwd": [1.0, 0.7560975609756098, 0.7560975609756098],
-                "avg_weekly_cwd": [1.0, 0.7560975609756098, 0.7560975609756098],
+                "aww": [1.0, 21 / 30, 1.0],
+                "cww": [1.0, 21 / 30, 1.0],
+                "avg_weekly_pct_acv": [1.0, 21 / 30, 1.0],
+                "aww_cwd": [1.0, 21 / 27, 24 / 30],
+                "cww_cwd": [1.0, 21 / 27, 24 / 30],
+                "avg_weekly_cwd": [1.0, 21 / 27, 24 / 30],
             },
         )
         assert_frame_equal(_select(result, ["brand_name"], WEEKLY_COLS), expected)
@@ -459,7 +551,7 @@ class TestShape:
         """Pandas and ibis inputs give the same values."""
         df = ibis.memtable(four_week_product) if input_type == "ibis" else four_week_product
         result = WeeklyDistributionMetrics(df, group_col=cols.product_id).df
-        expected = pd.DataFrame({cols.product_id: [501], "weeks_in_dist": [4], "aww": [0.75]})
+        expected = pd.DataFrame({cols.product_id: [501], "weeks_in_dist": [4], "aww": [FOUR_WEEK_AWW]})
         assert_frame_equal(_select(result, [cols.product_id], ["weeks_in_dist", "aww"]), expected)
 
     def test_reads_the_table_once(self, null_store_rows, count_table_reads):
@@ -471,6 +563,13 @@ class TestShape:
             period="W",
         )
         assert count_table_reads(metric.table) == 1
+
+    @pytest.mark.parametrize("period", WeeklyDistributionMetrics.VALID_PERIODS)
+    @pytest.mark.parametrize("dialect", WAREHOUSE_DIALECTS)
+    def test_period_count_compiles_to_a_date_difference(self, null_store_rows, dialect, period):
+        """The calendar span of the input compiles to the warehouse's own date difference in the period's unit."""
+        metric = WeeklyDistributionMetrics(null_store_rows, group_col=cols.product_id, period=period)
+        assert "DIFF(" in ibis.to_sql(metric.table, dialect=dialect).upper()
 
     def test_sql_server_select_has_no_boolean_columns(self, null_store_rows, distribution_boolean_select_aliases):
         """SQL Server has no boolean select-list values, so no flag may be a bare predicate."""
