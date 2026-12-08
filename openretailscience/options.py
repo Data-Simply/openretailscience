@@ -150,8 +150,8 @@ class Options:
                 "ie, single unit cost * units"
             ),
             "column.unit_discount": (
-                "The name of the column containing the total discount applied to the line item, i.e. the dollar "
-                "value of the price reduction. 0 (or NULL) when the line was not on promotion."
+                "The name of the column containing the total discount applied to the line item, in the same "
+                "currency as unit_spend. 0 (or NULL) when the line was not on promotion."
             ),
             "column.store_id": "The name of the column containing store IDs of the transaction.",
             # Aggregation columns
