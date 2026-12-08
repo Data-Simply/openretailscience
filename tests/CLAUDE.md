@@ -17,6 +17,21 @@ Every test imports and calls OpenRetailScience code, and its assertions check wh
 - Share setup through pytest fixtures.
 - Mock only external dependencies (databases, APIs, file and network I/O), never package logic.
 
+## Property tests
+
+Use Hypothesis for a rule that must hold on any input: totals that add up across groupings, two functions that
+must agree, a scoped result that must equal the same call on filtered data. Keep example tests for exact values.
+
+- Draw data from the strategies in `tests/strategies.py` (`from strategies import transactions`). Add a new
+  strategy there, not in a test module, so other modules can reuse it.
+- A property sits in the test class of the code it checks. One that ties several modules together gets its own
+  test module beside them.
+- Don't set `max_examples` or `deadline` on a test. The profiles in `tests/conftest.py` set them for the whole
+  suite; pass `--hypothesis-profile=ci` to run the larger count locally.
+- Check that generated data reaches the behaviour: a frame too sparse to produce the value under test passes
+  without testing anything. Tighten the strategy's arguments (`min_lines`) rather than discarding examples.
+- When a property fails, pin the shrunk example as an ordinary test before fixing the code.
+
 ## Don't
 
 - Test pandas, the standard library or Python built-ins without exercising package code.
