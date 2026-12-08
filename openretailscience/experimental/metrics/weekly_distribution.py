@@ -13,13 +13,13 @@ from openretailscience.core.validation import (
     ensure_columns_within,
     ensure_data_has_columns,
     ensure_ibis_table,
+    ensure_numeric_column,
     ensure_period,
     ensure_single_column,
     ensure_tznaive_datetime,
 )
 from openretailscience.experimental.metrics._distribution import (
     CATEGORY_STORE,
-    SPEND,
     STORE_ACV,
     WEEK,
     WEEK_COL,
@@ -28,6 +28,7 @@ from openretailscience.experimental.metrics._distribution import (
     unique,
     weighted_cells,
 )
+from openretailscience.experimental.metrics.base import periods_between
 from openretailscience.options import get_option
 
 if TYPE_CHECKING:
@@ -36,7 +37,8 @@ if TYPE_CHECKING:
 _SELLS = "__orsm_sells__"
 _STORE_FIRST = "__orsm_store_first__"
 _STORE_WEIGHTS = "__orsm_store_weights__"
-_KNOWN_SALES = "__orsm_known_sales__"
+_CATEGORY_STORE_FIRST = "__orsm_category_store_first__"
+_CATEGORY_WEIGHTS = "__orsm_category_weights__"
 _ACV_NUM = "__orsm_acv_num__"
 _CWD_NUM = "__orsm_cwd_num__"
 _CWD_DEN = "__orsm_cwd_den__"
@@ -66,13 +68,21 @@ def _per_group_week(
             _STORE_FIRST: first_in(cell_keys, unique([*geography_cols, store_col]), has_store),
         },
     )
+    if len(category_cols) > 0:
+        cells = cells.mutate(
+            **{
+                _CATEGORY_STORE_FIRST: first_in(
+                    cell_keys, unique([*geography_cols, *category_cols, store_col]), has_store
+                )
+            }
+        )
     week_aggs = {
         _STORE_WEIGHTS: _[STORE_ACV].sum(where=_[_STORE_FIRST] == 1),
         _ACV_NUM: _[STORE_ACV].sum(where=_[_SELLS] == 1),
     }
     if len(category_cols) > 0:
         week_aggs[_CWD_NUM] = _[CATEGORY_STORE].sum(where=_[_SELLS] == 1)
-        week_aggs[_KNOWN_SALES] = _[SPEND].sum(where=_[store_col].notnull())  # noqa: PD004 (ibis API)
+        week_aggs[_CATEGORY_WEIGHTS] = _[CATEGORY_STORE].sum(where=_[_CATEGORY_STORE_FIRST] == 1)
     return cells.group_by(unique([*group_cols, WEEK_COL])).aggregate(**week_aggs)
 
 
@@ -125,7 +135,8 @@ class WeeklyDistributionMetrics:
 
     Raises:
         TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``category_col``, ``store_acv_col`` or
-            ``period`` is not a string, or ``transaction_date`` is not a date or datetime.
+            ``period`` is not a string, ``store_acv_col`` is not numeric, or ``transaction_date`` is not a date or
+            datetime.
         ValueError: If a required column or a named column is missing, ``category_col`` or a ``geography_cols``
             column is not in ``group_col``, ``period`` is not one of the periods above, or ``transaction_date`` is
             timezone-aware.
@@ -163,6 +174,7 @@ class WeeklyDistributionMetrics:
         category_cols = [category_col] if category_col is not None else []
         if store_acv_col is not None:
             ensure_single_column(df, store_acv_col, "store_acv_col")
+            ensure_numeric_column(df, store_acv_col, "store_acv_col")
         period = ensure_period(period, self.VALID_PERIODS)
         date_col = get_option("column.transaction_date")
         ensure_data_has_columns(df, [get_option("column.unit_spend"), get_option("column.store_id"), date_col])
@@ -183,15 +195,15 @@ class WeeklyDistributionMetrics:
         # An empty ungrouped input has no rows to sum; it is in distribution in 0 weeks, not NULL.
         group_aggs[_WEEKS] = (_[_ACV_NUM] > 0).ifelse(1, 0).sum().fill_null(0)
         if len(category_cols) > 0:
-            group_aggs.update({_CWD_NUM: _[_CWD_NUM].sum().fill_null(0), _KNOWN_SALES: _[_KNOWN_SALES].sum()})
+            group_aggs.update({_CWD_NUM: _[_CWD_NUM].sum().fill_null(0), _CATEGORY_WEIGHTS: _[_CATEGORY_WEIGHTS].sum()})
             group_aggs[_CWD_WEEKS] = (_[_CWD_NUM] > 0).ifelse(1, 0).sum()
         per_group = (per_week.group_by(group_cols) if len(group_cols) > 0 else per_week).aggregate(**group_aggs)
         # Weeks in the period: the calendar span of the input, so a week without any rows still counts.
-        span = per_group[_LAST_WEEK].max().over().delta(per_group[_FIRST_WEEK].min().over(), unit=period)
+        span = periods_between(per_group[_FIRST_WEEK].min().over(), per_group[_LAST_WEEK].max().over(), period)
         total_acv = per_group[_STORE_WEIGHTS].sum().over(group_by=geo_cols)
         per_group = per_group.mutate(**{_TOTAL_ACV: total_acv, _ALL_WEEKS: span + 1})
         if len(category_cols) > 0:
-            category_total = per_group[_KNOWN_SALES].sum().over(group_by=unique([*geo_cols, *category_cols]))
+            category_total = per_group[_CATEGORY_WEIGHTS].sum().over(group_by=unique([*geo_cols, *category_cols]))
             per_group = per_group.mutate(**{_CWD_DEN: category_total})
 
         outputs = {

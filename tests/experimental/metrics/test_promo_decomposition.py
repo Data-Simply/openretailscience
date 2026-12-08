@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from openretailscience.experimental.metrics.promo_decomposition import PromoDecomposition
+from openretailscience.experimental.metrics.promo_decomposition import MAX_PROMO_FLAGS, PromoDecomposition
 from openretailscience.options import ColumnHelper
 
 cols = ColumnHelper()
@@ -20,7 +20,7 @@ WEEKS = 12
 TEN_WEEKS = 10
 FEATURE_WEEK = 5
 SPEND_DTYPES = ["float64", "int64", "decimal(18, 2)"]
-WAREHOUSE_DIALECTS = ["mssql", "databricks", "snowflake", "bigquery"]
+WAREHOUSE_DIALECTS = ["mssql", "databricks", "snowflake", "bigquery", "oracle"]
 METRIC_COLS = [
     "sales",
     "base_decomposed_sales",
@@ -233,6 +233,23 @@ class TestPromoDecomposition:
         )
         assert_frame_equal(_sorted(result, [SEGMENT, CONDITION]), expected)
 
+    @pytest.mark.parametrize("group_col", [SEGMENT, None], ids=["lines_in_two_groups", "lines_in_one_group"])
+    def test_rows_without_a_store_share_the_condition_of_their_product_and_week(self, group_col):
+        """Two NULL-store lines of one product and week are both ``feature`` when one is featured, however grouped."""
+        df = pd.DataFrame(
+            {
+                cols.transaction_date: [pd.Timestamp("2025-01-06")] * 2,
+                cols.store_id: [np.nan, np.nan],
+                cols.product_id: [501, 501],
+                SEGMENT: ["Loyalty", "Walk-in"],
+                cols.unit_spend: [40.0, 60.0],
+                "feature": [1, 0],
+            },
+        )
+        result = PromoDecomposition(df, promo_flag_cols="feature", group_col=group_col).df
+        expected = pd.DataFrame({CONDITION: ["feature"], "sales": [100.0]})
+        assert_frame_equal(result.groupby(CONDITION, as_index=False)["sales"].sum(), expected)
+
     def test_rows_without_a_store_keep_their_sales_as_base(self, baseline_weeks):
         """A NULL store's featured week keeps its 150 as base and its next week is not held out."""
         featured = {"feature": [1 if week == FEATURE_WEEK else 0 for week in range(TEN_WEEKS)]}
@@ -386,10 +403,22 @@ class TestPromoDecomposition:
         with pytest.raises(error, match=match):
             PromoDecomposition(two_promotions, promo_flag_cols=PROMO_FLAG_COLS, category_col=category_col)
 
-    def test_repeated_flag_column_raises(self, two_promotions):
-        """A flag column listed twice raises instead of forming a condition from the flag with itself."""
-        with pytest.raises(ValueError, match="promo_flag_cols must not repeat a column: \\['feature'\\]"):
-            PromoDecomposition(two_promotions, promo_flag_cols=["feature", "display", "feature"])
+    @pytest.mark.parametrize(
+        ("promo_flag_cols", "match"),
+        [
+            (["feature", "display", "feature"], r"promo_flag_cols must not repeat a column: \['feature'\]"),
+            (
+                [f"promo_mechanic_{number}" for number in range(MAX_PROMO_FLAGS + 1)],
+                rf"promo_flag_cols takes at most {MAX_PROMO_FLAGS} columns\. Got {MAX_PROMO_FLAGS + 1}\.",
+            ),
+        ],
+        ids=["repeated_column", "one_over_the_limit"],
+    )
+    def test_invalid_flag_column_list_raises(self, two_promotions, promo_flag_cols, match):
+        """A flag listed twice would form a condition with itself; each flag past the limit doubles the conditions."""
+        df = two_promotions.assign(**dict.fromkeys(promo_flag_cols, 0))
+        with pytest.raises(ValueError, match=match):
+            PromoDecomposition(df, promo_flag_cols=promo_flag_cols)
 
     @pytest.mark.parametrize(
         "to_text",
@@ -459,6 +488,12 @@ class TestPromoDecomposition:
         df = two_promotions.assign(**{cols.store_id: 101, CATEGORY: "Beverages"})
         metrics = PromoDecomposition(ibis.memtable(df), promo_flag_cols=PROMO_FLAG_COLS, category_col=CATEGORY)
         assert "REGEXP" not in ibis.to_sql(metrics.table, dialect=dialect).upper()
+
+    def test_condition_label_uses_no_empty_string(self, two_promotions):
+        """Oracle reads an empty string as NULL, so a label built from one would be NULL on every row."""
+        df = two_promotions.assign(**{cols.store_id: 101})
+        metrics = PromoDecomposition(ibis.memtable(df), promo_flag_cols=PROMO_FLAG_COLS)
+        assert "''" not in ibis.to_sql(metrics.table, dialect="oracle")
 
     def test_no_boolean_select_column_reaches_sql_server(self, two_promotions, distribution_boolean_select_aliases):
         """SQL Server cannot select a predicate as a column."""

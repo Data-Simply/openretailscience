@@ -5,8 +5,6 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
-import ibis
-
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_data_has_columns,
@@ -19,12 +17,14 @@ from openretailscience.experimental.metrics._distribution import SPEND, unique
 from openretailscience.options import get_option
 
 if TYPE_CHECKING:
+    import ibis
     import ibis.expr.types as ir
     import pandas as pd
 
 NONE_CONDITION = "none"
 PROMO_CONDITION_COL = "promo_condition"
 LABEL_SEPARATOR = "_"
+MAX_PROMO_FLAGS = 8
 
 _SALES_TOTAL = "__orsm_sales_total__"
 _BASE_TOTAL = "__orsm_base_total__"
@@ -40,12 +40,16 @@ def _active(flag: ir.Column) -> ir.IntegerValue:
 def _condition_label(cells: ibis.Table, flag_cells: dict[str, str]) -> ir.StringValue:
     """Joins the names of the flags active on a cell with ``LABEL_SEPARATOR``, or ``NONE_CONDITION`` for none.
 
-    Built by concatenation rather than a regex, which SQL Server lacks.
+    One CASE branch per combination of flags, each with its finished label. Building the label in SQL needs an
+    empty string for an inactive flag, which Oracle reads as NULL, or a regex, which SQL Server lacks.
     """
-    joined = ibis.literal("")
-    for name, cell_col in flag_cells.items():
-        joined = joined + (cells[cell_col] == 1).ifelse(LABEL_SEPARATOR + name, "")
-    return (joined == "").ifelse(NONE_CONDITION, joined.substr(len(LABEL_SEPARATOR)))
+    names = list(flag_cells)
+    code = sum(cells[cell_col] * 2**position for position, cell_col in enumerate(flag_cells.values()))
+    labels = [
+        LABEL_SEPARATOR.join(name for position, name in enumerate(names) if combination >> position & 1)
+        for combination in range(1, 2 ** len(names))
+    ]
+    return code.cases(*enumerate(labels, start=1), else_=NONE_CONDITION)
 
 
 class PromoDecomposition:
@@ -78,10 +82,10 @@ class PromoDecomposition:
     - ``pct_incremental_decomposed_sales``: over the group's incremental sales summed across conditions.
 
     Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. With ``store_id``, rows with a NULL
-    store keep the condition of their flags but are never held out: their base is their actual sales. ``table``
-    (ibis, lazy) and ``df`` (pandas) have the group columns as ordinary columns, in no particular order; NULL group
-    values form their own group. Shares are 0-1 proportions; a zero denominator, or a NaN term in a cross-condition
-    sum, gives NaN.
+    store take the condition of their product and week but are never held out: their base is their actual sales.
+    ``table`` (ibis, lazy) and ``df`` (pandas) have the group columns as ordinary columns, in no particular order;
+    NULL group values form their own group. Shares are 0-1 proportions; a zero denominator, or a NaN term in a
+    cross-condition sum, gives NaN.
 
     To decompose a subset (a category, a pack size), filter the table first. For one size's base as a share of the
     sales of every size, run this class on the filtered table and divide ``base_decomposed_sales`` by ``sales`` from
@@ -90,6 +94,7 @@ class PromoDecomposition:
     Args:
         df (pd.DataFrame | ibis.Table): Transaction data.
         promo_flag_cols (str | list[str]): The boolean or numeric promotion flag column(s), e.g. feature and display.
+            At most 8: every combination of flags is a condition of its own.
         group_col (str | list[str] | None, optional): Column(s) to group by, in addition to ``promo_condition``.
             Defaults to None.
         category_col (str | None, optional): Category column bounding the series and the weekly index. Defaults to
@@ -99,7 +104,8 @@ class PromoDecomposition:
         TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, a ``promo_flag_cols`` column is not boolean
             or numeric, ``category_col`` is not a single column name, or ``transaction_date`` is not a date or
             datetime.
-        ValueError: If a required or named column is missing, a ``promo_flag_cols`` column is listed twice, or
+        ValueError: If a required or named column is missing, a ``promo_flag_cols`` column is listed twice, more
+            than 8 are given, or
             ``transaction_date`` is timezone-aware.
 
     Examples:
@@ -127,6 +133,9 @@ class PromoDecomposition:
         repeated = sorted({col for col in flag_cols if flag_cols.count(col) > 1})
         if len(repeated) > 0:
             msg = f"promo_flag_cols must not repeat a column: {repeated}."
+            raise ValueError(msg)
+        if len(flag_cols) > MAX_PROMO_FLAGS:
+            msg = f"promo_flag_cols takes at most {MAX_PROMO_FLAGS} columns. Got {len(flag_cols)}."
             raise ValueError(msg)
         # Any text value, "0" and "N" included, would otherwise read as an active flag.
         not_flags = {

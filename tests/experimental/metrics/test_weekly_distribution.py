@@ -3,6 +3,7 @@
 import ibis
 import pandas as pd
 import pytest
+import sqlglot
 from pandas.testing import assert_frame_equal
 
 from openretailscience.experimental.metrics.weekly_distribution import WeeklyDistributionMetrics
@@ -12,7 +13,14 @@ cols = ColumnHelper()
 
 CATEGORY_COL = "category_0_name"
 NAN = float("nan")
-WAREHOUSE_DIALECTS = ["mssql", "databricks", "snowflake", "bigquery"]
+# ibis dialect name to the sqlglot dialect that reads it back.
+WAREHOUSE_DIALECTS = {
+    "mssql": "tsql",
+    "databricks": "databricks",
+    "snowflake": "snowflake",
+    "bigquery": "bigquery",
+    "oracle": "oracle",
+}
 # Store ACV 10=40, 20=90 of 130. Selling stores by week: {10, 20} = 1.0, {10} = 40/130, {20} = 90/130 (store 10's
 # line that week has no spend), {20} = 90/130.
 FOUR_WEEK_SHARE = (1.0 + 40 / 130 + 90 / 130 + 90 / 130) / 4
@@ -747,11 +755,15 @@ class TestShape:
         assert count_table_reads(metric.table) == 1
 
     @pytest.mark.parametrize("period", WeeklyDistributionMetrics.VALID_PERIODS)
-    @pytest.mark.parametrize("dialect", WAREHOUSE_DIALECTS)
-    def test_period_count_compiles_to_a_date_difference(self, null_store_rows, dialect, period):
-        """The calendar span of the input compiles to the warehouse's own date difference in the period's unit."""
+    @pytest.mark.parametrize(("dialect", "sqlglot_dialect"), WAREHOUSE_DIALECTS.items())
+    def test_compiles_for_every_period(self, null_store_rows, dialect, sqlglot_dialect, period):
+        """Every period compiles for each warehouse dialect and reads back with every output column.
+
+        Oracle has a date difference in days only.
+        """
         metric = WeeklyDistributionMetrics(null_store_rows, group_col=cols.product_id, period=period)
-        assert "DIFF(" in ibis.to_sql(metric.table, dialect=dialect).upper()
+        tree = sqlglot.parse_one(ibis.to_sql(metric.table, dialect=dialect), read=sqlglot_dialect)
+        assert tree.named_selects == list(metric.table.columns)
 
     def test_sql_server_select_has_no_boolean_columns(self, null_store_rows, distribution_boolean_select_aliases):
         """SQL Server has no boolean select-list values, so no flag may be a bare predicate."""
@@ -873,6 +885,17 @@ class TestValidation:
                 TypeError,
                 "store_acv_col must be a single column name",
             ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    "store_size": ["Large", "Small"],
+                    cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-13"]),
+                    cols.unit_spend: [40.0, 60.0],
+                },
+                {"store_acv_col": "store_size"},
+                TypeError,
+                "store_acv_col must be a numeric column",
+            ),
         ],
         ids=[
             "missing_transaction_date",
@@ -885,6 +908,7 @@ class TestValidation:
             "period_none",
             "geography_outside_group",
             "store_acv_col_list",
+            "store_acv_col_text",
         ],
     )
     def test_invalid_input_raises(self, frame, kwargs, error, match):

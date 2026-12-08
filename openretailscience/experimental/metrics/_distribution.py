@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     import ibis.expr.types as ir
 
 POINTS_SCALE = 100
+# A net below this is no sale: lines that cancel sum to a float residue, 0.1 + 0.2 - 0.1 - 0.2 is 2.8e-17.
+MIN_NET_SOLD = 1e-9
 WEEK = "week"
 WEEK_COL = "__orsm_week__"
 SPEND = "__orsm_spend__"
@@ -28,7 +30,14 @@ CATEGORY_STORE = "__orsm_category_store__"
 
 
 def unique(columns: list[str]) -> list[str]:
-    """Drops repeated column names, keeping first-seen order (a group column may also be the store or category)."""
+    """Drops repeated column names, keeping first-seen order (a group column may also be the store or category).
+
+    Args:
+        columns (list[str]): Column names, possibly repeated.
+
+    Returns:
+        list[str]: Each name once.
+    """
     return list(dict.fromkeys(columns))
 
 
@@ -53,8 +62,8 @@ def weighted_cells(
 
     Returns:
         ibis.Table: ``keys`` plus ``SPEND``, ``NET_QUANTITY`` when the table has ``unit_quantity``, ``STORE_ACV``
-            (the store's weight) and, with a category, ``CATEGORY_STORE`` (the store's spend in the cell's category).
-            NULL stores and categories are ordinary partition values.
+            (the store's weight) and, with a category, ``CATEGORY_STORE`` (the store's spend in the cell's category,
+            or 0 when that is not positive). NULL stores and categories are ordinary partition values.
     """
     # Float from the first sum: a DECIMAL spend would otherwise keep the engine's decimal scale through the ratios.
     aggs = {SPEND: _[unit_spend_col].sum().cast("float64")}
@@ -71,7 +80,8 @@ def weighted_cells(
     else:
         weights = {STORE_ACV: cells[STORE_ACV].max().over(group_by=store_col)}
     if len(category_cols) > 0:
-        weights[CATEGORY_STORE] = cells[SPEND].sum().over(group_by=[*category_cols, store_col])
+        category_spend = cells[SPEND].sum().over(group_by=[*category_cols, store_col])
+        weights[CATEGORY_STORE] = (category_spend > 0).ifelse(category_spend, 0)
     return cells.mutate(**weights)
 
 
@@ -95,7 +105,7 @@ def selling(cells: ibis.Table, keys: list[str], level: list[str], store_col: str
     # A store with no quantity recorded on any line of the level is judged on its spend. SQL Server and SQLite
     # reject a one-argument COALESCE.
     net = ibis.coalesce(*nets) if len(nets) > 1 else nets[0]
-    return (cells[store_col].notnull() & (net > 0)).ifelse(1, 0)
+    return (cells[store_col].notnull() & (net > MIN_NET_SOLD)).ifelse(1, 0)
 
 
 def first_in(level_keys: list[str], partition: list[str], present: ir.BooleanValue) -> ir.IntegerValue:
