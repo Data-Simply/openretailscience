@@ -18,6 +18,7 @@ from openretailscience.core.validation import (
     ensure_ibis_table,
     ensure_integer,
     ensure_number,
+    ensure_numeric_column,
     ensure_period,
     ensure_positive,
     ensure_single_column,
@@ -108,6 +109,16 @@ class TestEnsureSingleColumn:
         df = pd.DataFrame({"unit_spend": [10.0]})
         with pytest.raises(ValueError, match="store_acv_col references columns not present"):
             ensure_single_column(df, "store_acv", "store_acv_col")
+
+
+class TestEnsureNumericColumn:
+    """Tests for the ensure_numeric_column helper function."""
+
+    def test_rejects_a_text_column_naming_the_param_and_type(self):
+        """A text column is reported against the caller's parameter with the type found."""
+        table = ibis.memtable(pd.DataFrame({"store_size": ["Large", "Small"]}))
+        with pytest.raises(TypeError, match=r"store_acv_col must be a numeric column\. Got string"):
+            ensure_numeric_column(table, "store_size", "store_acv_col")
 
 
 class TestEnsureColumnsWithin:

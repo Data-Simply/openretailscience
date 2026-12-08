@@ -781,6 +781,17 @@ class TestValidation:
                 TypeError,
                 "store_acv_col must be a single column name",
             ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    cols.product_id: [501, 502],
+                    "store_size": ["Large", "Small"],
+                    cols.unit_spend: [10.0, 20.0],
+                },
+                {"store_acv_col": "store_size"},
+                TypeError,
+                "store_acv_col must be a numeric column",
+            ),
         ],
         ids=[
             "missing_store_id",
@@ -795,6 +806,7 @@ class TestValidation:
             "geography_outside_group",
             "category_outside_group",
             "store_acv_col_list",
+            "store_acv_col_text",
         ],
     )
     def test_invalid_input_raises(self, frame, kwargs, error, match):

@@ -7,10 +7,13 @@ import numpy as np
 import pandas as pd
 import pytest
 import sqlglot
+from hypothesis import given
+from hypothesis import strategies as st
 from pandas.testing import assert_frame_equal
 
 from openretailscience.experimental.metrics.baseline_metrics import BaselineMetrics
 from openretailscience.options import ColumnHelper
+from strategies import BRAND_COL, transactions
 
 cols = ColumnHelper()
 
@@ -19,7 +22,6 @@ CATEGORY = "category_name"
 REGION = "region"
 SEGMENT = "customer_segment"
 YEAR = "year"
-MONTH = "month"
 STORE_ACV = "store_acv"
 PROMO_COLS = [
     "base_sales",
@@ -56,22 +58,21 @@ PRICING_DISCOUNT = 30.0
 PROMO_DISCOUNT = 200.0
 SPEND_DTYPES = ["float64", "int64", "decimal(18, 2)"]
 # ibis dialect name to the sqlglot dialect that reads it back.
-WAREHOUSE_DIALECTS = {"mssql": "tsql", "databricks": "databricks", "snowflake": "snowflake", "bigquery": "bigquery"}
-RANDOM_SEEDS = range(5)
-RANDOM_STORES = [101, 102, 103]
-RANDOM_PRODUCTS = [501, 502, 503, 504]
-RANDOM_WEEKS = 20
-RANDOM_PROMO_WEEKS = 4
-RANDOM_GAP_RATE = 0.15
-RANDOM_PROMO_TAKE_UP = 0.8
-RANDOM_DISCOUNT_SHARE = 0.25
-RANDOM_NULL_ROWS = 3
-RANDOM_SEGMENTS = ["Loyalty", "Walk-in"]
-RANDOM_SECOND_LINE_RATE = 0.3
-# Sells product 501 on a price cut every week, so its level is borrowed from the other stores.
-ALWAYS_PROMOTED_STORE = 104
+WAREHOUSE_DIALECTS = {
+    "mssql": "tsql",
+    "databricks": "databricks",
+    "snowflake": "snowflake",
+    "bigquery": "bigquery",
+    "oracle": "oracle",
+}
 ADDITIVITY_RTOL = 1e-9
+# Incremental sales can net to zero, where a relative tolerance has nothing to scale by.
+ADDITIVITY_ATOL = 1e-6
 ADDITIVE_COLS = ["base_sales", "incremental_sales"]
+# A product or store attribute, a column that splits a store-item-week, and one that changes inside a series.
+ADDITIVITY_GROUPINGS = [cols.product_id, cols.store_id, BRAND_COL, cols.customer_id, cols.transaction_date]
+# Enough lines that most store-items have unpromoted weeks; the default frames are mostly too sparse to estimate.
+LONG_HISTORIES = transactions(min_lines=30, max_lines=60, nulls=True)
 GAP_WEEKS = range(10, 30)
 GAP_SERIES_WEEKS = 40
 GAP_PROMO_WEEK = 35
@@ -176,48 +177,6 @@ def _week_of_lines(baseline_weeks, weekly_spend, lines):
         **{cols.unit_spend: [spend for spend, _ in lines], cols.unit_discount: [discount for _, discount in lines]}
     )
     return pd.concat([weeks.drop(index=PROMO_WEEK), promo_lines], ignore_index=True)
-
-
-def _random_transactions(seed):
-    """Builds three stores x four products x 20 weeks with gaps, clustered price cuts, and NULL dates and spend.
-
-    Each line has a random customer segment and some weeks a second line, so a segment can split a store-item-week;
-    ``month`` changes inside every series. Store 104 sells product 501 on a price cut in every week. Week 0 is never
-    promoted in stores 101 to 103, so every series has an unpromoted week or a product to borrow from.
-    """
-    rng = np.random.default_rng(seed)
-    weeks = pd.date_range("2025-01-06", periods=RANDOM_WEEKS, freq="W-MON")
-    promo_weeks = {
-        product: set(rng.choice(range(1, RANDOM_WEEKS), RANDOM_PROMO_WEEKS, replace=False))
-        for product in RANDOM_PRODUCTS
-    }
-    series = [(store, product) for store in RANDOM_STORES for product in RANDOM_PRODUCTS]
-    rows = []
-    for store, product in [*series, (ALWAYS_PROMOTED_STORE, RANDOM_PRODUCTS[0])]:
-        level = rng.uniform(50, 300)
-        for week_number, week in enumerate(weeks):
-            if week_number > 0 and rng.random() < RANDOM_GAP_RATE:
-                continue
-            promoted = store == ALWAYS_PROMOTED_STORE or (
-                week_number in promo_weeks[product] and rng.random() < RANDOM_PROMO_TAKE_UP
-            )
-            n_lines = 2 if rng.random() < RANDOM_SECOND_LINE_RATE else 1
-            for _ in range(n_lines):
-                spend = level * rng.uniform(0.8, 1.2) * (rng.uniform(1.5, 3.0) if promoted else 1.0) / n_lines
-                rows.append(
-                    {
-                        cols.store_id: store,
-                        cols.product_id: product,
-                        SEGMENT: rng.choice(RANDOM_SEGMENTS),
-                        cols.transaction_date: week + pd.Timedelta(days=int(rng.integers(0, 7))),
-                        cols.unit_spend: spend,
-                        cols.unit_discount: RANDOM_DISCOUNT_SHARE * spend if promoted else 0.0,
-                    }
-                )
-    df = pd.DataFrame(rows)
-    df.loc[df.sample(RANDOM_NULL_ROWS, random_state=seed).index, cols.transaction_date] = pd.NaT
-    df.loc[df.sample(RANDOM_NULL_ROWS, random_state=seed + 1).index, cols.unit_spend] = np.nan
-    return df.assign(**{MONTH: df[cols.transaction_date].dt.month})
 
 
 def _split_week(baseline_weeks, lines):
@@ -474,8 +433,13 @@ class TestBaselineMetricsEstimate:
                 [("Loyalty", 50.0, 20.0, 1.0), ("Walk-in", -50.0, 0.0, -1.0)],
                 {"sales": [1150.0, -50.0], "base_sales": [1150.0, 50.0], "avg_weekly_base_volume": [110.0, 0.0]},
             ),
+            # 0.1 + 0.2 - 0.3 is 5.6e-17 in floats, not zero: still an equal share, not one of 5e15.
+            (
+                [("Loyalty", 0.1, 0.05, 1.0), ("Loyalty", 0.2, 0.0, 1.0), ("Walk-in", -0.3, 0.0, -2.0)],
+                {"sales": [1100.3, -0.3], "base_sales": [1150.0, 50.0], "avg_weekly_base_volume": [110.0, 0.0]},
+            ),
         ],
-        ids=["by_spend", "zero_spend"],
+        ids=["by_spend", "zero_spend", "spend_cancelling_to_a_float_residue"],
     )
     def test_store_item_week_split_by_a_group_shares_its_estimate(self, baseline_weeks, lines, expected):
         """Week 6 has a price-cut line in two segments: one store-item-week, its estimate shared between them.
@@ -499,15 +463,14 @@ class TestBaselineMetricsEstimate:
         )
         assert_frame_equal(result, expected)
 
-    @pytest.mark.parametrize("seed", RANDOM_SEEDS)
-    @pytest.mark.parametrize("group_col", [cols.product_id, cols.store_id, MONTH, SEGMENT])
-    def test_base_and_incremental_sales_add_up_across_groups(self, seed, group_col):
-        """Ungrouped base and incremental sales equal their sums over items, stores, months or customer segments."""
-        df = _random_transactions(seed)
+    @given(df=st.one_of(transactions(), LONG_HISTORIES), group_col=st.sampled_from(ADDITIVITY_GROUPINGS))
+    def test_base_and_incremental_sales_add_up_across_groups(self, df, group_col):
+        """Ungrouped base and incremental sales equal their sums over any grouping, and are NaN only together."""
         total = BaselineMetrics(df).df[ADDITIVE_COLS].iloc[0]
         by_group = BaselineMetrics(df, group_col=group_col).df[ADDITIVE_COLS]
-        assert by_group.notna().all().all()
-        assert by_group.sum().to_numpy() == pytest.approx(total.to_numpy(), rel=ADDITIVITY_RTOL)
+        np.testing.assert_allclose(
+            by_group.sum(skipna=False), total, rtol=ADDITIVITY_RTOL, atol=ADDITIVITY_ATOL, equal_nan=True
+        )
 
 
 class TestBaselineMetricsVolume:
@@ -536,6 +499,29 @@ class TestBaselineMetricsVolume:
         df = baseline_weeks([100.0] * 12, quantity=quantity, promo_weeks=promo_weeks)
         result = BaselineMetrics(df).df[VOLUME_COLS]
         assert_frame_equal(result, pd.DataFrame({"avg_weekly_base_volume": [expected_volume]}))
+
+    def test_line_without_units_leaves_base_volume_unknown(self, baseline_weeks):
+        """Week 6 has a 5-unit line and a line with no quantity: its units are unknown, not 5, in any grouping."""
+        df = _split_week(baseline_weeks, [("Loyalty", 50.0, 0.0, 5.0), ("Walk-in", 50.0, 0.0, np.nan)])
+        result = BaselineMetrics(df).df[VOLUME_COLS]
+        assert_frame_equal(result, pd.DataFrame({"avg_weekly_base_volume": [np.nan]}))
+
+    @pytest.mark.parametrize(
+        "group_col",
+        [cols.transaction_date, [cols.transaction_date, SEGMENT]],
+        ids=["unknown_week_in_one_group", "unknown_week_split_by_segment"],
+    )
+    def test_unit_level_skips_a_week_of_unknown_units_however_grouped(self, baseline_weeks, group_col):
+        """Week 6 has a 5-unit line and a line with no quantity, so the level counts none of its units.
+
+        The last week is a price cut and takes the level: the 100 units of the other ten weeks over 11 open weeks.
+        """
+        df = _split_week(baseline_weeks, [("Loyalty", 50.0, 0.0, 5.0), ("Walk-in", 50.0, 0.0, np.nan)])
+        price_cut_week = df[cols.transaction_date].max()
+        df.loc[df[cols.transaction_date] == price_cut_week, cols.unit_discount] = PROMO_DISCOUNT
+        result = BaselineMetrics(df, group_col=group_col).df
+        result = result[result[cols.transaction_date] == price_cut_week].reset_index(drop=True)[VOLUME_COLS]
+        assert_frame_equal(result, pd.DataFrame({"avg_weekly_base_volume": [100.0 / 11 / FLAT_WEEKS]}))
 
     def test_avg_weekly_base_volume_counts_weeks_without_sales(self, baseline_weeks):
         """A 12-week input with three weeks of no sales divides the 180 base units by all 12 calendar weeks."""
@@ -830,6 +816,18 @@ class TestBaselineMetricsPerMMACV:
         )
         assert_frame_equal(_sorted(result, cols.product_id), expected)
 
+    def test_line_without_units_does_not_hide_the_units_of_its_other_lines(self, baseline_weeks):
+        """Store 101 sells 5 colas, a cola line with no quantity and takes back 1 lemonade: 4 net units, so it sells.
+
+        Its weight is its spend of 19, and that week's sales of 19 are measured against it.
+        """
+        colas = baseline_weeks([10.0], store_id=101, product_id=501, quantity=[5])
+        cola_without_units = baseline_weeks([10.0], store_id=101, product_id=501, quantity=[np.nan])
+        lemonade_return = baseline_weeks([-1.0], store_id=101, product_id=502, quantity=[-1])
+        df = pd.concat([colas, cola_without_units, lemonade_return], ignore_index=True)
+        result = BaselineMetrics(df).df[STORE_COLS]
+        assert_frame_equal(result, pd.DataFrame({"avg_weekly_sales_per_mm_acv": [19.0 / 19e-6]}))
+
     def test_weekly_weight_counts_the_weeks_a_store_sells(self, baseline_weeks):
         """Store 101 (1 MM) sells every week of 4 and store 102 (3 MM) in 2: 600 over 4 + 2 x 3 = 10 MM-weeks."""
         every_week = baseline_weeks([100.0] * 4, store_id=101, promo_weeks=set()).assign(**{STORE_ACV: 1_000_000.0})
@@ -838,6 +836,19 @@ class TestBaselineMetricsPerMMACV:
         result = BaselineMetrics(df, store_acv_col=STORE_ACV).df[["base_sales_per_mm_acv", *STORE_COLS]]
         expected = pd.DataFrame({"base_sales_per_mm_acv": [600.0 / 4.0], "avg_weekly_sales_per_mm_acv": [600.0 / 10.0]})
         assert_frame_equal(result, expected)
+
+    def test_store_weight_recorded_on_some_lines_weighs_the_whole_store(self, baseline_weeks):
+        """Store 101's 1 MM is recorded on its lemonade lines only, and still weighs its cola: 100 a week per MM."""
+        cola = baseline_weeks([100.0] * 4, store_id=101, product_id=501, promo_weeks=set()).assign(
+            **{STORE_ACV: np.nan}
+        )
+        lemonade = baseline_weeks([50.0] * 4, store_id=101, product_id=502, promo_weeks=set()).assign(
+            **{STORE_ACV: 1_000_000.0}
+        )
+        df = pd.concat([cola, lemonade], ignore_index=True)
+        result = BaselineMetrics(df, group_col=cols.product_id, store_acv_col=STORE_ACV).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], "avg_weekly_sales_per_mm_acv": [100.0, 50.0]})
+        assert_frame_equal(_sorted(result, cols.product_id)[[cols.product_id, *STORE_COLS]], expected)
 
     def test_store_selling_a_brand_in_two_categories_counts_once(self, full_input):
         """Both stores sell Meadow Farm in two categories for 12 weeks; each store's weight counts once a week.
@@ -1153,6 +1164,16 @@ class TestBaselineMetricsShape:
         )
         tree = sqlglot.parse_one(ibis.to_sql(metrics.table, dialect=dialect), read=sqlglot_dialect)
         assert tree.named_selects == list(metrics.table.columns)
+
+    @pytest.mark.parametrize(
+        ("drop_cols", "dialect", "literal"),
+        [([], "mssql", "(1 = 0)"), ([cols.store_id], "oracle", "TRUE")],
+        ids=["sql_server_filled_comparison", "oracle_without_a_store"],
+    )
+    def test_no_boolean_literal_reaches_the_warehouse(self, full_input, drop_cols, dialect, literal):
+        """SQL Server has no boolean values and Oracle before 23c no TRUE, so neither parses a boolean literal."""
+        metrics = BaselineMetrics(ibis.memtable(full_input.drop(columns=drop_cols)), group_col=BRAND)
+        assert literal not in ibis.to_sql(metrics.table, dialect=dialect)
 
     def test_no_boolean_select_column_reaches_sql_server(self, full_input, distribution_boolean_select_aliases):
         """SQL Server cannot select a predicate as a column."""

@@ -13,6 +13,7 @@ from openretailscience.core.validation import (
     ensure_columns_within,
     ensure_data_has_columns,
     ensure_ibis_table,
+    ensure_numeric_column,
     ensure_single_column,
 )
 from openretailscience.experimental.metrics._distribution import (
@@ -44,7 +45,8 @@ _CWD_NUM = "__orsm_cwd_num__"
 _CWD_DEN = "__orsm_cwd_den__"
 _CATEGORY_VALUE_SELLING = "__orsm_category_value_selling__"
 _SALES = "__orsm_sales__"
-_KNOWN_SALES = "__orsm_known_sales__"
+_CATEGORY_STORE_FIRST = "__orsm_category_store_first__"
+_CATEGORY_WEIGHTS = "__orsm_category_weights__"
 _TOTAL_ACV = "__orsm_total_acv__"
 _PCT_ACV = "__orsm_pct_acv__"
 
@@ -66,9 +68,14 @@ def _flagged_cells(
         _SELLS: selling(cells, cell_keys, cell_keys, store_col),
         _STORE_FIRST: first_in(cell_keys, unique([*geography_cols, store_col]), has_store),
     }
+    if len(category_cols) > 0:
+        columns[_CATEGORY_STORE_FIRST] = first_in(
+            cell_keys, unique([*geography_cols, *category_cols, store_col]), has_store
+        )
     if category_value is not None:
         in_category = cells[category_cols[0]] == category_value
-        columns[_CATEGORY_VALUE_STORE] = cells[SPEND].sum(where=in_category).over(group_by=store_col)
+        value_spend = cells[SPEND].sum(where=in_category).over(group_by=store_col)
+        columns[_CATEGORY_VALUE_STORE] = (value_spend > 0).ifelse(value_spend, 0)
     return cells.mutate(**columns)
 
 
@@ -79,7 +86,6 @@ def _per_group(
     geography_cols: list[str],
 ) -> ibis.Table:
     """Sums the cells to one row per group and attaches the all-store totals of the group's geography."""
-    store_col = get_option("column.store_id")
     sells = _[_SELLS] == 1
     # Selling-store counts and sums are 0, not NULL, when no store sells the group or there are no rows at all.
     aggs = {
@@ -91,7 +97,7 @@ def _per_group(
     }
     if len(category_cols) > 0:
         aggs[_CWD_NUM] = _[CATEGORY_STORE].sum(where=sells).fill_null(0)
-        aggs[_KNOWN_SALES] = _[SPEND].sum(where=_[store_col].notnull())  # noqa: PD004 (ibis API)
+        aggs[_CATEGORY_WEIGHTS] = _[CATEGORY_STORE].sum(where=_[_CATEGORY_STORE_FIRST] == 1)
     if _CATEGORY_VALUE_STORE in cells.columns:
         aggs[_CATEGORY_VALUE_SELLING] = _[_CATEGORY_VALUE_STORE].sum(where=sells)
     per_group = (cells.group_by(group_cols) if len(group_cols) > 0 else cells).aggregate(**aggs)
@@ -101,8 +107,8 @@ def _per_group(
         _ALL_STORES: per_group[_STORE_FIRST].sum().over(group_by=geography_cols),
     }
     if len(category_cols) > 0:
-        # The category is a group column, so this sums the category's spend at the geography's known stores.
-        totals[_CWD_DEN] = per_group[_KNOWN_SALES].sum().over(group_by=unique([*geography_cols, *category_cols]))
+        # The category is a group column, so this sums the category weights of the geography's known stores.
+        totals[_CWD_DEN] = per_group[_CATEGORY_WEIGHTS].sum().over(group_by=unique([*geography_cols, *category_cols]))
     per_group = per_group.mutate(**totals)
     return per_group.mutate(**{_PCT_ACV: _[_SELLING_WEIGHT] / _[_TOTAL_ACV].nullif(0)})
 
@@ -186,8 +192,8 @@ class StoreDistributionMetrics:
             store. Defaults to None.
 
     Raises:
-        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, or ``category_col`` or ``store_acv_col`` is
-            not a string.
+        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``category_col`` or ``store_acv_col`` is
+            not a string, or ``store_acv_col`` is not numeric.
         ValueError: If a required column or a named column is missing, a ``geography_cols`` column or
             ``category_col`` is not in ``group_col``, or ``category_value`` is given without ``category_col``.
 
@@ -224,6 +230,7 @@ class StoreDistributionMetrics:
             raise ValueError("category_value requires category_col.")
         if store_acv_col is not None:
             ensure_single_column(df, store_acv_col, "store_acv_col")
+            ensure_numeric_column(df, store_acv_col, "store_acv_col")
         ensure_data_has_columns(df, [get_option("column.unit_spend"), get_option("column.store_id")])
 
         cells = _flagged_cells(df, group_cols, category_cols, category_value, geo_cols, store_acv_col)

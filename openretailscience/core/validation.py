@@ -175,6 +175,23 @@ def ensure_single_column(df: pd.DataFrame | ibis.Table, column: str, param_name:
     ensure_columns(df, column, param_name)
 
 
+def ensure_numeric_column(df: ibis.Table, column: str, param_name: str) -> None:
+    """Validate that a column named by a parameter holds numbers.
+
+    Args:
+        df (ibis.Table): The table holding the column.
+        column (str): The column name, already known to be in ``df``.
+        param_name (str): The caller's parameter name to surface in error messages.
+
+    Raises:
+        TypeError: If the column is not numeric.
+    """
+    col_type = df[column].type()
+    if not col_type.is_numeric():
+        msg = f"{param_name} must be a numeric column. Got {col_type}."
+        raise TypeError(msg)
+
+
 def ensure_columns_within(columns: list[str], within: list[str], param_name: str, within_name: str) -> None:
     """Validate that every column of one parameter is also named by another.
 

@@ -229,20 +229,45 @@ class TestSellingStore:
             pd.DataFrame({cols.product_id: [501, 502], STORES_COL: [2, 1]}),
         )
 
+    @pytest.mark.parametrize("has_quantity", [True, False], ids=["net_quantity", "net_spend"])
+    def test_full_return_netting_to_a_float_residue_does_not_sell(self, has_quantity):
+        """Store 101 returned both of its 501 lines: 0.1 + 0.2 - 0.1 - 0.2 is 2.8e-17 in floats, not a sale."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 101, 101, 101, 102, 102],
+                cols.product_id: [501, 501, 501, 501, 501, 502],
+                cols.unit_qty: [0.1, 0.2, -0.1, -0.2, 1.0, 3.0],
+                cols.unit_spend: [0.1, 0.2, -0.1, -0.2, 2.99, 6.00],
+            },
+        )
+        if not has_quantity:
+            df = df.drop(columns=cols.unit_qty)
+        result = StoreDistributionMetrics(df, group_col=cols.product_id).df
+        assert_frame_equal(
+            _select(result, [cols.product_id], [STORES_COL]),
+            pd.DataFrame({cols.product_id: [501, 502], STORES_COL: [1, 1]}),
+        )
+
     def test_store_with_negative_spend_carries_no_weight(self):
-        """Store 102 only took a return, so store 101 is the whole of total ACV and 501 has full distribution."""
+        """Store 102 only took a return, so store 101 is the whole of total ACV and of Sauces: 501 is everywhere."""
         df = pd.DataFrame(
             {
                 cols.store_id: [101, 102],
                 cols.product_id: [501, 502],
+                CATEGORY_COL: ["Sauces", "Sauces"],
                 cols.unit_spend: [100.0, -30.0],
             },
         )
-        result = StoreDistributionMetrics(df, group_col=cols.product_id).df
+        result = StoreDistributionMetrics(df, group_col=[CATEGORY_COL, cols.product_id], category_col=CATEGORY_COL).df
         expected = pd.DataFrame(
-            {cols.product_id: [501, 502], "total_acv": [100 / ACV_PER_MM] * 2, "pct_acv": [1.0, 0.0]},
+            {
+                cols.product_id: [501, 502],
+                "total_acv": [100 / ACV_PER_MM] * 2,
+                "pct_acv": [1.0, 0.0],
+                "pct_cwd": [1.0, 0.0],
+            },
         )
-        assert_frame_equal(_select(result, [cols.product_id], ["total_acv", "pct_acv"]), expected)
+        assert_frame_equal(_select(result, [cols.product_id], ["total_acv", "pct_acv", "pct_cwd"]), expected)
 
 
 class TestGeography:
@@ -767,8 +792,27 @@ class TestSalesPerThousandCategorySales:
                 [CATEGORY_COL, "brand_name"],
                 {CATEGORY_COL: ["Beverages"], "brand_name": ["Tropicana"], "sales_per_1k_category_sales": [NAN]},
             ),
+            (
+                # Store 20's Snacks net to -50 after a Walkers return, so only store 10's 150 is behind Lays' 110.
+                {
+                    cols.store_id: [10, 10, 20, 20],
+                    "brand_name": ["Lays", "Walkers", "Lays", "Walkers"],
+                    CATEGORY_COL: ["Snacks"] * 4,
+                    cols.unit_spend: [100.0, 50.0, 10.0, -60.0],
+                },
+                [CATEGORY_COL, "brand_name"],
+                {
+                    CATEGORY_COL: ["Snacks"] * 2,
+                    "brand_name": ["Lays", "Walkers"],
+                    "sales_per_1k_category_sales": [110.0 / (150.0 / PER_THOUSAND), -10.0 / (150.0 / PER_THOUSAND)],
+                },
+            ),
         ],
-        ids=["category_sold_in_every_store", "no_category_sales_in_selling_stores"],
+        ids=[
+            "category_sold_in_every_store",
+            "no_category_sales_in_selling_stores",
+            "store_with_negative_category_sales_adds_nothing",
+        ],
     )
     def test_denominator_edges(self, frame, group_cols, expected):
         """Grouped by the category itself every store sells; a group whose stores have no category sales is NaN."""
@@ -1268,6 +1312,12 @@ class TestValidation:
                 TypeError,
                 "store_acv_col must be a single column name",
             ),
+            (
+                {cols.store_id: [10, 20], "store_size": ["Large", "Small"], cols.unit_spend: [100.0, 200.0]},
+                {"store_acv_col": "store_size"},
+                TypeError,
+                "store_acv_col must be a numeric column",
+            ),
         ],
         ids=[
             "missing_store_id",
@@ -1282,6 +1332,7 @@ class TestValidation:
             "category_col_list",
             "missing_store_acv_col",
             "store_acv_col_list",
+            "store_acv_col_text",
         ],
     )
     def test_invalid_input_raises(self, frame, kwargs, error, match):

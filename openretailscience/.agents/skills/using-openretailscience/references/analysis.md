@@ -265,7 +265,8 @@ Rules the classes share:
   `avg_weekly_base_sales_per_mm_acv`, `avg_weekly_incremental_sales_per_mm_acv` (per million ACV of the stores
   selling the group). The index is unsteady on a small input. Feature and display flags are not used here.
 - `PromoDecomposition(df, *, promo_flag_cols, group_col=None, category_col=None)`. Needs `unit_spend`,
-  `transaction_date` and `product_id`. One row per group and
+  `transaction_date` and `product_id`. `promo_flag_cols` takes at most 8 boolean or numeric columns. One row per
+  group and
   `promo_condition` (the exact combination of active flag names joined by `_`, or `"none"`; a broader condition
   is the sum of the rows whose label includes it): `sales`, `base_decomposed_sales`,
   `incremental_decomposed_sales`, `share_of_decomposed_base` (sums to 1 per group),

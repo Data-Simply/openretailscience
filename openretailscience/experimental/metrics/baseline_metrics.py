@@ -5,13 +5,12 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
-import ibis
-
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_columns_within,
     ensure_data_has_columns,
     ensure_ibis_table,
+    ensure_numeric_column,
     ensure_single_column,
     ensure_tznaive_datetime,
 )
@@ -20,6 +19,7 @@ from openretailscience.experimental.metrics._base_sales import (
     BASE_UNITS,
     EXPECTED,
     PROMOTED,
+    UNITS,
     WEEK_UNIT,
     estimate,
     series_keys,
@@ -35,10 +35,11 @@ from openretailscience.experimental.metrics._distribution import (
     selling,
     unique,
 )
-from openretailscience.experimental.metrics.base import ACV_PER_MM, is_price_cut
+from openretailscience.experimental.metrics.base import ACV_PER_MM, is_price_cut, periods_between
 from openretailscience.options import get_option
 
 if TYPE_CHECKING:
+    import ibis
     import ibis.expr.types as ir
     import pandas as pd
 
@@ -68,11 +69,16 @@ def _cells(table: ibis.Table, keys: list[str], store_acv_col: str | None, has_ba
     if quantity_col in table.columns:
         aggs[NET_QUANTITY] = table[quantity_col].sum().cast("float64")
     if has_base:
+        if quantity_col in table.columns:
+            # Strict: a line with no quantity leaves its cell's units unknown, whichever group the line falls in.
+            aggs[UNITS] = strict_sum(table[quantity_col]).cast("float64")
         discount = table[get_option("column.unit_discount")]
         price_cut = is_price_cut(table[get_option("column.unit_spend")], discount)
         aggs[_PRICE_CUT] = (price_cut & (discount > 0)).ifelse(1, 0).max()
-        stored = table[store_col].notnull() if store_col in table.columns else ibis.literal(value=True)  # noqa: PD004 (ibis API)
-        aggs[_DISCOUNT] = discount.sum(where=price_cut & stored).cast("float64")
+        marked_down = price_cut
+        if store_col in table.columns:
+            marked_down &= table[store_col].notnull()  # noqa: PD004 (ibis API)
+        aggs[_DISCOUNT] = discount.sum(where=marked_down).cast("float64")
     if store_acv_col is not None:
         aggs[STORE_ACV] = table[store_acv_col].max().cast("float64")
     return week_cells(table, keys, **aggs)
@@ -111,7 +117,7 @@ def _store_weights(
     store_keys = unique([*group_cols, *category_cols, store_col])
     stores = _rollup(weeks, store_keys, [*plain, _SELLING_WEEKS], strict)
     if STORE_ACV in stores.columns:
-        weight = stores[STORE_ACV]
+        weight = stores[STORE_ACV].max().over(group_by=store_col)
     else:
         store_spend = stores[SPEND].sum().over(group_by=store_col)
         # A store whose returns outweigh its sales carries no weight rather than a negative one.
@@ -208,7 +214,7 @@ def _outputs(groups: ibis.Table) -> dict[str, ir.Value]:
             "incremental_sales_share_of_category_volume": incremental / groups[_CATEGORY_SALES].nullif(0),
         }
     if BASE_UNITS in groups.columns:
-        span = groups[_PERIOD_END].max().over().delta(groups[_PERIOD_START].min().over(), unit=WEEK_UNIT)
+        span = periods_between(groups[_PERIOD_START].min().over(), groups[_PERIOD_END].max().over(), WEEK_UNIT)
         outputs["avg_weekly_base_volume"] = groups[BASE_UNITS] / (span + 1)
     if _WEEKLY_WEIGHT in groups.columns:
         weekly_mm = (groups[_WEEKLY_WEIGHT] / ACV_PER_MM).nullif(0)
@@ -278,7 +284,8 @@ class BaselineMetrics:
 
     - ``unit_discount``, ``product_id`` and ``unit_quantity`` add ``avg_weekly_base_volume``: base units (actual on
       kept series-weeks, the unit level x index capped at actual units on held-out ones) over the calendar weeks
-      from the input's first week to its last.
+      from the input's first week to its last. NaN when a line of the group, or of a held-out series-week the group
+      shares, has no quantity.
     - ``store_id`` adds ``avg_weekly_sales_per_mm_acv``: sales over the summed weekly weight of the stores selling
       the group that week, per 1,000,000. With the base columns it also adds ``avg_weekly_base_sales_per_mm_acv``
       and ``avg_weekly_incremental_sales_per_mm_acv`` on that divisor, and ``base_sales_per_mm_acv``: base sales
@@ -336,9 +343,7 @@ class BaselineMetrics:
         store_col = get_option("column.store_id")
         if store_acv_col is not None:
             ensure_single_column(table, store_acv_col, "store_acv_col")
-            if not table[store_acv_col].type().is_numeric():
-                msg = f"store_acv_col must be a numeric column. Got {table[store_acv_col].type()}."
-                raise TypeError(msg)
+            ensure_numeric_column(table, store_acv_col, "store_acv_col")
             if store_col not in table.columns:
                 msg = f"store_acv_col needs a {store_col} column."
                 raise ValueError(msg)

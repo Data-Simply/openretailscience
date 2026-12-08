@@ -74,7 +74,7 @@ full weight; partial stocking does not scale it down.
 Pass `store_acv_col`, a column holding each store's yearly ACV, to use your own figures. Without it a store's
 weight is its spend across the whole input, which grows with the length of the input: compare the ACV and
 per-million columns only between inputs covering the same length of time. A store whose returns outweigh its sales
-has no weight.
+has no weight, and none within a category where its returns outweigh its sales there.
 
 **Places.** Totals described as "all stores" (store counts, total ACV, category totals) and the category share
 cover the whole input. When `group_col` includes a place, such as a region, name it in `geography_cols` and those
@@ -88,9 +88,11 @@ for each.
 `unit_spend + unit_discount`. Smaller discounts are treated as everyday price noise. The return of a price-cut line
 takes its discount back off the markdown total.
 
-**Missing values.** Rows with a NULL `store_id` count toward `sales` and nothing else: no store count, store
-weight, category total, base estimate or per-million figure includes them. Rows with a NULL `transaction_date` are
-left out of every class that works by week. A NULL `unit_discount` means no discount. A figure that cannot be
+**Missing values.** Rows with a NULL `store_id` count toward `sales`, including the sales in the distribution
+classes' per-store and per-point ratios, and nothing else: no store count, store weight, category total or base
+estimate includes them, and the baseline per-million columns leave them out entirely. Rows with a NULL
+`transaction_date` are left out of every class that works by week. A NULL `unit_discount` means no discount. A line
+with a NULL `unit_quantity` leaves base volume unknown for its store, item and week. A figure that cannot be
 estimated is NaN, never 0.
 
 **Weeks.** A week is the calendar week your database truncates a date to, so its first day follows the database's
@@ -207,7 +209,8 @@ two parts:
 
 - The store-item's **level** is its average weekly sales over the weeks that were not held out, from its first
   week to its last. A week with no row counts as zero sales when the store sold something else in the category
-  that week (anything else, without `category_col`). Otherwise the week is unknown and left out.
+  that week (anything else, without `category_col`; any store, without `store_id`). Otherwise the week is
+  unknown and left out.
 - The week's **index** is how the store-items that were not held out that week sold against their own usual
   sales. An index of 1.1 means the week ran 10% above usual, so season, weather, holidays and trend all
   enter through it. It is computed within the category when you pass `category_col`, and over the whole input
@@ -236,8 +239,9 @@ $$
 \text{Incremental Sales} = \text{Sales} - \text{Base Sales}
 $$
 
-**Baseline sales** (`baseline_sales`) is expected sales with no promotion at all: level times index in every
-known week of each store-item's span, held out or not. **Normal sales** (`normal_sales`) is currently computed the
+**Baseline sales** (`baseline_sales`) is expected sales with no promotion at all: level times index in every week
+the store-item has a row, held out or not, plus the level alone for each week counted as zero sales, which has no
+row to take that week's index from. **Normal sales** (`normal_sales`) is currently computed the
 same way as base sales, and **bump sales** (`bump_sales`) the same way as incremental sales. Their fuller
 definitions count only price reductions and main feature ads as promotion, and this class sees price cuts only.
 
@@ -274,7 +278,8 @@ grouping includes one. `base_sales_share_of_category_base` and
 the groups sum to 1. If any group in that sum is NaN, so are the shares. When the category's incremental sales are
 near zero or negative, the incremental shares become very large or change sign.
 `base_sales_share_of_total_category` and `incremental_sales_share_of_category_volume` divide by the category's
-total sales.
+total sales. A group that spans several categories is measured against their combined total, so group by the
+category as well for a share within each one.
 
 $$
 \text{Share of Category} = \frac{\text{Group Measure}}{\text{Category Measure}}
@@ -345,6 +350,8 @@ base-derived column of its group, since a partial sum would understate the base.
       base.
     - A store-item that sells only when promoted, in a store that sold the rest of the category in between, has
       a level of zero, so all of its sales are incremental.
+    - On very large data, include `store_id` or pass `category_col`. With neither, the query orders every item's
+      weeks in a single sort, which a distributed warehouse cannot spread across workers.
     - Feature and display activity is not an input. A store-item-week promoted that way without a price cut counts
       as unpromoted, and its lift stays in base sales.
 
@@ -352,9 +359,9 @@ base-derived column of its group, since a partial sum would understate the base.
 
 `PromoDecomposition` splits a group's sales, base sales and incremental sales across merchandising conditions: how
 much each type of promotion sold, and how much of that would have sold anyway. Pass the 0/1 or boolean indicator
-columns to decompose by in `promo_flag_cols`, for example `["feature", "display"]`. The result has one row per
-group and condition, with the condition in the `promo_condition` column. `unit_spend`, `transaction_date` and
-`product_id` are required, and `store_id` is used when the data has it.
+columns to decompose by in `promo_flag_cols`, for example `["feature", "display"]`, at most 8 of them. The result
+has one row per group and condition, with the condition in the `promo_condition` column. `unit_spend`,
+`transaction_date` and `product_id` are required, and `store_id` is used when the data has it.
 
 A store-item-week's condition is the exact combination of flags active on any of its lines: the active names
 joined with `_` in `promo_flag_cols` order (`feature_display` when both are set, `none` when none are). Conditions
@@ -642,7 +649,8 @@ sold in, and its weighted distribution averaged or summed across the weeks.
 denominator stay full-period, so only the set of selling stores varies by week. `period` (default `"week"`) sets
 the bucket every column counts in.
 
-**Weeks in distribution** (`weeks_in_dist`) is the number of weeks in which at least one store sold the group.
+**Weeks in distribution** (`weeks_in_dist`) is the number of weeks in which the group's weekly % ACV is above zero.
+A week in which only stores with no [weight](#how-the-classes-count) sold the group is not counted.
 
 **Distribution weeks** (`distribution_weeks`) sums the weekly % ACV, so it accumulates distribution-weeks and grows
 with the length of the period.
