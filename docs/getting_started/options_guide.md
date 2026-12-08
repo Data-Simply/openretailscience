@@ -221,7 +221,7 @@ These map to your raw data columns:
 - `column.unit_price` - Price per unit
 - `column.unit_spend` - Total spend (price × quantity)
 - `column.unit_cost` - Cost per unit
-- `column.unit_discount` - Per-line discount dollars (0 when the line was not on promotion)
+- `column.unit_discount` - Per-line discount amount (0 when the line was not on promotion)
 - `column.store_id` - Store identifier
 
 ### Aggregation Columns (`column.agg.*`)

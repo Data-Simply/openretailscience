@@ -85,6 +85,9 @@ totals cover that place only, so a group is measured against the stores of its o
 weight or category total includes them. Rows with a NULL `transaction_date` are left out of every class that works
 by week. A figure that cannot be estimated is NaN, never 0.
 
+**Weeks.** A week is the calendar week your database truncates a date to, so its first day follows the database's
+setting (Monday on DuckDB). The same data can fall into slightly different weeks on another engine.
+
 ## Sales and Pricing
 
 ### Sales Metrics
