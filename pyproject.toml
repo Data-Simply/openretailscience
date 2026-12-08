@@ -57,6 +57,7 @@ name  = "Murray Vanwyk"
 [dependency-groups]
 dev = [
     "freezegun>=1.5.1,<2",
+    "hypothesis>=6.130,<7",
     "nbstripout>=0.7.1,<0.10",
     "pre-commit>=3.6.2,<5",
     "pytest-cov>=4.1.0,<8",
@@ -180,8 +181,9 @@ addopts = [
     "--ignore=tests/integration",
     "--import-mode=importlib",
 ]
-# The docs build hooks aren't a package; this lets tests/docs_hooks import them by module name.
-pythonpath = [ "docs/hooks" ]
+# The docs build hooks aren't a package; this lets tests/docs_hooks import them by module name. tests is here so
+# any test module can import the shared Hypothesis strategies in tests/strategies.py.
+pythonpath = [ "docs/hooks", "tests" ]
 
 [tool.coverage.run]
 branch = true
