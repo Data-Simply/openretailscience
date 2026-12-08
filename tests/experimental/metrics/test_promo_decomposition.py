@@ -96,13 +96,13 @@ class TestPromoDecomposition:
             (
                 [500.0] * WEEKS,
                 _flags(feature_weeks=set(range(WEEKS))),
-                {CONDITION: ["feature"], "base": [0.0], "pct_base": [np.nan], "pct_total": [0.0]},
+                {CONDITION: ["feature"], "base": [np.nan], "pct_base": [np.nan], "pct_total": [np.nan]},
             ),
         ],
         ids=["no_promotion", "feature_and_display", "co_occurring_flags", "week_count_shares", "every_week_promoted"],
     )
     def test_decomposition_by_condition(self, baseline_weeks, spend, flags, expected):
-        """Promoted weeks take the fit on non-promoted weeks; a week with no fit adds 0 to its condition."""
+        """Promoted weeks take the fit on non-promoted weeks; with no non-promoted week the base is NaN."""
         result = PromoDecomposition(baseline_weeks(spend, flags=flags), promo_flag_cols=PROMO_FLAG_COLS).df
         expected_frame = pd.DataFrame(
             {
@@ -180,6 +180,40 @@ class TestPromoDecomposition:
         unpriced_feature_line = df.iloc[[4]].assign(**{cols.unit_spend: np.nan, "feature": 1})
         result = PromoDecomposition(
             pd.concat([df, unpriced_feature_line], ignore_index=True), promo_flag_cols=PROMO_FLAG_COLS
+        ).df
+        expected = pd.DataFrame(
+            {
+                CONDITION: ["none"],
+                "base_decomposed_sales": [6000.0],
+                "pct_base_decomposed_sales": [1.0],
+                "pct_base_decomposed_sales_to_total_sales": [1.0],
+            }
+        )
+        assert_frame_equal(result, expected)
+
+    def test_week_without_recorded_spend_is_dropped(self, baseline_weeks):
+        """A featured week whose spend is NULL adds no feature condition and is not fitted."""
+        result = PromoDecomposition(
+            baseline_weeks(_spiked({4: np.nan}), flags=_flags(feature_weeks={4})), promo_flag_cols=PROMO_FLAG_COLS
+        ).df
+        expected = pd.DataFrame(
+            {
+                CONDITION: ["none"],
+                "base_decomposed_sales": [5500.0],
+                "pct_base_decomposed_sales": [1.0],
+                "pct_base_decomposed_sales_to_total_sales": [1.0],
+            }
+        )
+        assert_frame_equal(result, expected)
+
+    def test_undated_rows_are_excluded(self, baseline_weeks):
+        """A featured line with no date adds no feature condition and nothing to the sales total."""
+        df = baseline_weeks([500.0] * WEEKS, flags=_flags())
+        undated_feature_line = df.iloc[[0]].assign(
+            **{cols.transaction_date: pd.NaT, cols.unit_spend: 10.0, "feature": 1}
+        )
+        result = PromoDecomposition(
+            pd.concat([df, undated_feature_line], ignore_index=True), promo_flag_cols=PROMO_FLAG_COLS
         ).df
         expected = pd.DataFrame(
             {

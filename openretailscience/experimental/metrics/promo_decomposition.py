@@ -34,10 +34,13 @@ _METRIC_COLS = ["base_decomposed_sales", "pct_base_decomposed_sales", "pct_base_
 
 
 def _condition_weekly_spend(table: ibis.Table, group_cols: list[str], flag_cols: list[str]) -> ibis.Table:
-    """Sums spend per (group, week, raw flag values), the only read of the table; NULL dates form their own week."""
-    weekly = table.mutate(**{WEEK_COL: table[get_option("column.transaction_date")].truncate(WEEK_UNIT)})
+    """Sums spend per (group, week, raw flag values) over dated lines with spend, the only read of the table."""
+    date_col = get_option("column.transaction_date")
+    spend_col = get_option("column.unit_spend")
+    recorded = table.filter(table[date_col].notnull() & table[spend_col].notnull())  # noqa: PD004 (ibis API, not pandas)
+    weekly = recorded.mutate(**{WEEK_COL: _[date_col].truncate(WEEK_UNIT)})
     keys = list(dict.fromkeys([*group_cols, WEEK_COL, *flag_cols]))
-    return weekly.group_by(keys).aggregate(**{SPEND_COL: _[get_option("column.unit_spend")].sum().cast("float64")})
+    return weekly.group_by(keys).aggregate(**{SPEND_COL: _[spend_col].sum().cast("float64")})
 
 
 def _condition_labels(cells: pd.DataFrame, flag_cols: list[str]) -> pd.Series:
@@ -57,11 +60,16 @@ class PromoDecomposition:
 
     Each row is labelled with the combination of its active ``promo_flag_cols`` (``feature=1, display=1`` is
     ``"feature_display"``; no active flag is ``"none"``). A flag is active when its value is non-zero and not
-    missing. Each (group, week) goes to the condition with the most ``unit_spend`` that week, ties to the later
-    condition name; a condition whose spend that week is all NULL never wins over one with spend. A ``"none"`` week
-    keeps its actual sales; any other week takes a robust trend + 52-week Fourier seasonality fit (3 harmonics) on the
-    group's ``"none"`` weeks. One ``"none"`` week falls back to its value. With no ``"none"`` week the fit is NaN and
-    those weeks add 0 to their condition. The week values are summed per (group, condition).
+    missing. Each label is one exact combination of flags, so the conditions are mutually exclusive: a broader
+    condition, such as any feature, is the sum of the rows whose label includes it (``"feature"``,
+    ``"feature_display"``).
+
+    Each (group, week) goes to the condition with the most ``unit_spend`` that week, ties to the later condition
+    name. A ``"none"`` week keeps its actual sales; any other week takes a robust trend + 52-week Fourier seasonality
+    fit (3 harmonics) on the group's ``"none"`` weeks. The fit drops the seasonality with fewer than 8 ``"none"``
+    weeks and is their mean with fewer than 4, and its trend is held flat before the first and after the last
+    ``"none"`` week. With no ``"none"`` week the base cannot be estimated and every column of the group's conditions
+    is NaN. The week values are summed per (group, condition).
 
     Output columns, one row per group and ``promo_condition``:
 
@@ -69,8 +77,9 @@ class PromoDecomposition:
     - ``pct_base_decomposed_sales``: over the group's summed ``base_decomposed_sales``.
     - ``pct_base_decomposed_sales_to_total_sales``: over the group's actual sales.
 
-    Every column needs ``unit_spend``, ``transaction_date`` and the ``promo_flag_cols``. Rows with no date form one
-    extra week at the end of the group's series. Ratios with a zero denominator are NaN. Rows are sorted by group
+    Every column needs ``unit_spend``, ``transaction_date`` and the ``promo_flag_cols``. Lines with no
+    ``transaction_date`` or NULL ``unit_spend`` are left out of every column, the group's sales included, so a week
+    with no recorded spend adds to no condition. Ratios with a zero denominator are NaN. Rows are sorted by group
     (NULL groups last), then condition.
 
     To decompose a subset (a category, a pack size), filter the table first. For one size's base as a share of the
@@ -142,10 +151,10 @@ class PromoDecomposition:
         by_condition = (
             cells.assign(**{PROMO_CONDITION_COL: _condition_labels(cells, flag_cols)})
             .groupby([*week_keys, PROMO_CONDITION_COL], dropna=False, as_index=False)[SPEND_COL]
-            .sum(min_count=1)
+            .sum()
         )
         weekly = by_condition.groupby(week_keys, dropna=False, as_index=False)[SPEND_COL].sum()
-        dominant = by_condition.sort_values([SPEND_COL, PROMO_CONDITION_COL], na_position="first").drop_duplicates(
+        dominant = by_condition.sort_values([SPEND_COL, PROMO_CONDITION_COL]).drop_duplicates(
             week_keys,
             keep="last",
         )
@@ -176,16 +185,16 @@ class PromoDecomposition:
         result = (
             pd.concat(attributed, ignore_index=True)
             .groupby([*group_cols, PROMO_CONDITION_COL], dropna=False, as_index=False)["base_decomposed_sales"]
-            .sum()
+            .sum(min_count=1)
         )
         base = result["base_decomposed_sales"]
         if len(group_cols) > 0:
             base_total = result.groupby(group_cols, dropna=False)["base_decomposed_sales"].transform("sum")
-            group_sales = by_condition.groupby(group_cols, dropna=False, as_index=False)[SPEND_COL].sum(min_count=1)
+            group_sales = by_condition.groupby(group_cols, dropna=False, as_index=False)[SPEND_COL].sum()
             sales_total = result[group_cols].merge(group_sales, on=group_cols, how="left")[SPEND_COL].to_numpy()
         else:
             base_total = base.sum()
-            sales_total = by_condition[SPEND_COL].sum(min_count=1)
+            sales_total = by_condition[SPEND_COL].sum()
         result["pct_base_decomposed_sales"] = base / nullif_zero(base_total)
         result["pct_base_decomposed_sales_to_total_sales"] = base / nullif_zero(sales_total)
 

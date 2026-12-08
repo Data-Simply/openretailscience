@@ -20,6 +20,11 @@ if TYPE_CHECKING:
 DAYS_PER_WEEK = 7
 WEEKS_PER_YEAR = 52
 MIN_WEEKS_FOR_FIT = 2
+MIN_WEEKS_FOR_TREND = 4
+# Harmonics are fitted only when there are at least as many fit weeks as coefficients: intercept and slope, then a
+# sin/cos pair per harmonic.
+TREND_COEFFICIENTS = 2
+COEFFICIENTS_PER_HARMONIC = 2
 DEFAULT_HARMONICS = 3
 HUBER_MAX_ITER = 500
 WEEK_UNIT = "W"
@@ -27,28 +32,19 @@ WEEK_COL = "__orsm_week__"
 SPEND_COL = "__orsm_spend__"
 
 
-def _design_matrix(week_index: np.ndarray, n_harmonics: int) -> np.ndarray:
-    """Builds the linear-trend column then a sin/cos pair per harmonic of the 52-week cycle, from 0-based weeks."""
-    features = [week_index.astype(float)]
+def _design_matrix(trend_index: np.ndarray, season_index: np.ndarray, n_harmonics: int) -> np.ndarray:
+    """Builds the trend column from ``trend_index``, then a sin/cos pair per 52-week harmonic from ``season_index``."""
+    features = [trend_index.astype(float)]
     for k in range(1, n_harmonics + 1):
-        angle = 2.0 * np.pi * k * week_index / WEEKS_PER_YEAR
+        angle = 2.0 * np.pi * k * season_index / WEEKS_PER_YEAR
         features.append(np.sin(angle))
         features.append(np.cos(angle))
     return np.column_stack(features)
 
 
 def week_positions(weeks: pd.Series) -> np.ndarray:
-    """Counts each week's calendar weeks from the group's first week; a NULL week takes the slot after the last.
-
-    Args:
-        weeks (pd.Series): The group's week-start dates, at most one of them NULL.
-
-    Returns:
-        np.ndarray: The 0-based week index of each row.
-    """
-    offset = (weeks - weeks.min()).dt.days // DAYS_PER_WEEK
-    after_last = 0 if offset.isna().all() else offset.max() + 1
-    return offset.fillna(after_last).to_numpy(dtype="float64")
+    """Counts each week's calendar weeks from the first week in ``weeks``, as a 0-based float index."""
+    return ((weeks - weeks.min()).dt.days // DAYS_PER_WEEK).to_numpy(dtype="float64")
 
 
 def predict_baseline(
@@ -70,7 +66,9 @@ def predict_baseline(
             weeks for every week and False returns NaN. No fit weeks at all always gives NaN.
 
     Returns:
-        np.ndarray: The baseline for every week.
+        np.ndarray: The baseline for every week. Fewer than ``MIN_WEEKS_FOR_TREND`` fit weeks give their mean; fewer
+        fit weeks than coefficients drop the harmonics. Weeks outside the fit weeks' range take the trend at the
+        nearest fit week, so it is never extrapolated.
     """
     fit_index = week_index[fit_mask]
     fit_actual = actual[fit_mask]
@@ -81,20 +79,24 @@ def predict_baseline(
         fill = max(float(fit_actual.mean()), 0.0) if fallback_to_mean else np.nan
         return np.full(len(actual), fill)
 
-    # The Huber loss keeps promotional spikes in the residual instead of pulling the baseline toward them.
     mean_fallback = np.full(len(actual), max(float(fit_actual.mean()), 0.0))
-    if np.ptp(fit_actual) == 0:
+    if len(fit_actual) < MIN_WEEKS_FOR_TREND or np.ptp(fit_actual) == 0:
         return mean_fallback
+
+    if len(fit_actual) < TREND_COEFFICIENTS + COEFFICIENTS_PER_HARMONIC * n_harmonics:
+        n_harmonics = 0
+    # The Huber loss keeps promotional spikes in the residual instead of pulling the baseline toward them.
     # The regressor's L2 penalty grows with the size of the target, so unscaled, larger sales would get a flatter fit.
     target_scale = fit_actual.std()
     model = make_pipeline(StandardScaler(), HuberRegressor(max_iter=HUBER_MAX_ITER))
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", ConvergenceWarning)
-            model.fit(_design_matrix(fit_index, n_harmonics), fit_actual / target_scale)
+            model.fit(_design_matrix(fit_index, fit_index, n_harmonics), fit_actual / target_scale)
     except ValueError:
         return mean_fallback
-    return np.clip(model.predict(_design_matrix(week_index, n_harmonics)) * target_scale, 0.0, None)
+    held_trend = np.clip(week_index, fit_index.min(), fit_index.max())
+    return np.clip(model.predict(_design_matrix(held_trend, week_index, n_harmonics)) * target_scale, 0.0, None)
 
 
 def nullif_zero(values: pd.Series | np.ndarray | float) -> np.ndarray:

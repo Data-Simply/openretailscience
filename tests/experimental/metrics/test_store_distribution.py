@@ -25,6 +25,14 @@ TWO_BRAND_THREE_STORES = {
     "brand_name": ["Heinz", "Kraft", "Heinz", "Kraft", "Heinz"],
     cols.unit_spend: [200.0, 100.0, 150.0, 80.0, 50.0],
 }
+# Store ACV 101=8.48, 102=7.01, 103=5.00. Store 102's only 501 line is a return and store 103's is a zero-value line,
+# so only 101 sells 501; every store sells 502.
+RETURNS_AND_ZERO_LINES = {
+    cols.store_id: [101, 101, 102, 102, 103, 103],
+    cols.product_id: [501, 502, 501, 502, 501, 502],
+    cols.unit_qty: [2, 1, -1, 4, 0, 2],
+    cols.unit_spend: [5.98, 2.50, -2.99, 10.00, 0.0, 5.00],
+}
 EDGE_COLS = [
     STORES_COL,
     STORES_PCT_COL,
@@ -163,6 +171,39 @@ class TestStoreCounts:
         result = StoreDistributionMetrics(df, group_col=cols.product_id).df
         expected = pd.DataFrame({cols.product_id: [501, 502], STORES_COL: [2, 2], STORES_PCT_COL: [2 / 3, 2 / 3]})
         assert_frame_equal(_select(result, [cols.product_id], [STORES_COL, STORES_PCT_COL]), expected)
+
+
+class TestSellingStore:
+    """A store sells a group only when its net quantity there, or net spend without a quantity column, is positive."""
+
+    @pytest.mark.parametrize("has_quantity", [True, False], ids=["net_quantity", "net_spend"])
+    def test_returns_and_zero_value_lines_do_not_sell(self, has_quantity):
+        """Only store 101 sells 501, so it alone carries 501's store count and % ACV."""
+        df = pd.DataFrame(RETURNS_AND_ZERO_LINES)
+        if not has_quantity:
+            df = df.drop(columns=cols.unit_qty)
+        result = StoreDistributionMetrics(df, group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], STORES_COL: [1, 3], "pct_acv": [8.48 / 20.49, 1.0]})
+        assert_frame_equal(_select(result, [cols.product_id], [STORES_COL, "pct_acv"]), expected, rtol=1e-9)
+
+    @pytest.mark.parametrize(("has_quantity", "expected_stores"), [(True, 2), (False, 1)], ids=["quantity", "spend"])
+    def test_quantity_decides_when_present(self, has_quantity, expected_stores):
+        """A free unit (one unit, no spend) in store 102 sells by quantity but not by spend."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 102, 102],
+                cols.product_id: [501, 501, 502],
+                cols.unit_qty: [1, 1, 3],
+                cols.unit_spend: [2.99, 0.0, 6.00],
+            },
+        )
+        if not has_quantity:
+            df = df.drop(columns=cols.unit_qty)
+        result = StoreDistributionMetrics(df, group_col=cols.product_id).df
+        assert_frame_equal(
+            _select(result, [cols.product_id], [STORES_COL]),
+            pd.DataFrame({cols.product_id: [501, 502], STORES_COL: [expected_stores, 1]}),
+        )
 
 
 class TestStoresWithin:
@@ -591,12 +632,12 @@ class TestNullsOverlapsAndZeroDenominators:
                     "brand_name": ["Heinz", "Kraft", None],
                     STORES_COL: [2, 2, 1],
                     STORES_PCT_COL: [2 / 3, 2 / 3, 1 / 3],
-                    "pct_acv": [0.58, 0.6, 0.18],
-                    "pct_cwd": [1.0, 0.75, 1.0],
+                    "pct_acv": [29 / 39, 30 / 39, 9 / 39],
+                    "pct_cwd": [1.0, 30 / 36, 1.0],
                     "avg_sales_per_store_selling": [11.0, 9.0, 10.0],
-                    "sales_per_mm_acv": [440_000.0, 360_000.0, 200_000.0],
-                    "sales_per_point_acv_distribution": [0.37931034482758624, 0.3, 0.5555555555555556],
-                    "added_sales_if_100pct_dist": [15.931034482758625, 12.0, 45.55555555555556],
+                    "sales_per_mm_acv": [22 / 39 * ACV_PER_MM, 18 / 39 * ACV_PER_MM, 10 / 39 * ACV_PER_MM],
+                    "sales_per_point_acv_distribution": [22 / 29 * 39 / 100, 18 / 30 * 39 / 100, 10 / 9 * 39 / 100],
+                    "added_sales_if_100pct_dist": [22 / 29 * 10, 18 / 30 * 9, 10 / 9 * 30],
                     "sales_per_1k_category_sales": [846.1538461538462, 900.0, 1666.6666666666667],
                 },
             ),
@@ -606,12 +647,17 @@ class TestNullsOverlapsAndZeroDenominators:
                     cols.product_id: [501, 502, 503, 504],
                     STORES_COL: [2, 2, 0, 1],
                     STORES_PCT_COL: [2 / 3, 2 / 3, 0.0, 1 / 3],
-                    "pct_acv": [0.58, 0.6, NAN, 0.18],
-                    "pct_cwd": [1.0, 0.75, 0.7, 1.0],
+                    "pct_acv": [29 / 39, 30 / 39, NAN, 9 / 39],
+                    "pct_cwd": [1.0, 30 / 36, NAN, 1.0],
                     "avg_sales_per_store_selling": [11.0, 9.0, NAN, 5.0],
-                    "sales_per_mm_acv": [440_000.0, 360_000.0, 100_000.0, 100_000.0],
-                    "sales_per_point_acv_distribution": [0.37931034482758624, 0.3, NAN, 0.2777777777777778],
-                    "added_sales_if_100pct_dist": [15.931034482758625, 12.0, NAN, 22.77777777777778],
+                    "sales_per_mm_acv": [
+                        22 / 39 * ACV_PER_MM,
+                        18 / 39 * ACV_PER_MM,
+                        5 / 39 * ACV_PER_MM,
+                        5 / 39 * ACV_PER_MM,
+                    ],
+                    "sales_per_point_acv_distribution": [22 / 29 * 39 / 100, 18 / 30 * 39 / 100, NAN, 5 / 9 * 39 / 100],
+                    "added_sales_if_100pct_dist": [22 / 29 * 10, 18 / 30 * 9, NAN, 5 / 9 * 30],
                     "sales_per_1k_category_sales": [846.1538461538462, 900.0, NAN, 833.3333333333334],
                 },
             ),
@@ -619,7 +665,7 @@ class TestNullsOverlapsAndZeroDenominators:
         ids=["by_brand", "by_product"],
     )
     def test_null_store_rows(self, null_store_rows, group_col, expected):
-        """NULL stores leave ACV numerators and store counts but count as a store for % CWD."""
+        """NULL-store rows count only toward sales: known stores hold ACV 39 of the 50 spent, Sauces 26, Snacks 3."""
         result = StoreDistributionMetrics(
             null_store_rows,
             group_col=group_col,
@@ -627,6 +673,32 @@ class TestNullsOverlapsAndZeroDenominators:
             category_value="Sauces",
         ).df
         assert_frame_equal(_select(result, [group_col], EDGE_COLS), pd.DataFrame(expected))
+
+    @pytest.mark.parametrize("group_col", [None, "brand_name"], ids=["ungrouped", "by_brand"])
+    def test_null_store_spend_counts_only_in_sales(self, group_col):
+        """Store 101 sells 100 of Heinz and an unknown store 50: full distribution, with all 150 in sales."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101.0, None],
+                "brand_name": ["Heinz", "Heinz"],
+                cols.unit_spend: [100.0, 50.0],
+            },
+        )
+        group_cols = [group_col] if group_col is not None else []
+        result = StoreDistributionMetrics(df, group_col=group_col).df
+        expected = pd.DataFrame(
+            {
+                **({"brand_name": ["Heinz"]} if group_col is not None else {}),
+                "sales": [150.0],
+                "total_acv": [100.0],
+                "pct_acv": [1.0],
+                "added_sales_if_100pct_dist": [0.0],
+            },
+        )
+        assert_frame_equal(
+            _select(result, group_cols, ["sales", "total_acv", "pct_acv", "added_sales_if_100pct_dist"]),
+            expected,
+        )
 
     @pytest.mark.parametrize(
         ("group_col", "expected"),
@@ -637,12 +709,12 @@ class TestNullsOverlapsAndZeroDenominators:
                     CATEGORY_COL: ["Sauces", "Snacks", None],
                     STORES_COL: [2, 1, 1],
                     STORES_PCT_COL: [2 / 3, 1 / 3, 1 / 3],
-                    "pct_acv": [0.58, 0.18, 0.2],
+                    "pct_acv": [29 / 39, 9 / 39, 10 / 39],
                     "pct_cwd": [1.0, 1.0, 1.0],
                     "avg_sales_per_store_selling": [15.0, 10.0, 10.0],
-                    "sales_per_mm_acv": [600_000.0, 200_000.0, 200_000.0],
-                    "sales_per_point_acv_distribution": [0.5172413793103449, 0.5555555555555556, 0.5],
-                    "added_sales_if_100pct_dist": [21.724137931034484, 45.55555555555556, 40.0],
+                    "sales_per_mm_acv": [30 / 39 * ACV_PER_MM, 10 / 39 * ACV_PER_MM, 10 / 39 * ACV_PER_MM],
+                    "sales_per_point_acv_distribution": [30 / 29 * 39 / 100, 10 / 9 * 39 / 100, 10 / 10 * 39 / 100],
+                    "added_sales_if_100pct_dist": [30 / 29 * 10, 10 / 9 * 30, 10 / 10 * 29],
                     "sales_per_1k_category_sales": [1153.8461538461538, 1666.6666666666667, NAN],
                 },
             ),
@@ -653,12 +725,22 @@ class TestNullsOverlapsAndZeroDenominators:
                     CATEGORY_COL: ["Sauces", "Sauces", None, "Snacks"],
                     STORES_COL: [2, 1, 1, 1],
                     STORES_PCT_COL: [2 / 3, 1 / 3, 1 / 3, 1 / 3],
-                    "pct_acv": [0.58, 0.4, 0.2, 0.18],
-                    "pct_cwd": [1.0, 2 / 3, 1.0, 1.0],
+                    "pct_acv": [29 / 39, 20 / 39, 10 / 39, 9 / 39],
+                    "pct_cwd": [1.0, 20 / 26, 1.0, 1.0],
                     "avg_sales_per_store_selling": [11.0, 8.0, 10.0, 10.0],
-                    "sales_per_mm_acv": [440_000.0, 160_000.0, 200_000.0, 200_000.0],
-                    "sales_per_point_acv_distribution": [0.37931034482758624, 0.2, 0.5, 0.5555555555555556],
-                    "added_sales_if_100pct_dist": [15.931034482758625, 12.0, 40.0, 45.55555555555556],
+                    "sales_per_mm_acv": [
+                        22 / 39 * ACV_PER_MM,
+                        8 / 39 * ACV_PER_MM,
+                        10 / 39 * ACV_PER_MM,
+                        10 / 39 * ACV_PER_MM,
+                    ],
+                    "sales_per_point_acv_distribution": [
+                        22 / 29 * 39 / 100,
+                        8 / 20 * 39 / 100,
+                        10 / 10 * 39 / 100,
+                        10 / 9 * 39 / 100,
+                    ],
+                    "added_sales_if_100pct_dist": [22 / 29 * 10, 8 / 20 * 19, 10 / 10 * 29, 10 / 9 * 30],
                     "sales_per_1k_category_sales": [846.1538461538462, 400.0, NAN, 1666.6666666666667],
                 },
             ),
@@ -668,12 +750,17 @@ class TestNullsOverlapsAndZeroDenominators:
                     cols.store_id: [10.0, 20.0, 30.0, NAN],
                     STORES_COL: [1, 1, 1, 0],
                     STORES_PCT_COL: [1 / 3, 1 / 3, 1 / 3, 0.0],
-                    "pct_acv": [0.4, 0.18, 0.2, NAN],
-                    "pct_cwd": [2 / 3, 0.225, 1.0, 0.275],
+                    "pct_acv": [20 / 39, 9 / 39, 10 / 39, NAN],
+                    "pct_cwd": [20 / 26, 9 / 29, 1.0, NAN],
                     "avg_sales_per_store_selling": [20.0, 9.0, 10.0, NAN],
-                    "sales_per_mm_acv": [400_000.0, 180_000.0, 200_000.0, 220_000.0],
-                    "sales_per_point_acv_distribution": [0.5, 0.5, 0.5, NAN],
-                    "added_sales_if_100pct_dist": [30.0, 41.0, 40.0, NAN],
+                    "sales_per_mm_acv": [
+                        20 / 39 * ACV_PER_MM,
+                        9 / 39 * ACV_PER_MM,
+                        10 / 39 * ACV_PER_MM,
+                        11 / 39 * ACV_PER_MM,
+                    ],
+                    "sales_per_point_acv_distribution": [0.39, 0.39, 0.39, NAN],
+                    "added_sales_if_100pct_dist": [19.0, 30.0, 29.0, NAN],
                     "sales_per_1k_category_sales": [1000.0, 1500.0, NAN, NAN],
                 },
             ),
@@ -699,11 +786,11 @@ class TestNullsOverlapsAndZeroDenominators:
                 [0.0, 0.0, 0.0],
                 {
                     "brand_name": ["Branston", "Heinz", "Kraft"],
-                    STORES_COL: [0, 1, 1],
-                    STORES_PCT_COL: [0.0, 0.5, 0.5],
+                    STORES_COL: [0, 0, 0],
+                    STORES_PCT_COL: [0.0, 0.0, 0.0],
                     "pct_acv": [NAN, NAN, NAN],
                     "pct_cwd": [NAN, NAN, NAN],
-                    "avg_sales_per_store_selling": [NAN, 0.0, 0.0],
+                    "avg_sales_per_store_selling": [NAN, NAN, NAN],
                     "sales_per_mm_acv": [NAN, NAN, NAN],
                     "sales_per_point_acv_distribution": [NAN, NAN, NAN],
                     "added_sales_if_100pct_dist": [NAN, NAN, NAN],
@@ -718,9 +805,9 @@ class TestNullsOverlapsAndZeroDenominators:
                     STORES_COL: [0, 0, 0],
                     STORES_PCT_COL: [NAN, NAN, NAN],
                     "pct_acv": [NAN, NAN, NAN],
-                    "pct_cwd": [1.0, 1.0, 1.0],
+                    "pct_cwd": [NAN, NAN, NAN],
                     "avg_sales_per_store_selling": [NAN, NAN, NAN],
-                    "sales_per_mm_acv": [3 / 15 * ACV_PER_MM, 5 / 15 * ACV_PER_MM, 7 / 15 * ACV_PER_MM],
+                    "sales_per_mm_acv": [NAN, NAN, NAN],
                     "sales_per_point_acv_distribution": [NAN, NAN, NAN],
                     "added_sales_if_100pct_dist": [NAN, NAN, NAN],
                     "sales_per_1k_category_sales": [NAN, NAN, NAN],
@@ -730,7 +817,7 @@ class TestNullsOverlapsAndZeroDenominators:
         ids=["zero_spend", "no_store_ids"],
     )
     def test_zero_and_null_denominators(self, store_ids, unit_spend, expected):
-        """Zero spend or no known store gives NaN rather than a division error."""
+        """Zero spend (so no store sells) or no known store gives NaN rather than a division error."""
         df = pd.DataFrame(
             {
                 cols.store_id: pd.Series(store_ids, dtype="float64"),

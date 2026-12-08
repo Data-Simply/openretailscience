@@ -24,13 +24,14 @@ from openretailscience.experimental.metrics._seasonal_fit import (
     predict_baseline,
     week_positions,
 )
-from openretailscience.experimental.metrics.base import ACV_PER_MM
+from openretailscience.experimental.metrics.base import ACV_PER_MM, MIN_PRICE_REDUCTION
 from openretailscience.options import get_option
 
 _QUANTITY = "__orsm_quantity__"
 _PROMOTED = "__orsm_promoted__"
-_PROMOTED_SPEND = "__orsm_promoted_spend__"
+_PROMOTED_SALES = "__orsm_promoted_sales__"
 _DISCOUNT = "__orsm_discount__"
+_PROMOTED_BASE = "__orsm_promoted_base__"
 _WEEKS = "__orsm_weeks__"
 _BASE_UNITS = "__orsm_base_units__"
 
@@ -61,7 +62,7 @@ _VOLUME_COLS = ["avg_weekly_base_volume"]
 
 
 def _weekly_totals(table: ibis.Table, group_cols: list[str]) -> ibis.Table:
-    """Aggregates the transactions to one row per (group, week), the only read of the table; NULL dates form a week.
+    """Aggregates the dated transactions to one row per (group, week), the only read of the table.
 
     The promotion and discount totals need ``unit_discount``; the quantity total needs it and ``unit_quantity``.
     """
@@ -70,13 +71,15 @@ def _weekly_totals(table: ibis.Table, group_cols: list[str]) -> ibis.Table:
     quantity_col = get_option("column.unit_quantity")
     aggregations = {SPEND_COL: _[spend_col].sum().cast("float64")}
     if discount_col in table.columns:
-        promoted_line = _[discount_col].coalesce(0) > 0
-        aggregations[_PROMOTED] = promoted_line.any()
-        aggregations[_PROMOTED_SPEND] = _[spend_col].sum(where=promoted_line).cast("float64")
-        aggregations[_DISCOUNT] = _[discount_col].coalesce(0).sum().cast("float64")
+        discount = _[discount_col]
+        price_cut = (discount / (_[spend_col] + discount).nullif(0) >= MIN_PRICE_REDUCTION).fill_null(False)
+        aggregations[_PROMOTED] = price_cut.any()
+        aggregations[_DISCOUNT] = discount.sum(where=price_cut).cast("float64")
         if quantity_col in table.columns:
             aggregations[_QUANTITY] = _[quantity_col].sum().cast("float64")
-    weekly = table.mutate(**{WEEK_COL: table[get_option("column.transaction_date")].truncate(WEEK_UNIT)})
+    date_col = get_option("column.transaction_date")
+    dated = table.filter(table[date_col].notnull())  # noqa: PD004 (ibis API, not pandas)
+    weekly = dated.mutate(**{WEEK_COL: _[date_col].truncate(WEEK_UNIT)})
     return weekly.group_by([*group_cols, WEEK_COL]).aggregate(**aggregations)
 
 
@@ -86,36 +89,44 @@ def _non_promoted_base(week_index: np.ndarray, actual: np.ndarray, promoted: np.
     return np.where(promoted, baseline, actual)
 
 
-def _group_values(ordered: pd.DataFrame, n_harmonics: int) -> dict[str, float]:
+def _total(values: np.ndarray) -> float:
+    """Sums ``values``, NaN when there are none, as SQL ``SUM`` does."""
+    return float(values.sum()) if len(values) > 0 else np.nan
+
+
+def _group_values(weeks: pd.DataFrame, n_harmonics: int) -> dict[str, float]:
     """Runs each distinct fit once on one group's weeks and returns the group's totals.
 
     Args:
-        ordered (pd.DataFrame): The group's weekly rows sorted by week.
+        weeks (pd.DataFrame): The group's weekly rows sorted by week.
         n_harmonics (int): Harmonics of the all-weeks fit.
 
     Returns:
         dict[str, float]: The group's totals, keyed by output or internal column name.
     """
+    ordered = weeks[weeks[SPEND_COL].notna()]
     week_index = week_positions(ordered[WEEK_COL])
     all_weeks = np.ones(len(ordered), dtype=bool)
     spend = ordered[SPEND_COL].to_numpy(dtype="float64")
     normal = predict_baseline(week_index, spend, n_harmonics, all_weeks, fallback_to_mean=False)
+    sales = _total(spend)
     values = {
-        "sales": ordered[SPEND_COL].sum(min_count=1),
-        "baseline_sales": normal.sum(),
-        "bump_sales": spend.sum() - normal.sum(),
-        _WEEKS: ordered[WEEK_COL].notna().sum(),
+        "sales": sales,
+        "baseline_sales": _total(normal),
+        "bump_sales": sales - _total(normal),
+        _WEEKS: len(weeks),
     }
     if _PROMOTED in ordered.columns:
         promoted = ordered[_PROMOTED].to_numpy(dtype=bool)
         base = _non_promoted_base(week_index, spend, promoted)
-        values["base_sales"] = base.sum()
-        values["incremental_sales"] = spend.sum() - base.sum()
-        values[_PROMOTED_SPEND] = ordered[_PROMOTED_SPEND].sum(min_count=1)
+        values["base_sales"] = _total(base)
+        values["incremental_sales"] = sales - _total(base)
+        values[_PROMOTED_BASE] = base[promoted].sum()
+        values[_PROMOTED_SALES] = spend[promoted].sum()
         values[_DISCOUNT] = ordered[_DISCOUNT].sum()
         if _QUANTITY in ordered.columns:
             units = ordered[_QUANTITY].to_numpy(dtype="float64")
-            values[_BASE_UNITS] = _non_promoted_base(week_index, units, promoted).sum()
+            values[_BASE_UNITS] = _total(np.minimum(_non_promoted_base(week_index, units, promoted), units))
     return values
 
 
@@ -123,42 +134,46 @@ class BaselineMetrics:
     """Calculates the seasonal-baseline sales metrics per group from one weekly query.
 
     Each group's weekly ``unit_spend`` series (``transaction_date`` truncated to the week) is fitted with a robust
-    (Huber) linear trend plus Fourier annual seasonality (a fixed 52-week cycle), clipped at zero. Each fit runs once
-    per group:
+    (Huber) linear trend plus Fourier annual seasonality (a fixed 52-week cycle), clipped at zero. A fit drops the
+    seasonality when it has fewer weeks than coefficients (2, plus 2 per harmonic), is the mean of its weeks with
+    fewer than 4, and holds its trend flat before its first and after its last week. Each fit runs once per group:
 
     - All weeks, ``n_harmonics`` harmonics: ``baseline_sales`` and ``normal_sales`` are the summed fit, and
       ``bump_sales`` is actual minus it. Fewer than 2 weeks gives NaN.
     - Non-promoted weeks, 3 harmonics: ``base_sales`` keeps actual sales on non-promoted weeks and the fit on
-      promoted weeks; ``incremental_sales`` is actual minus base. A week is promoted when any line has a positive
-      ``unit_discount``. One non-promoted week falls back to its value; none gives NaN.
-    - The same non-promoted fit on ``unit_quantity`` for ``avg_weekly_base_volume``.
+      promoted weeks; ``incremental_sales`` is actual minus base. One non-promoted week falls back to its value; none
+      gives NaN. A week is promoted when any of its lines is a price cut, with ``unit_discount / (unit_spend +
+      unit_discount)`` of at least 0.05.
+    - The same non-promoted fit on ``unit_quantity``, capped at actual units on promoted weeks, for
+      ``avg_weekly_base_volume``.
 
-    Rows with no date form one extra week at the end of the series and are not counted in the weekly divisors. A week
-    whose ``unit_spend`` is all NULL leaves every spend-based fitted column NaN for its group, except ``base_sales``
-    when that week is promoted. Holidays are not modelled: their lift stays in the residual (``bump_sales``, or
-    ``incremental_sales`` on promoted weeks).
+    Rows with no ``transaction_date`` are left out of every column, ``sales`` included. A week whose ``unit_spend``
+    is all NULL is left out of the group's weekly series: it is not fitted, not promoted and adds no base units.
+    Holidays are not modelled: their lift stays in the residual (``bump_sales``, or ``incremental_sales`` on promoted
+    weeks).
 
     Output columns and the input columns they need beyond ``unit_spend`` and ``transaction_date``:
 
     - ``sales``, ``baseline_sales``, ``normal_sales``, ``bump_sales``: nothing more. ``normal_sales`` is currently
       computed the same way as ``baseline_sales``.
-    - ``pct_baseline_sales_to_total_sales``: ``baseline_sales`` over total sales of the whole table.
+    - ``pct_baseline_sales_to_total_sales``: ``baseline_sales`` over the group's sales.
     - ``avg_weekly_sales_per_mm_acv``: sales over the group's distinct weeks, per 1,000,000 of ACV.
     - ``unit_discount`` adds ``base_sales``, ``incremental_sales`` and:
 
-      - ``pct_incremental_sales_to_total_sales``: incremental sales over total sales of the whole table.
-        ``incremental_sales_share_of_category_volume`` is currently computed the same way.
-      - ``base_sales_share_of_total_category``: base sales over total sales of the whole table.
+      - ``pct_incremental_sales_to_total_sales``: incremental sales over the group's sales.
+      - ``base_sales_share_of_total_category``, ``incremental_sales_share_of_category_volume``: over total sales of
+        the whole table.
       - ``base_sales_share_of_category_base``, ``incremental_sales_share_of_category_incremental``: over the sum of
         the same column across groups, skipping groups without a fit.
-      - ``pct_increase_in_sales``: (sales - base sales) / base sales.
-      - ``pct_promoted_sales_incremental``: incremental sales over the spend of discounted lines.
-      - ``incremental_sales_per_markdown_spend``: incremental sales over summed ``unit_discount``.
+      - ``pct_increase_in_sales``: (sales - base sales) / base sales, on promoted weeks only.
+      - ``pct_promoted_sales_incremental``: incremental sales over all sales in promoted weeks.
+      - ``incremental_sales_per_markdown_spend``: incremental sales over the summed ``unit_discount`` of price-cut
+        lines.
       - ``base_sales_per_mm_acv``, and ``avg_weekly_base_sales_per_mm_acv`` and
         ``avg_weekly_incremental_sales_per_mm_acv`` over the group's distinct weeks.
 
-    - ``unit_discount`` and ``unit_quantity`` add ``avg_weekly_base_volume``: base units over the group's distinct
-      weeks.
+    - ``unit_discount`` and ``unit_quantity`` add ``avg_weekly_base_volume``: base units over the calendar weeks
+      from the first to the last week of the whole input, the same for every group.
 
     ACV and total sales are the spend of the whole table passed in, so filtering the table shrinks them. To restrict a
     per-MM or share column to one pack size while keeping every size in the denominator, add the size column to
@@ -227,17 +242,17 @@ class BaselineMetrics:
         acv = nullif_zero(result["sales"].sum(min_count=1))
         weeks = nullif_zero(result[_WEEKS])
         result["normal_sales"] = result["baseline_sales"]
-        result["pct_baseline_sales_to_total_sales"] = result["baseline_sales"] / acv
+        sales = nullif_zero(result["sales"])
+        result["pct_baseline_sales_to_total_sales"] = result["baseline_sales"] / sales
         result["avg_weekly_sales_per_mm_acv"] = result["sales"] / weeks / acv * ACV_PER_MM
 
         if has_promo:
             base = result["base_sales"]
             incremental = result["incremental_sales"]
-            incremental_share = incremental / acv
-            result["pct_incremental_sales_to_total_sales"] = incremental_share
-            result["incremental_sales_share_of_category_volume"] = incremental_share
-            result["pct_increase_in_sales"] = (result["sales"] - base) / nullif_zero(base)
-            result["pct_promoted_sales_incremental"] = incremental / nullif_zero(result[_PROMOTED_SPEND])
+            result["pct_incremental_sales_to_total_sales"] = incremental / sales
+            result["incremental_sales_share_of_category_volume"] = incremental / acv
+            result["pct_increase_in_sales"] = incremental / nullif_zero(result[_PROMOTED_BASE])
+            result["pct_promoted_sales_incremental"] = incremental / nullif_zero(result[_PROMOTED_SALES])
             result["incremental_sales_per_markdown_spend"] = incremental / nullif_zero(result[_DISCOUNT])
             result["base_sales_share_of_category_base"] = base / nullif_zero(base.sum(min_count=1))
             result["base_sales_share_of_total_category"] = base / acv
@@ -249,7 +264,8 @@ class BaselineMetrics:
             result["avg_weekly_incremental_sales_per_mm_acv"] = incremental / weeks / acv * ACV_PER_MM
 
         if has_quantity:
-            result["avg_weekly_base_volume"] = result[_BASE_UNITS] / weeks
+            period_weeks = week_positions(frame[WEEK_COL]).max() + 1
+            result["avg_weekly_base_volume"] = result[_BASE_UNITS] / period_weeks
 
         self._df = result[[*group_cols, *metric_cols]]
         self.table = ibis.memtable(self._df)

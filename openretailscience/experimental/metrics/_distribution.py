@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 import ibis
 from ibis import _
 
+from openretailscience.options import get_option
+
 if TYPE_CHECKING:
     import ibis.expr.types as ir
 
@@ -20,6 +22,7 @@ POINTS_SCALE = 100
 WEEK = "week"
 WEEK_COL = "__orsm_week__"
 SPEND = "__orsm_spend__"
+NET_QUANTITY = "__orsm_net_quantity__"
 STORE_ACV = "__orsm_store_acv__"
 CATEGORY_STORE = "__orsm_category_store__"
 
@@ -46,16 +49,39 @@ def weighted_cells(
         category_cols (list[str]): The category column, or empty when no category weighting is wanted.
 
     Returns:
-        ibis.Table: ``keys`` plus ``SPEND``, ``STORE_ACV`` (the store's spend over the whole table) and, with a
-            category, ``CATEGORY_STORE`` (the store's spend in the cell's category). NULL stores and categories are
-            ordinary partition values.
+        ibis.Table: ``keys`` plus ``SPEND``, ``NET_QUANTITY`` when the table has ``unit_quantity``, ``STORE_ACV``
+            (the store's spend over the whole table) and, with a category, ``CATEGORY_STORE`` (the store's spend in
+            the cell's category). NULL stores and categories are ordinary partition values.
     """
     # Float from the first sum: a DECIMAL spend would otherwise keep the engine's decimal scale through the ratios.
-    cells = table.group_by(keys).aggregate(**{SPEND: _[unit_spend_col].sum().cast("float64")})
+    aggs = {SPEND: _[unit_spend_col].sum().cast("float64")}
+    quantity_col = get_option("column.unit_quantity")
+    if quantity_col in table.columns:
+        aggs[NET_QUANTITY] = _[quantity_col].sum()
+    cells = table.group_by(keys).aggregate(**aggs)
     weights = {STORE_ACV: cells[SPEND].sum().over(group_by=store_col)}
     if len(category_cols) > 0:
         weights[CATEGORY_STORE] = cells[SPEND].sum().over(group_by=[*category_cols, store_col])
     return cells.mutate(**weights)
+
+
+def selling(cells: ibis.Table, keys: list[str], level: list[str], store_col: str) -> ir.IntegerValue:
+    """Flags the cells whose store sells at ``level``: a known store with positive net quantity there.
+
+    Args:
+        cells (ibis.Table): The output of ``weighted_cells``.
+        keys (list[str]): The cell keys.
+        level (list[str]): The columns the net is taken over, e.g. the group and store.
+        store_col (str): Store identifier column.
+
+    Returns:
+        ir.IntegerValue: 1 where the store is not NULL and the net quantity over ``level`` (net spend when the
+            table has no ``unit_quantity``) is above zero, else 0. Constant within each ``level`` value.
+    """
+    net = cells[NET_QUANTITY] if NET_QUANTITY in cells.columns else cells[SPEND]
+    if not set(keys) <= set(level):
+        net = net.sum().over(group_by=level)
+    return (cells[store_col].notnull() & (net > 0)).ifelse(1, 0)
 
 
 def first_in(level_keys: list[str], partition: list[str], present: ir.BooleanValue) -> ir.IntegerValue:
@@ -64,8 +90,8 @@ def first_in(level_keys: list[str], partition: list[str], present: ir.BooleanVal
     Args:
         level_keys (list[str]): Columns the rows are unique on.
         partition (list[str]): Columns whose distinct combinations should each be flagged once.
-        present (ir.BooleanValue): Extra condition a flagged row must meet (e.g. a non-NULL store); must depend
-            only on ``partition`` columns, since an arbitrary row of each partition is flagged.
+        present (ir.BooleanValue): Extra condition a flagged row must meet (e.g. a non-NULL store); must be
+            constant within each ``partition`` value, since an arbitrary row of each partition is flagged.
 
     Returns:
         ir.IntegerValue: 1 on flagged rows, else 0; just ``present`` when ``partition`` already covers
