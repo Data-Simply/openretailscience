@@ -34,6 +34,7 @@ def _baseline_weeks(
     spend: list[float],
     *,
     product_id: int = 501,
+    store_id: int | None = None,
     promo_weeks: set[int] | None = None,
     discount: float = 1.0,
     quantity: list[float] | None = None,
@@ -49,6 +50,8 @@ def _baseline_weeks(
         cols.product_id: [product_id] * n,
         cols.unit_spend: [float(s) for s in spend],
     }
+    if store_id is not None:
+        data[cols.store_id] = [store_id] * n
     if promo_weeks is not None:
         data[cols.unit_discount] = [discount if week in promo_weeks else 0.0 for week in range(n)]
     if quantity is not None:
@@ -82,3 +85,18 @@ def _boolean_select_aliases(expr: ibis.Table) -> list[str]:
 def distribution_boolean_select_aliases():
     """Provides the SQL Server check for the distribution classes: it must return ``[]``."""
     return _boolean_select_aliases
+
+
+@pytest.fixture
+def north_south_stores():
+    """North stores 101 and 102 (spend 100 each), South store 201 (800), one week; 501 sells 20 in store 101 only."""
+    cols = ColumnHelper()
+    return pd.DataFrame(
+        {
+            cols.store_id: [101, 101, 102, 201],
+            "region": ["North", "North", "North", "South"],
+            cols.product_id: [501, 502, 502, 502],
+            cols.transaction_date: pd.to_datetime(["2025-01-06"] * 4),
+            cols.unit_spend: [20.0, 80.0, 100.0, 800.0],
+        },
+    )

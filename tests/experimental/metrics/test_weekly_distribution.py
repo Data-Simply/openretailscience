@@ -15,7 +15,7 @@ NAN = float("nan")
 WAREHOUSE_DIALECTS = ["mssql", "databricks", "snowflake", "bigquery"]
 # Store ACV 10=40, 20=90 of 130. Selling stores by week: {10, 20} = 1.0, {10} = 40/130, {20} = 90/130 (store 10's
 # line that week has no spend), {20} = 90/130.
-FOUR_WEEK_AWW = (1.0 + 40 / 130 + 90 / 130 + 90 / 130) / 4
+FOUR_WEEK_SHARE = (1.0 + 40 / 130 + 90 / 130 + 90 / 130) / 4
 FOUR_WEEK_PRODUCT = {
     cols.store_id: [10, 20, 10, 10, 20, 20],
     cols.product_id: [501] * 6,
@@ -24,7 +24,24 @@ FOUR_WEEK_PRODUCT = {
     ),
     cols.unit_spend: [20.0, 30.0, 20.0, 0.0, 30.0, 30.0],
 }
-WEEKLY_COLS = ["weeks_in_dist", "aww", "cww", "avg_weekly_pct_acv", "aww_cwd", "cww_cwd", "avg_weekly_cwd"]
+# Store ACV 101=5.98, 102=7.01, all Sauces, one week. Product 502's only line is a return, so no store sells it.
+UNSOLD_PRODUCT = {
+    cols.store_id: [101, 102, 102],
+    cols.product_id: [501, 501, 502],
+    CATEGORY_COL: ["Sauces"] * 3,
+    cols.transaction_date: pd.to_datetime(["2025-01-06"] * 3),
+    cols.unit_qty: [2, 4, -1],
+    cols.unit_spend: [5.98, 10.00, -2.99],
+}
+WEEKLY_COLS = [
+    "weeks_in_dist",
+    "avg_weekly_share_all_weeks",
+    "distribution_weeks",
+    "avg_weekly_pct_acv",
+    "avg_weekly_share_all_weeks_cwd",
+    "distribution_weeks_cwd",
+    "avg_weekly_cwd",
+]
 
 
 def _select(result: pd.DataFrame, group_cols: list[str], metric_cols: list[str]) -> pd.DataFrame:
@@ -148,13 +165,19 @@ class TestWeeksInDistribution:
         )
         result = WeeklyDistributionMetrics(df, group_col=cols.product_id).df
         expected = pd.DataFrame(
-            {cols.product_id: [501, 502], "weeks_in_dist": [1, 1], "aww": [5.98 / 10.49 / 2, 4.51 / 10.49 / 2]},
+            {
+                cols.product_id: [501, 502],
+                "weeks_in_dist": [1, 1],
+                "avg_weekly_share_all_weeks": [5.98 / 10.49 / 2, 4.51 / 10.49 / 2],
+            },
         )
-        assert_frame_equal(_select(result, [cols.product_id], ["weeks_in_dist", "aww"]), expected)
+        assert_frame_equal(
+            _select(result, [cols.product_id], ["weeks_in_dist", "avg_weekly_share_all_weeks"]), expected
+        )
 
 
-class TestWeightedWeeks:
-    """Additive and cumulative weighted weeks and the weekly-averaged % ACV and % CWD."""
+class TestWeeklyShares:
+    """Weekly % ACV and % CWD summed over the weeks, averaged over every week and over the weeks in distribution."""
 
     @pytest.mark.parametrize(
         ("frame", "expected"),
@@ -163,9 +186,9 @@ class TestWeightedWeeks:
                 FOUR_WEEK_PRODUCT,
                 {
                     cols.product_id: [501],
-                    "aww": [FOUR_WEEK_AWW],
-                    "cww": [FOUR_WEEK_AWW * 4],
-                    "avg_weekly_pct_acv": [FOUR_WEEK_AWW],
+                    "avg_weekly_share_all_weeks": [FOUR_WEEK_SHARE],
+                    "distribution_weeks": [FOUR_WEEK_SHARE * 4],
+                    "avg_weekly_pct_acv": [FOUR_WEEK_SHARE],
                 },
             ),
             (
@@ -175,7 +198,12 @@ class TestWeightedWeeks:
                     cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-06"]),
                     cols.unit_spend: [40.0, 60.0],
                 },
-                {cols.product_id: [501], "aww": [1.0], "cww": [1.0], "avg_weekly_pct_acv": [1.0]},
+                {
+                    cols.product_id: [501],
+                    "avg_weekly_share_all_weeks": [1.0],
+                    "distribution_weeks": [1.0],
+                    "avg_weekly_pct_acv": [1.0],
+                },
             ),
             # 501 sells in both stores in weeks 1 and 3; only 999 sells in week 2.
             (
@@ -189,8 +217,8 @@ class TestWeightedWeeks:
                 },
                 {
                     cols.product_id: [501, 999],
-                    "aww": [2 / 3, 1 / 3],
-                    "cww": [2.0, 1.0],
+                    "avg_weekly_share_all_weeks": [2 / 3, 1 / 3],
+                    "distribution_weeks": [2.0, 1.0],
                     "avg_weekly_pct_acv": [1.0, 1.0],
                 },
             ),
@@ -206,8 +234,8 @@ class TestWeightedWeeks:
                 },
                 {
                     cols.product_id: [501, 502],
-                    "aww": [2 * 980 / 1290 / 3, 310 / 1290],
-                    "cww": [2 * 980 / 1290, 3 * 310 / 1290],
+                    "avg_weekly_share_all_weeks": [2 * 980 / 1290 / 3, 310 / 1290],
+                    "distribution_weeks": [2 * 980 / 1290, 3 * 310 / 1290],
                     "avg_weekly_pct_acv": [980 / 1290, 310 / 1290],
                 },
             ),
@@ -221,8 +249,8 @@ class TestWeightedWeeks:
                 },
                 {
                     cols.product_id: [501],
-                    "aww": [(1.0 + 15.0 / 35.0 + 20.0 / 35.0) / 3],
-                    "cww": [1.0 + 15.0 / 35.0 + 20.0 / 35.0],
+                    "avg_weekly_share_all_weeks": [(1.0 + 15.0 / 35.0 + 20.0 / 35.0) / 3],
+                    "distribution_weeks": [1.0 + 15.0 / 35.0 + 20.0 / 35.0],
                     "avg_weekly_pct_acv": [(1.0 + 15.0 / 35.0 + 20.0 / 35.0) / 3],
                 },
             ),
@@ -236,10 +264,12 @@ class TestWeightedWeeks:
         ],
     )
     def test_acv(self, frame, expected):
-        """Summed weekly % ACV over every week in the input is ``aww``; over the weeks in distribution, the average."""
+        """The weekly % ACV summed, divided by every week in the period, and divided by the weeks in distribution."""
         result = WeeklyDistributionMetrics(pd.DataFrame(frame), group_col=cols.product_id).df
         assert_frame_equal(
-            _select(result, [cols.product_id], ["aww", "cww", "avg_weekly_pct_acv"]),
+            _select(
+                result, [cols.product_id], ["avg_weekly_share_all_weeks", "distribution_weeks", "avg_weekly_pct_acv"]
+            ),
             pd.DataFrame(expected),
         )
 
@@ -264,8 +294,45 @@ class TestWeightedWeeks:
             },
         )
         result = WeeklyDistributionMetrics(df, group_col=cols.product_id, period=period).df
-        expected = pd.DataFrame({cols.product_id: [501], "weeks_in_dist": [2], "aww": [2 / 3], "cww": [2.0]})
-        assert_frame_equal(_select(result, [cols.product_id], ["weeks_in_dist", "aww", "cww"]), expected)
+        expected = pd.DataFrame(
+            {
+                cols.product_id: [501],
+                "weeks_in_dist": [2],
+                "avg_weekly_share_all_weeks": [2 / 3],
+                "distribution_weeks": [2.0],
+            }
+        )
+        assert_frame_equal(
+            _select(result, [cols.product_id], ["weeks_in_dist", "avg_weekly_share_all_weeks", "distribution_weeks"]),
+            expected,
+        )
+
+    def test_explicit_store_acv_is_taken_once_per_store(self):
+        """Yearly ACV 101=0.3M over two rows, 102=0.7M over one: 501 sells in 101 in week 1 and in both in week 2."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 101, 102],
+                cols.product_id: [501, 501, 501],
+                "store_acv": [3e5, 3e5, 7e5],
+                cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-13", "2025-01-13"]),
+                cols.unit_spend: [10.0, 10.0, 30.0],
+            },
+        )
+        result = WeeklyDistributionMetrics(df, group_col=cols.product_id, store_acv_col="store_acv").df
+        expected = pd.DataFrame(
+            {
+                cols.product_id: [501],
+                "avg_weekly_share_all_weeks": [0.65],
+                "distribution_weeks": [1.3],
+                "avg_weekly_pct_acv": [0.65],
+            }
+        )
+        assert_frame_equal(
+            _select(
+                result, [cols.product_id], ["avg_weekly_share_all_weeks", "distribution_weeks", "avg_weekly_pct_acv"]
+            ),
+            expected,
+        )
 
     @pytest.mark.parametrize("spend_type", ["float64", "int64", "decimal(38, 2)"])
     def test_ratios_are_float_for_any_spend_type(self, spend_type):
@@ -276,9 +343,9 @@ class TestWeightedWeeks:
             {
                 cols.product_id: [501],
                 "weeks_in_dist": [4],
-                "aww": [FOUR_WEEK_AWW],
-                "cww": [FOUR_WEEK_AWW * 4],
-                "avg_weekly_pct_acv": [FOUR_WEEK_AWW],
+                "avg_weekly_share_all_weeks": [FOUR_WEEK_SHARE],
+                "distribution_weeks": [FOUR_WEEK_SHARE * 4],
+                "avg_weekly_pct_acv": [FOUR_WEEK_SHARE],
             },
         )
         assert_frame_equal(_select(result, [cols.product_id], list(expected.columns[1:])), expected)
@@ -295,7 +362,12 @@ class TestWeightedWeeks:
                     cols.unit_spend: [40.0, 60.0, 0.0],
                 },
                 # Store 10's week-2 line has no spend, so only week 1 is in distribution.
-                {cols.product_id: [501], "aww_cwd": [0.5], "cww_cwd": [1.0], "avg_weekly_cwd": [1.0]},
+                {
+                    cols.product_id: [501],
+                    "avg_weekly_share_all_weeks_cwd": [0.5],
+                    "distribution_weeks_cwd": [1.0],
+                    "avg_weekly_cwd": [1.0],
+                },
             ),
             (
                 {
@@ -307,8 +379,8 @@ class TestWeightedWeeks:
                 },
                 {
                     cols.product_id: [501, 999],
-                    "aww_cwd": [0.5, 0.5],
-                    "cww_cwd": [1.0, 1.0],
+                    "avg_weekly_share_all_weeks_cwd": [0.5, 0.5],
+                    "distribution_weeks_cwd": [1.0, 1.0],
                     "avg_weekly_cwd": [1.0, 1.0],
                 },
             ),
@@ -323,15 +395,65 @@ class TestWeightedWeeks:
             category_col=CATEGORY_COL,
         ).df
         assert_frame_equal(
-            _select(result, [cols.product_id], ["aww_cwd", "cww_cwd", "avg_weekly_cwd"]),
+            _select(
+                result,
+                [cols.product_id],
+                ["avg_weekly_share_all_weeks_cwd", "distribution_weeks_cwd", "avg_weekly_cwd"],
+            ),
             pd.DataFrame(expected),
         )
+
+
+class TestGeography:
+    """With ``geography_cols``, the store weight and category totals cover only the group's geography."""
+
+    @pytest.mark.parametrize(
+        ("geography_cols", "expected"),
+        [
+            (
+                "region",
+                {
+                    "region": ["North", "North", "South"],
+                    cols.product_id: [501, 502, 502],
+                    "avg_weekly_share_all_weeks": [0.5, 1.0, 1.0],
+                    "distribution_weeks": [0.5, 1.0, 1.0],
+                    "avg_weekly_pct_acv": [0.5, 1.0, 1.0],
+                    "avg_weekly_share_all_weeks_cwd": [0.5, 1.0, 1.0],
+                    "avg_weekly_cwd": [0.5, 1.0, 1.0],
+                },
+            ),
+            (
+                None,
+                {
+                    "region": ["North", "North", "South"],
+                    cols.product_id: [501, 502, 502],
+                    "avg_weekly_share_all_weeks": [0.1, 0.2, 0.8],
+                    "distribution_weeks": [0.1, 0.2, 0.8],
+                    "avg_weekly_pct_acv": [0.1, 0.2, 0.8],
+                    "avg_weekly_share_all_weeks_cwd": [0.1, 0.2, 0.8],
+                    "avg_weekly_cwd": [0.1, 0.2, 0.8],
+                },
+            ),
+        ],
+        ids=["within_region", "whole_input"],
+    )
+    def test_denominators_cover_the_geography(self, north_south_stores, geography_cols, expected):
+        """North stores 101 and 102 weigh 100 each and South store 201 800; 501 sells only in 101."""
+        df = north_south_stores.assign(**{CATEGORY_COL: "Sauces"})
+        result = WeeklyDistributionMetrics(
+            df,
+            group_col=["region", cols.product_id],
+            category_col=CATEGORY_COL,
+            geography_cols=geography_cols,
+        ).df
+        expected = pd.DataFrame(expected)
+        assert_frame_equal(_select(result, ["region", cols.product_id], list(expected.columns[2:])), expected)
 
 
 class TestNullsOverlapsAndZeroDenominators:
     """NULL stores and dates, groups overlapping the category or store column, and zero denominators.
 
-    A group whose only stores are NULL has a row, with NaN for the ACV columns.
+    A group whose only stores are NULL has a row, with zero ACV distribution and NaN for the ratios over it.
     """
 
     @pytest.mark.parametrize(
@@ -342,11 +464,11 @@ class TestNullsOverlapsAndZeroDenominators:
                 {
                     "brand_name": ["Heinz", "Kraft", None],
                     "weeks_in_dist": [2, 1, 2],
-                    "aww": [30 / 90, 21 / 90, 30 / 90],
-                    "cww": [1.0, 21 / 30, 1.0],
+                    "avg_weekly_share_all_weeks": [30 / 90, 21 / 90, 30 / 90],
+                    "distribution_weeks": [1.0, 21 / 30, 1.0],
                     "avg_weekly_pct_acv": [30 / 60, 21 / 30, 30 / 60],
-                    "aww_cwd": [1 / 3, 21 / 81, 24 / 90],
-                    "cww_cwd": [1.0, 21 / 27, 24 / 30],
+                    "avg_weekly_share_all_weeks_cwd": [1 / 3, 21 / 81, 24 / 90],
+                    "distribution_weeks_cwd": [1.0, 21 / 27, 24 / 30],
                     "avg_weekly_cwd": [27 / 54, 21 / 27, 24 / 60],
                 },
             ),
@@ -355,11 +477,11 @@ class TestNullsOverlapsAndZeroDenominators:
                 {
                     cols.product_id: [501, 502, 503, 504],
                     "weeks_in_dist": [2, 1, 0, 2],
-                    "aww": [30 / 90, 21 / 90, NAN, 30 / 90],
-                    "cww": [1.0, 21 / 30, NAN, 1.0],
+                    "avg_weekly_share_all_weeks": [30 / 90, 21 / 90, 0.0, 30 / 90],
+                    "distribution_weeks": [1.0, 21 / 30, 0.0, 1.0],
                     "avg_weekly_pct_acv": [30 / 60, 21 / 30, NAN, 30 / 60],
-                    "aww_cwd": [1 / 3, 21 / 81, NAN, 24 / 90],
-                    "cww_cwd": [1.0, 21 / 27, NAN, 24 / 30],
+                    "avg_weekly_share_all_weeks_cwd": [1 / 3, 21 / 81, NAN, 24 / 90],
+                    "distribution_weeks_cwd": [1.0, 21 / 27, NAN, 24 / 30],
                     "avg_weekly_cwd": [27 / 54, 21 / 27, NAN, 24 / 60],
                 },
             ),
@@ -368,11 +490,11 @@ class TestNullsOverlapsAndZeroDenominators:
                 {
                     CATEGORY_COL: ["Sauces", "Snacks"],
                     "weeks_in_dist": [3, 1],
-                    "aww": [51 / 90, 9 / 90],
-                    "cww": [51 / 30, 9 / 30],
+                    "avg_weekly_share_all_weeks": [51 / 90, 9 / 90],
+                    "distribution_weeks": [51 / 30, 9 / 30],
                     "avg_weekly_pct_acv": [51 / 90, 9 / 30],
-                    "aww_cwd": [48 / 81, 1 / 3],
-                    "cww_cwd": [48 / 27, 1.0],
+                    "avg_weekly_share_all_weeks_cwd": [48 / 81, 1 / 3],
+                    "distribution_weeks_cwd": [48 / 27, 1.0],
                     "avg_weekly_cwd": [48 / 81, 1.0],
                 },
             ),
@@ -382,11 +504,11 @@ class TestNullsOverlapsAndZeroDenominators:
                     "brand_name": ["Heinz", "Kraft", None, None],
                     CATEGORY_COL: ["Sauces", "Sauces", "Sauces", "Snacks"],
                     "weeks_in_dist": [2, 1, 1, 1],
-                    "aww": [30 / 90, 21 / 90, 21 / 90, 9 / 90],
-                    "cww": [1.0, 21 / 30, 21 / 30, 9 / 30],
+                    "avg_weekly_share_all_weeks": [30 / 90, 21 / 90, 21 / 90, 9 / 90],
+                    "distribution_weeks": [1.0, 21 / 30, 21 / 30, 9 / 30],
                     "avg_weekly_pct_acv": [30 / 60, 21 / 30, 21 / 30, 9 / 30],
-                    "aww_cwd": [1 / 3, 21 / 81, 21 / 81, 1 / 3],
-                    "cww_cwd": [1.0, 21 / 27, 21 / 27, 1.0],
+                    "avg_weekly_share_all_weeks_cwd": [1 / 3, 21 / 81, 21 / 81, 1 / 3],
+                    "distribution_weeks_cwd": [1.0, 21 / 27, 21 / 27, 1.0],
                     "avg_weekly_cwd": [27 / 54, 21 / 27, 21 / 27, 1.0],
                 },
             ),
@@ -395,11 +517,11 @@ class TestNullsOverlapsAndZeroDenominators:
                 {
                     cols.store_id: [10.0, 20.0, NAN],
                     "weeks_in_dist": [2, 1, 0],
-                    "aww": [42 / 90, 9 / 90, NAN],
-                    "cww": [42 / 30, 9 / 30, NAN],
+                    "avg_weekly_share_all_weeks": [42 / 90, 9 / 90, 0.0],
+                    "distribution_weeks": [42 / 30, 9 / 30, 0.0],
                     "avg_weekly_pct_acv": [42 / 60, 9 / 30, NAN],
-                    "aww_cwd": [42 / 81, 9 / 90, NAN],
-                    "cww_cwd": [42 / 27, 9 / 30, NAN],
+                    "avg_weekly_share_all_weeks_cwd": [42 / 81, 9 / 90, NAN],
+                    "distribution_weeks_cwd": [42 / 27, 9 / 30, NAN],
                     "avg_weekly_cwd": [42 / 54, 9 / 30, NAN],
                 },
             ),
@@ -412,6 +534,25 @@ class TestNullsOverlapsAndZeroDenominators:
         result = WeeklyDistributionMetrics(null_store_rows, group_col=group_col, category_col=CATEGORY_COL).df
         assert_frame_equal(_select(result, group_cols, WEEKLY_COLS), pd.DataFrame(expected))
 
+    def test_group_without_a_selling_store_has_zero_distribution(self):
+        """502 has rows but no selling store: its weekly shares are 0.0 and its average over no weeks is NaN."""
+        result = WeeklyDistributionMetrics(
+            pd.DataFrame(UNSOLD_PRODUCT), group_col=cols.product_id, category_col=CATEGORY_COL
+        ).df
+        expected = pd.DataFrame(
+            {
+                cols.product_id: [501, 502],
+                "weeks_in_dist": [1, 0],
+                "avg_weekly_share_all_weeks": [1.0, 0.0],
+                "distribution_weeks": [1.0, 0.0],
+                "avg_weekly_pct_acv": [1.0, NAN],
+                "avg_weekly_share_all_weeks_cwd": [1.0, 0.0],
+                "distribution_weeks_cwd": [1.0, 0.0],
+                "avg_weekly_cwd": [1.0, NAN],
+            },
+        )
+        assert_frame_equal(_select(result, [cols.product_id], WEEKLY_COLS), expected)
+
     def test_undated_rows_are_dropped(self):
         """An undated row adds to no week and no store weight: one dated sale in the only store is full distribution."""
         df = pd.DataFrame(
@@ -423,8 +564,12 @@ class TestNullsOverlapsAndZeroDenominators:
             },
         )
         result = WeeklyDistributionMetrics(df, group_col=cols.product_id).df
-        expected = pd.DataFrame({cols.product_id: [501], "aww": [1.0], "avg_weekly_pct_acv": [1.0]})
-        assert_frame_equal(_select(result, [cols.product_id], ["aww", "avg_weekly_pct_acv"]), expected)
+        expected = pd.DataFrame(
+            {cols.product_id: [501], "avg_weekly_share_all_weeks": [1.0], "avg_weekly_pct_acv": [1.0]}
+        )
+        assert_frame_equal(
+            _select(result, [cols.product_id], ["avg_weekly_share_all_weeks", "avg_weekly_pct_acv"]), expected
+        )
 
     def test_null_store_spend_leaves_every_weight(self):
         """Store 101 sells 501 for 100 and an unknown store 502 for 50, both Sauces: 501 is in full distribution."""
@@ -438,8 +583,17 @@ class TestNullsOverlapsAndZeroDenominators:
             },
         )
         result = WeeklyDistributionMetrics(df, group_col=cols.product_id, category_col=CATEGORY_COL).df
-        expected = pd.DataFrame({cols.product_id: [501, 502], "aww": [1.0, NAN], "aww_cwd": [1.0, NAN]})
-        assert_frame_equal(_select(result, [cols.product_id], ["aww", "aww_cwd"]), expected)
+        expected = pd.DataFrame(
+            {
+                cols.product_id: [501, 502],
+                "avg_weekly_share_all_weeks": [1.0, 0.0],
+                "avg_weekly_share_all_weeks_cwd": [1.0, NAN],
+            }
+        )
+        assert_frame_equal(
+            _select(result, [cols.product_id], ["avg_weekly_share_all_weeks", "avg_weekly_share_all_weeks_cwd"]),
+            expected,
+        )
 
     @pytest.mark.parametrize(
         ("dates", "unit_spend", "expected_brands", "expected_weeks"),
@@ -482,11 +636,11 @@ class TestNullsOverlapsAndZeroDenominators:
             {
                 "brand_name": ["Heinz", "Kraft", None],
                 "weeks_in_dist": [1, 1, 1],
-                "aww": [1.0, 21 / 30, 1.0],
-                "cww": [1.0, 21 / 30, 1.0],
+                "avg_weekly_share_all_weeks": [1.0, 21 / 30, 1.0],
+                "distribution_weeks": [1.0, 21 / 30, 1.0],
                 "avg_weekly_pct_acv": [1.0, 21 / 30, 1.0],
-                "aww_cwd": [1.0, 21 / 27, 24 / 30],
-                "cww_cwd": [1.0, 21 / 27, 24 / 30],
+                "avg_weekly_share_all_weeks_cwd": [1.0, 21 / 27, 24 / 30],
+                "distribution_weeks_cwd": [1.0, 21 / 27, 24 / 30],
                 "avg_weekly_cwd": [1.0, 21 / 27, 24 / 30],
             },
         )
@@ -501,7 +655,13 @@ class TestShape:
         [
             (
                 {"group_col": cols.product_id},
-                [cols.product_id, "weeks_in_dist", "aww", "cww", "avg_weekly_pct_acv"],
+                [
+                    cols.product_id,
+                    "weeks_in_dist",
+                    "avg_weekly_share_all_weeks",
+                    "distribution_weeks",
+                    "avg_weekly_pct_acv",
+                ],
             ),
             ({"group_col": cols.product_id, "category_col": CATEGORY_COL}, [cols.product_id, *WEEKLY_COLS]),
         ],
@@ -526,8 +686,8 @@ class TestShape:
             {
                 cols.product_id: pd.Series([], dtype="int64"),
                 "weeks_in_dist": pd.Series([], dtype="int64"),
-                "aww": pd.Series([], dtype="float64"),
-                "cww": pd.Series([], dtype="float64"),
+                "avg_weekly_share_all_weeks": pd.Series([], dtype="float64"),
+                "distribution_weeks": pd.Series([], dtype="float64"),
                 "avg_weekly_pct_acv": pd.Series([], dtype="float64"),
             },
         )
@@ -543,7 +703,14 @@ class TestShape:
             },
         )
         result = WeeklyDistributionMetrics(df).df
-        expected = pd.DataFrame({"weeks_in_dist": [0], "aww": [NAN], "cww": [NAN], "avg_weekly_pct_acv": [NAN]})
+        expected = pd.DataFrame(
+            {
+                "weeks_in_dist": [0],
+                "avg_weekly_share_all_weeks": [NAN],
+                "distribution_weeks": [NAN],
+                "avg_weekly_pct_acv": [NAN],
+            }
+        )
         assert_frame_equal(result, expected)
 
     @pytest.mark.parametrize("input_type", ["pandas", "ibis"])
@@ -551,8 +718,12 @@ class TestShape:
         """Pandas and ibis inputs give the same values."""
         df = ibis.memtable(four_week_product) if input_type == "ibis" else four_week_product
         result = WeeklyDistributionMetrics(df, group_col=cols.product_id).df
-        expected = pd.DataFrame({cols.product_id: [501], "weeks_in_dist": [4], "aww": [FOUR_WEEK_AWW]})
-        assert_frame_equal(_select(result, [cols.product_id], ["weeks_in_dist", "aww"]), expected)
+        expected = pd.DataFrame(
+            {cols.product_id: [501], "weeks_in_dist": [4], "avg_weekly_share_all_weeks": [FOUR_WEEK_SHARE]}
+        )
+        assert_frame_equal(
+            _select(result, [cols.product_id], ["weeks_in_dist", "avg_weekly_share_all_weeks"]), expected
+        )
 
     def test_reads_the_table_once(self, null_store_rows, count_table_reads):
         """Every optional argument supplied, the query still reads the transactions once."""
@@ -561,6 +732,8 @@ class TestShape:
             group_col=["brand_name", cols.product_id],
             category_col=CATEGORY_COL,
             period="W",
+            geography_cols="brand_name",
+            store_acv_col=cols.unit_spend,
         )
         assert count_table_reads(metric.table) == 1
 
@@ -578,6 +751,8 @@ class TestShape:
             group_col=["brand_name", cols.product_id],
             category_col=CATEGORY_COL,
             period="W",
+            geography_cols="brand_name",
+            store_acv_col=cols.unit_spend,
         )
         assert distribution_boolean_select_aliases(metric.table) == []
 
@@ -656,6 +831,27 @@ class TestValidation:
                 TypeError,
                 "period must be a string",
             ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    "region": ["North", "South"],
+                    cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-13"]),
+                    cols.unit_spend: [40.0, 60.0],
+                },
+                {"group_col": cols.store_id, "geography_cols": "region"},
+                ValueError,
+                "geography_cols column 'region' must also be in group_col",
+            ),
+            (
+                {
+                    cols.store_id: [10, 20],
+                    cols.transaction_date: pd.to_datetime(["2025-01-06", "2025-01-13"]),
+                    cols.unit_spend: [40.0, 60.0],
+                },
+                {"store_acv_col": [cols.unit_spend]},
+                TypeError,
+                "store_acv_col must be a single column name",
+            ),
         ],
         ids=[
             "missing_transaction_date",
@@ -665,6 +861,8 @@ class TestValidation:
             "category_col_list",
             "unknown_period",
             "period_none",
+            "geography_outside_group",
+            "store_acv_col_list",
         ],
     )
     def test_invalid_input_raises(self, frame, kwargs, error, match):

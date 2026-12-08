@@ -1,5 +1,5 @@
 ---
-description: "Python API for seasonal-baseline retail metrics: baseline, base, incremental and bump sales, promotional lift, and base sales by promotion condition."
+description: "Python API for baseline retail metrics: baseline, base, incremental and bump sales, promotional lift, and sales by promotion condition."
 ---
 
 # Baseline and Promotion Metrics
