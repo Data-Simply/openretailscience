@@ -10,6 +10,7 @@ import pytest
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_columns,
+    ensure_columns_within,
     ensure_data_has_columns,
     ensure_dataframe,
     ensure_date,
@@ -17,8 +18,10 @@ from openretailscience.core.validation import (
     ensure_ibis_table,
     ensure_integer,
     ensure_number,
+    ensure_numeric_column,
     ensure_period,
     ensure_positive,
+    ensure_single_column,
     ensure_tznaive_datetime,
     ensure_unit_interval,
     ensure_valid_extra_aggs,
@@ -85,6 +88,50 @@ class TestEnsureColumns:
         df = pd.DataFrame({"customer_id": [1]})
         with pytest.raises(ValueError, match="group_col must not be an empty list"):
             ensure_columns(df, [], "group_col")
+
+
+class TestEnsureSingleColumn:
+    """Tests for the ensure_single_column helper function."""
+
+    def test_accepts_an_existing_column(self):
+        """A string naming a column of the data passes."""
+        df = pd.DataFrame({"category_name": ["Dairy"], "unit_spend": [10.0]})
+        assert ensure_single_column(df, "category_name", "category_col") is None
+
+    def test_rejects_a_list_naming_the_param(self):
+        """A list is refused even with one element, since the parameter takes exactly one column."""
+        df = pd.DataFrame({"category_name": ["Dairy"]})
+        with pytest.raises(TypeError, match=r"category_col must be a single column name\. Got list"):
+            ensure_single_column(df, ["category_name"], "category_col")
+
+    def test_rejects_a_missing_column_naming_the_param(self):
+        """A column absent from the data is reported against the caller's parameter."""
+        df = pd.DataFrame({"unit_spend": [10.0]})
+        with pytest.raises(ValueError, match="store_acv_col references columns not present"):
+            ensure_single_column(df, "store_acv", "store_acv_col")
+
+
+class TestEnsureNumericColumn:
+    """Tests for the ensure_numeric_column helper function."""
+
+    def test_rejects_a_text_column_naming_the_param_and_type(self):
+        """A text column is reported against the caller's parameter with the type found."""
+        table = ibis.memtable(pd.DataFrame({"store_size": ["Large", "Small"]}))
+        with pytest.raises(TypeError, match=r"store_acv_col must be a numeric column\. Got string"):
+            ensure_numeric_column(table, "store_size", "store_acv_col")
+
+
+class TestEnsureColumnsWithin:
+    """Tests for the ensure_columns_within helper function."""
+
+    def test_accepts_columns_all_in_the_other_parameter(self):
+        """Columns that are all part of the other parameter pass."""
+        assert ensure_columns_within(["region"], ["region", "brand_name"], "geography_cols", "group_col") is None
+
+    def test_error_names_the_outside_column_and_both_params(self):
+        """The first column outside the other parameter is named with both parameter names."""
+        with pytest.raises(ValueError, match="geography_cols column 'region' must also be in group_col"):
+            ensure_columns_within(["store_id", "region"], ["store_id", "brand_name"], "geography_cols", "group_col")
 
 
 class TestEnsureDataHasColumns:

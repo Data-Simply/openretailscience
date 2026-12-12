@@ -20,6 +20,16 @@ TOML_NULL = "<NULL>"
 # Below every measured typo of a real key (lowest 0.83), above most non-standard column names.
 _SUGGESTION_CUTOFF = 0.8
 _LIST_OPTIONS = "openretailscience.options.list_options()"
+# Removed keys an old openretailscience.toml may still set. The fuzzy match would suggest the unit_spend and
+# unit_quantity options, which would map promoted sales onto total sales.
+_REMOVED_PROMO_OPTIONS = frozenset(
+    {
+        "column.promo_unit_spend",
+        "column.promo_unit_quantity",
+        "column.agg.promo_unit_spend",
+        "column.agg.promo_unit_quantity",
+    },
+)
 
 
 class Options:
@@ -38,8 +48,7 @@ class Options:
             "column.unit_price": "unit_price",
             "column.unit_spend": "unit_spend",
             "column.unit_cost": "unit_cost",
-            "column.promo_unit_spend": "promo_unit_spend",
-            "column.promo_unit_quantity": "promo_unit_quantity",
+            "column.unit_discount": "unit_discount",
             "column.store_id": "store_id",
             # Aggregation columns
             "column.agg.customer_id": "customers",
@@ -49,8 +58,6 @@ class Options:
             "column.agg.unit_price": "prices",
             "column.agg.unit_spend": "spend",
             "column.agg.unit_cost": "costs",
-            "column.agg.promo_unit_spend": "promo_spend",
-            "column.agg.promo_unit_quantity": "promo_units",
             "column.agg.store_id": "stores",
             # Calculated columns
             "column.calc.price_per_unit": "price_per_unit",
@@ -152,11 +159,10 @@ class Options:
                 "The name of the column containing the total cost of the products in the transaction. "
                 "ie, single unit cost * units"
             ),
-            "column.promo_unit_spend": (
-                "The name of the column containing the total spend on promotion of the products in the transaction. "
-                "ie, promotional unit price * units"
+            "column.unit_discount": (
+                "The name of the column containing the total discount applied to the line item, in the same "
+                "currency as unit_spend. 0 (or NULL) when the line was not on promotion."
             ),
-            "column.promo_unit_quantity": "The name of the column containing the number of units sold on promotion.",
             "column.store_id": "The name of the column containing store IDs of the transaction.",
             # Aggregation columns
             "column.agg.customer_id": "The name of the column containing the number of unique customers.",
@@ -168,12 +174,6 @@ class Options:
                 "The name of the column containing the total spend of the units in the transaction."
             ),
             "column.agg.unit_cost": "The name of the column containing the total unit cost of products.",
-            "column.agg.promo_unit_spend": (
-                "The name of the column containing the total promotional spend of the units in the transaction."
-            ),
-            "column.agg.promo_unit_quantity": (
-                "The name of the column containing the total number of units sold on promotion."
-            ),
             "column.agg.store_id": "The name of the column containing the number of unique stores.",
             # Calculated columns
             "column.calc.price_per_unit": "The name of the column containing the price per unit.",
@@ -292,6 +292,12 @@ class Options:
         if pat in self._options:
             return
         key = pat.lower()
+        if key in _REMOVED_PROMO_OPTIONS:
+            msg = (
+                f"Unknown option '{pat}'. The promotional spend and quantity options were removed. Promotion is "
+                "read from the discount on each line: map that column with 'column.unit_discount' and delete this key."
+            )
+            raise ValueError(msg)
         # A key typed under column. names a column, so a plot option is never what it meant (column.source).
         options = [k for k in self._options if k.startswith("column.")] if key.startswith("column.") else self._options
         close = difflib.get_close_matches(key, options, n=1, cutoff=_SUGGESTION_CUTOFF)
@@ -620,8 +626,6 @@ class AggColumns:
         self.unit_spend: str = get_option("column.agg.unit_spend")
         self.unit_qty: str = get_option("column.agg.unit_quantity")
         self.unit_cost: str = get_option("column.agg.unit_cost")
-        self.promo_unit_spend: str = get_option("column.agg.promo_unit_spend")
-        self.promo_unit_qty: str = get_option("column.agg.promo_unit_quantity")
 
         # Period variants
         self.customer_id_p1: str = ColumnHelper.join_options("column.agg.customer_id", "column.suffix.period_1")
@@ -634,22 +638,6 @@ class AggColumns:
         self.unit_qty_p2: str = ColumnHelper.join_options("column.agg.unit_quantity", "column.suffix.period_2")
         self.unit_cost_p1: str = ColumnHelper.join_options("column.agg.unit_cost", "column.suffix.period_1")
         self.unit_cost_p2: str = ColumnHelper.join_options("column.agg.unit_cost", "column.suffix.period_2")
-        self.promo_unit_spend_p1: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_spend",
-            "column.suffix.period_1",
-        )
-        self.promo_unit_spend_p2: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_spend",
-            "column.suffix.period_2",
-        )
-        self.promo_unit_qty_p1: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_quantity",
-            "column.suffix.period_1",
-        )
-        self.promo_unit_qty_p2: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_quantity",
-            "column.suffix.period_2",
-        )
 
         # Diff variants
         self.customer_id_diff: str = ColumnHelper.join_options("column.agg.customer_id", "column.suffix.difference")
@@ -660,14 +648,6 @@ class AggColumns:
         self.unit_spend_diff: str = ColumnHelper.join_options("column.agg.unit_spend", "column.suffix.difference")
         self.unit_qty_diff: str = ColumnHelper.join_options("column.agg.unit_quantity", "column.suffix.difference")
         self.unit_cost_diff: str = ColumnHelper.join_options("column.agg.unit_cost", "column.suffix.difference")
-        self.promo_unit_spend_diff: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_spend",
-            "column.suffix.difference",
-        )
-        self.promo_unit_qty_diff: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_quantity",
-            "column.suffix.difference",
-        )
 
         # Percent diff variants
         self.customer_id_pct_diff: str = ColumnHelper.join_options(
@@ -688,14 +668,6 @@ class AggColumns:
         )
         self.unit_cost_pct_diff: str = ColumnHelper.join_options(
             "column.agg.unit_cost",
-            "column.suffix.percent_difference",
-        )
-        self.promo_unit_spend_pct_diff: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_spend",
-            "column.suffix.percent_difference",
-        )
-        self.promo_unit_qty_pct_diff: str = ColumnHelper.join_options(
-            "column.agg.promo_unit_quantity",
             "column.suffix.percent_difference",
         )
 
@@ -885,8 +857,7 @@ class ColumnHelper:
         self.unit_spend = get_option("column.unit_spend")
         self.unit_qty = get_option("column.unit_quantity")
         self.unit_cost = get_option("column.unit_cost")
-        self.promo_unit_spend = get_option("column.promo_unit_spend")
-        self.promo_unit_qty = get_option("column.promo_unit_quantity")
+        self.unit_discount = get_option("column.unit_discount")
 
         # Nested column groups
         self.agg = AggColumns()

@@ -1,9 +1,11 @@
 ---
-description: "Python API for retail distribution metrics: ACV (all commodity volume) and the percentage of stores selling a product."
+description: "Python API for retail distribution metrics: store counts, ACV, % ACV, % CWD, total points of distribution and weeks in distribution."
 ---
 
 # Distribution Metrics
 
-::: openretailscience.experimental.metrics.distribution.acv
+::: openretailscience.experimental.metrics.store_distribution
 
-::: openretailscience.experimental.metrics.distribution.pct_of_stores
+::: openretailscience.experimental.metrics.item_distribution
+
+::: openretailscience.experimental.metrics.weekly_distribution

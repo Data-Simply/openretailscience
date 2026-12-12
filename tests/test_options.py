@@ -12,6 +12,10 @@ import toml
 import openretailscience.options as opt
 
 LIST_HINT = "See openretailscience.options.list_options()."
+REMOVED_PROMO_HINT = (
+    "The promotional spend and quantity options were removed. Promotion is read from the discount on each line: "
+    "map that column with 'column.unit_discount' and delete this key."
+)
 COLUMN_HINT = (
     "Options rename only the standard input and output columns (openretailscience.options.list_options()); "
     "if {name!r} isn't one, pass it to analyses as an argument instead, e.g. group_col={name!r}."
@@ -157,6 +161,14 @@ class TestOptions:
                 "Unknown option 'column.percent'. Did you mean 'column.suffix.percent'? " + LIST_HINT,
             ),
             (
+                "column.promo_unit_spend",
+                "Unknown option 'column.promo_unit_spend'. " + REMOVED_PROMO_HINT,
+            ),
+            (
+                "column.agg.promo_unit_quantity",
+                "Unknown option 'column.agg.promo_unit_quantity'. " + REMOVED_PROMO_HINT,
+            ),
+            (
                 "plot.colour.primary",
                 "Unknown option 'plot.colour.primary'. Did you mean 'plot.color.primary'? " + LIST_HINT,
             ),
@@ -217,6 +229,8 @@ class TestOptions:
             "suffix_group_typo",
             "missing_suffix_group",
             "missing_suffix_group_at_cutoff",
+            "removed_promo_column",
+            "removed_promo_output",
             "other_typo",
             "missing_plot_prefix",
             "missing_plot_prefix_color",
@@ -523,8 +537,7 @@ class TestOptions:
         assert options.get_option("column.unit_price") == "new_unit_price"
         assert options.get_option("column.unit_spend") == "new_unit_spend"
         assert options.get_option("column.unit_cost") == "new_unit_cost"
-        assert options.get_option("column.promo_unit_spend") == "new_promo_unit_spend"
-        assert options.get_option("column.promo_unit_quantity") == "new_promo_unit_quantity"
+        assert options.get_option("column.unit_discount") == "new_unit_discount"
         assert options.get_option("column.store_id") == "new_store_id"
 
         assert options.get_option("column.agg.customer_id") == "new_customers"
@@ -534,8 +547,6 @@ class TestOptions:
         assert options.get_option("column.agg.unit_price") == "new_prices"
         assert options.get_option("column.agg.unit_spend") == "new_spend"
         assert options.get_option("column.agg.unit_cost") == "new_costs"
-        assert options.get_option("column.agg.promo_unit_spend") == "new_promo_spend"
-        assert options.get_option("column.agg.promo_unit_quantity") == "new_promo_units"
         assert options.get_option("column.agg.store_id") == "new_stores"
 
         assert options.get_option("column.calc.price_per_unit") == "new_price_per_unit"

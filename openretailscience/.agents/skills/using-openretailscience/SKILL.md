@@ -8,7 +8,9 @@ description: >-
   index (over/under-representation against a baseline),
   cohort retention, product association / market-basket, revenue-tree KPI
   decomposition, customer decision hierarchy, composite rank, haversine,
-  customer-lifetime-value / Pareto-NBD / BTYD model-input prep), any of
+  customer-lifetime-value / Pareto-NBD / BTYD model-input prep, retail
+  metrics such as ACV, % ACV, CWD, TDP, weeks in distribution, base and
+  incremental sales), any of
   its plots (bar, line, area, scatter, histogram, waterfall, venn, heatmap,
   cohort, time, period-on-period, broken-timeline, callout-line, price,
   index) or trendlines,
@@ -27,8 +29,9 @@ filtering and aggregation are pushed into the engine.
 `analysis`, `segmentation` and `utils` export their classes and functions, so
 `from openretailscience.analysis import CrossShop` works as well as the full path
 `from openretailscience.analysis.cross_shop import CrossShop`. `plots` exports chart modules
-(`from openretailscience.plots import bar`). `experimental` exports nothing: use
-`from openretailscience.experimental.clv import CLVStats`.
+(`from openretailscience.plots import bar`). `experimental` exports nothing: import from the module, e.g.
+`from openretailscience.experimental.clv import CLVStats` or
+`from openretailscience.experimental.metrics.sales_metrics import SalesMetrics`.
 `help(openretailscience.analysis)` (or `segmentation`, `utils`, `plots`) maps questions to classes, functions or
 chart modules.
 
@@ -60,7 +63,8 @@ Read the relevant reference file for full constructor arguments, result shapes,
 and examples — do not guess signatures:
 
 - **`references/analysis.md`** — every analysis and segmentation class, the
-  `utils` labelling/date helpers, and the experimental metrics.
+  `utils` labelling/date helpers, and the six experimental retail metric classes (sales and price, baseline and
+  incremental sales, promotion decomposition, store, item and weekly distribution).
 - **`references/clv.md`** — `experimental.clv.CLVStats`, which prepares the
   per-customer BTYD summary (frequency / recency / T / monetary_value) for the
   pymc-marketing Pareto/NBD and Gamma-Gamma models.
@@ -95,6 +99,12 @@ Prefer reading the relevant script over assembling calls from signatures alone.
 | Substitutable-product dendrogram | `analysis.customer_decision_hierarchy.CustomerDecisionHierarchy` |
 | Per-customer purchase / recency / churn metrics | `analysis.customer` (Purchases/Days/Churn classes) |
 | BTYD summary (frequency/recency/T/monetary) for pymc-marketing CLV models | `experimental.clv.CLVStats` |
+| Sales, units, share of category, average/base price, markdown | `experimental.metrics.sales_metrics.SalesMetrics` |
+| Baseline / base / incremental / bump sales, promo lift | `experimental.metrics.baseline_metrics.BaselineMetrics` |
+| Sales, base and lift by promotion condition | `experimental.metrics.promo_decomposition.PromoDecomposition` |
+| % of stores, ACV, % ACV, % CWD, velocity | `experimental.metrics.store_distribution.StoreDistributionMetrics` |
+| TDP, items per store, items moved | `experimental.metrics.item_distribution.ItemDistributionMetrics` |
+| Weeks in distribution, distribution weeks | `experimental.metrics.weekly_distribution.WeeklyDistributionMetrics` |
 | Rank items by several weighted metrics | `analysis.composite_rank.CompositeRank` |
 | Great-circle customer-to-store distance | `analysis.haversine.haversine_distance` |
 

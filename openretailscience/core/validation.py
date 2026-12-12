@@ -157,6 +157,59 @@ def ensure_columns(
     return normalized
 
 
+def ensure_single_column(df: pd.DataFrame | ibis.Table, column: str, param_name: str) -> None:
+    """Validate a parameter that takes exactly one column name.
+
+    Args:
+        df (pd.DataFrame | ibis.Table): The data whose columns must contain the name.
+        column (str): The column name to validate.
+        param_name (str): The caller's parameter name to surface in error messages.
+
+    Raises:
+        TypeError: If ``column`` is not a string.
+        ValueError: If ``column`` is missing from ``df``.
+    """
+    if not isinstance(column, str):
+        msg = f"{param_name} must be a single column name. Got {type(column).__name__}."
+        raise TypeError(msg)
+    ensure_columns(df, column, param_name)
+
+
+def ensure_numeric_column(df: ibis.Table, column: str, param_name: str) -> None:
+    """Validate that a column named by a parameter holds numbers.
+
+    Args:
+        df (ibis.Table): The table holding the column.
+        column (str): The column name, already known to be in ``df``.
+        param_name (str): The caller's parameter name to surface in error messages.
+
+    Raises:
+        TypeError: If the column is not numeric.
+    """
+    col_type = df[column].type()
+    if not col_type.is_numeric():
+        msg = f"{param_name} must be a numeric column. Got {col_type}."
+        raise TypeError(msg)
+
+
+def ensure_columns_within(columns: list[str], within: list[str], param_name: str, within_name: str) -> None:
+    """Validate that every column of one parameter is also named by another.
+
+    Args:
+        columns (list[str]): The column names to validate.
+        within (list[str]): The column names they must be among.
+        param_name (str): The caller's parameter name for ``columns``.
+        within_name (str): The caller's parameter name for ``within``.
+
+    Raises:
+        ValueError: If a column of ``columns`` is not in ``within``.
+    """
+    outside = next((col for col in columns if col not in within), None)
+    if outside is not None:
+        msg = f"{param_name} column '{outside}' must also be in {within_name}. Got {within_name} {within}."
+        raise ValueError(msg)
+
+
 def ensure_data_has_columns(df: pd.DataFrame | ibis.Table, columns: list[str]) -> None:
     """Verify the input data contains every column the function requires.
 
