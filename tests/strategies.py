@@ -70,7 +70,8 @@ def transactions(
     Returns:
         pd.DataFrame: One row per line with ``transaction_date``, ``customer_id``, ``store_id``, ``product_id``,
             ``unit_spend``, ``unit_quantity``, ``unit_discount`` and the ``BRAND_COL``, ``CATEGORY_COL`` and
-            ``REGION_COL`` columns. ``store_id`` is a nullable ``Int64`` and ``unit_quantity`` a float when ``nulls``.
+            ``REGION_COL`` columns. When ``nulls``, ``store_id`` is a nullable ``Int64``, ``unit_quantity`` a float, and
+            a line with no store has no region.
     """
     cols = ColumnHelper()
     line = st.tuples(
@@ -108,7 +109,9 @@ def transactions(
     if not nulls:
         return df
     df[cols.store_id] = df[cols.store_id].astype("Int64")
+    df[cols.unit_qty] = df[cols.unit_qty].astype(float)
     for attribute in NULLABLE_COLUMNS:
         column = getattr(cols, attribute)
         df[column] = df[column].mask(lines["missing"] == attribute)
+    df[REGION_COL] = df[REGION_COL].mask(df[cols.store_id].isna())
     return df
