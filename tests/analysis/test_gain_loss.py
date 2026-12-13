@@ -5,12 +5,17 @@ from __future__ import annotations
 import datetime as dt
 
 import ibis
+import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from ibis.common.exceptions import IbisTypeError
 
-from openretailscience.analysis.gain_loss import GainLoss
+from openretailscience.analysis.gain_loss import COMPONENTS, VALID_AGG_FUNCS, VALUE_COLS, GainLoss
 from openretailscience.options import ColumnHelper, option_context
+from strategies import BRAND_COL, REGION_COL
+from strategies import transactions as transaction_lines
 
 cols = ColumnHelper()
 
@@ -28,19 +33,22 @@ SELECTION = {
     "comparison_value": COMPARISON,
 }
 
-COMPONENTS = [
-    "new",
-    "lost",
-    "increased_focus",
-    "decreased_focus",
-    "switch_from_comparison",
-    "switch_to_comparison",
-]
+GROUP_COLS = [None, cols.store_id, REGION_COL]
+# Each quarter's draw: enough lines that customers buy both brands in both quarters, so spend switches, and enough
+# customers that some buy in only one quarter, so new and lost come up too
+QUARTER = {"min_lines": 20, "max_customers": 12}
 
 
 def _transactions(rows: list[tuple[int, str, str, int, int]]) -> pd.DataFrame:
     """Build transactions from ``(customer_id, period, brand, store_id, unit_spend)`` rows."""
     return pd.DataFrame(rows, columns=[cols.customer_id, "period", "brand", cols.store_id, cols.unit_spend])
+
+
+def _two_quarters(q1: pd.DataFrame, q2: pd.DataFrame) -> pd.DataFrame:
+    """Label two drawn frames of transaction lines as Q1 and Q2, with the brand as the compare column."""
+    return pd.concat([q1.assign(period=P1), q2.assign(period=P2)], ignore_index=True).rename(
+        columns={BRAND_COL: "brand"}
+    )
 
 
 def _gain_loss(df: pd.DataFrame | ibis.Table, **kwargs: str | None) -> GainLoss:
@@ -138,6 +146,86 @@ class TestDecomposition:
         result = _customers(_gain_loss(df))[COMPONENTS]
 
         pd.testing.assert_frame_equal(result, pd.DataFrame([expected], columns=COMPONENTS))
+
+    @given(
+        q1=transaction_lines(**QUARTER, returns=True),
+        q2=transaction_lines(**QUARTER, returns=True),
+        group_col=st.sampled_from(GROUP_COLS),
+        agg_func=st.sampled_from(VALID_AGG_FUNCS),
+    )
+    def test_components_sum_to_focus_diff(
+        self, q1: pd.DataFrame, q2: pd.DataFrame, group_col: str | None, agg_func: str
+    ) -> None:
+        """Each customer's six components sum to their focus change, and new and lost are never both non-zero."""
+        customers = _gain_loss(_two_quarters(q1, q2), group_col=group_col, agg_func=agg_func).customer_table.execute()
+
+        for group in ("focus", "comparison", "total"):
+            np.testing.assert_allclose(
+                customers[f"{group}_diff"], customers[f"{group}_p2"] - customers[f"{group}_p1"], atol=1e-9
+            )
+        np.testing.assert_allclose(customers[COMPONENTS].sum(axis=1), customers["focus_diff"], atol=1e-9)
+        assert not ((customers["new"] != 0) & (customers["lost"] != 0)).any()
+
+    @given(
+        q1=transaction_lines(**QUARTER),
+        q2=transaction_lines(**QUARTER),
+        group_col=st.sampled_from(GROUP_COLS),
+    )
+    def test_switching_is_the_smaller_opposite_move(
+        self, q1: pd.DataFrame, q2: pd.DataFrame, group_col: str | None
+    ) -> None:
+        """A customer's switching is the smaller of their focus change and an opposite comparison change.
+
+        A customer new in Q2 or lost after Q1 switches nothing, and the rest of the focus change is increased or
+        decreased focus.
+        """
+        customers = _gain_loss(_two_quarters(q1, q2), group_col=group_col).customer_table.execute()
+
+        focus_diff, comparison_diff = customers["focus_diff"], customers["comparison_diff"]
+        new_or_lost = ((customers["focus_p1"] == 0) & (customers["comparison_p1"] == 0)) | (
+            (customers["focus_p2"] == 0) & (customers["comparison_p2"] == 0)
+        )
+        from_comparison = np.minimum(focus_diff, -comparison_diff).where((focus_diff > 0) & (comparison_diff < 0), 0)
+        to_comparison = np.maximum(focus_diff, -comparison_diff).where((focus_diff < 0) & (comparison_diff > 0), 0)
+        rest = (focus_diff - from_comparison - to_comparison).mask(new_or_lost, 0)
+        expected = pd.DataFrame(
+            {
+                "increased_focus": rest.clip(lower=0),
+                "decreased_focus": rest.clip(upper=0),
+                "switch_from_comparison": from_comparison.mask(new_or_lost, 0),
+                "switch_to_comparison": to_comparison.mask(new_or_lost, 0),
+            },
+        )
+        pd.testing.assert_frame_equal(customers[expected.columns], expected)
+
+    @given(
+        q1=transaction_lines(**QUARTER),
+        q2=transaction_lines(**QUARTER),
+        group_col=st.sampled_from(GROUP_COLS),
+    )
+    def test_swapping_periods_reverses_every_flow(
+        self, q1: pd.DataFrame, q2: pd.DataFrame, group_col: str | None
+    ) -> None:
+        """Comparing Q2 with Q1 turns new into lost, increased into decreased and switching from into switching to."""
+        df = _two_quarters(q1, q2)
+        keys = [cols.customer_id] if group_col is None else [group_col, cols.customer_id]
+
+        forward = _gain_loss(df, group_col=group_col).customer_table.execute().sort_values(keys, ignore_index=True)
+        swapped = (
+            _gain_loss(df, group_col=group_col, p1_value=P2, p2_value=P1)
+            .customer_table.execute()
+            .sort_values(keys, ignore_index=True)
+        )
+
+        reversed_flows = {
+            "new": "lost",
+            "lost": "new",
+            "increased_focus": "decreased_focus",
+            "decreased_focus": "increased_focus",
+            "switch_from_comparison": "switch_to_comparison",
+            "switch_to_comparison": "switch_from_comparison",
+        }
+        pd.testing.assert_frame_equal(swapped[COMPONENTS], -forward.rename(columns=reversed_flows)[COMPONENTS])
 
 
 class TestResults:
@@ -335,6 +423,33 @@ class TestResults:
             result = _gain_loss(transactions.rename(columns=renames)).customer_table.execute()
 
         pd.testing.assert_frame_equal(result.sort_values("loyalty_card_id").reset_index(drop=True), expected)
+
+    @given(
+        q1=transaction_lines(**QUARTER, returns=True),
+        q2=transaction_lines(**QUARTER, returns=True),
+        group_col=st.sampled_from([cols.store_id, REGION_COL]),
+    )
+    def test_period_values_add_up_across_groupings(self, q1: pd.DataFrame, q2: pd.DataFrame, group_col: str) -> None:
+        """Summed over customers, every period and diff value is the input's, grouped or not; components re-split.
+
+        Grouped, a customer who moves store is lost at one and new at the other, so only the value columns, not the
+        components, match the ungrouped totals.
+        """
+        df = _two_quarters(q1, q2)
+
+        ungrouped = _gain_loss(df).customer_table.execute()[VALUE_COLS].sum()
+        grouped = _gain_loss(df, group_col=group_col).customer_table.execute()[VALUE_COLS].sum()
+
+        spend = df[cols.unit_spend]
+        p1, p2 = (
+            [spend[(df["period"] == period) & (df["brand"] == brand)].sum() for brand in (FOCUS, COMPARISON)]
+            for period in (P1, P2)
+        )
+        p1, p2 = np.append(p1, sum(p1)), np.append(p2, sum(p2))
+        expected = pd.Series([*p1, *p2, *(p2 - p1)], index=VALUE_COLS)
+
+        pd.testing.assert_series_equal(ungrouped, expected)
+        pd.testing.assert_series_equal(grouped, ungrouped)
 
 
 class TestValidation:
