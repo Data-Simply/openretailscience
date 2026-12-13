@@ -25,6 +25,7 @@ MINIMUM_COLUMNS = {
     "min_confidence": ["confidence"],
     "min_uplift": ["uplift"],
 }
+FLOAT_LITERAL_DECIMALS = 12
 NO_MINIMUM = {
     "min_occurrences": 1,
     "min_cooccurrences": 1,
@@ -83,52 +84,6 @@ class TestProductAssociations:
         )
         # fmt: on
 
-    @pytest.fixture
-    def expected_results_pair_items_df(self) -> pd.DataFrame:
-        """Return the expected results for the pair items association analysis."""
-        # fmt: off
-        return pd.DataFrame(
-            {
-                "product_1": [
-                    ("bread", "butter"), ("bread", "butter"), ("bread", "butter"), ("bread", "eggs"), ("bread", "eggs"),
-                    ("bread", "eggs"), ("bread", "fruit"), ("bread", "fruit"), ("bread", "fruit"), ("bread", "milk"),
-                    ("bread", "milk"), ("bread", "milk"), ("butter", "eggs"), ("butter", "eggs"), ("butter", "eggs"),
-                    ("butter", "fruit"), ("butter", "fruit"), ("butter", "fruit"), ("butter", "milk"),
-                    ("butter", "milk"), ("butter", "milk"), ("eggs", "fruit"), ("eggs", "fruit"), ("eggs", "fruit"),
-                    ("eggs", "milk"), ("eggs", "milk"), ("eggs", "milk"), ("fruit", "milk"), ("fruit", "milk"),
-                    ("fruit", "milk"),
-                ],
-                "product_2": [
-                    "eggs", "fruit", "milk", "butter", "fruit", "milk", "butter", "eggs", "milk", "butter", "eggs",
-                    "fruit", "bread", "fruit", "milk", "bread", "eggs", "milk", "bread", "eggs", "fruit", "bread",
-                    "butter", "milk", "bread", "butter", "fruit", "bread", "butter", "eggs",
-                ],
-                "occurrences_1": [
-                    1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 2,
-                ],
-                "occurrences_2": [
-                    2, 3, 2, 2, 3, 2, 2, 2, 2, 2, 2, 3, 3, 3, 2, 3, 2, 2, 3, 2, 3, 3, 2, 2, 3, 2, 3, 3, 2, 2,
-                ],
-                "cooccurrences": [
-                    1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1,
-                ],
-                "support": [
-                    0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.4, 0.2, 0.2, 0.4, 0.2, 0.4, 0.2, 0.2, 0.4, 0.2, 0.2, 0.2,
-                    0.2, 0.2, 0.4, 0.2, 0.2, 0.2, 0.2, 0.4, 0.2, 0.2,
-                ],
-                "confidence": [
-                    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 1.0, 0.5, 0.5, 1.0, 0.5, 1.0, 0.5, 0.5, 1.0, 0.5, 1.0, 1.0,
-                    1.0, 0.5, 1.0, 0.5, 1.0, 1.0, 1.0, 1.0, 0.5, 0.5,
-                ],
-                "uplift": [
-                    2.5, 1.666667, 2.5, 2.5, 1.666667, 2.5, 1.25, 1.25, 2.5, 1.25, 1.25, 1.666667, 0.833333, 1.666667,
-                    1.25, 0.833333, 2.5, 1.25, 1.666667, 2.5, 1.666667, 0.833333, 2.5, 1.25, 1.666667, 2.5, 1.666667,
-                    1.666667, 1.25,1.25,
-                ],
-            },
-        )
-        # fmt: on
-
     def test_calc_association_all_single_items(self, transactions_df, expected_results_single_items_df):
         """Test calculating association rules for a single item versus another of item for all items."""
         associations_df = ProductAssociation(
@@ -176,8 +131,11 @@ class TestProductAssociations:
         all_rules = ProductAssociation(df=lines, value_col=cols.product_id).df
         product = st.integers(FIRST_PRODUCT, FIRST_PRODUCT + PRODUCTS - 1)
         target_item = data.draw(st.none() | product | st.lists(product, min_size=1, max_size=3))
-        # Drawn from the rules' own values, so some rule sits exactly at the minimum.
-        minimum = data.draw(st.sampled_from([NO_MINIMUM[param], *all_rules[MINIMUM_COLUMNS[param][0]].tolist()]))
+        # Drawn from the rules' own values, so a rule whose value ends within 12 decimals (0.2, 0.5, 1.0) sits exactly
+        # at the minimum. Rounded because DuckDB reads a 16-digit literal through a decimal and can land one ulp from
+        # the double it came from, while a 12-decimal literal converts exactly.
+        values = all_rules[MINIMUM_COLUMNS[param][0]].round(FLOAT_LITERAL_DECIMALS)
+        minimum = data.draw(st.sampled_from([NO_MINIMUM[param], *values.tolist()]))
         keep = pd.Series(True, index=all_rules.index)
         if target_item is not None:
             targets = target_item if isinstance(target_item, list) else [target_item]
@@ -316,21 +274,11 @@ class TestProductAssociations:
                 target_item=target_item,
             )
 
-    def test_with_custom_column_names(self, transactions_df):
-        """Test ProductAssociation with custom column names."""
-        custom_df = transactions_df.rename(
-            columns={
-                "transaction_id": "custom_customer_id",
-            },
-        )
+    def test_default_group_col_follows_customer_id_option(self, transactions_df, expected_results_single_items_df):
+        """With no group_col, baskets are the column the customer_id option names."""
+        custom_df = transactions_df.rename(columns={cols.transaction_id: "basket_id"})
 
-        with option_context("column.customer_id", "custom_customer_id"):
-            pa = ProductAssociation(
-                df=custom_df,
-                value_col="product",
-                group_col="custom_customer_id",
-            )
+        with option_context("column.customer_id", "basket_id"):
+            result = ProductAssociation(df=custom_df, value_col="product").df
 
-            result = pa.df
-            assert isinstance(result, pd.DataFrame)
-            assert not result.empty, "Should produce results with custom column names"
+        pd.testing.assert_frame_equal(result, expected_results_single_items_df)
