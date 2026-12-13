@@ -3,8 +3,26 @@
 import ibis
 import pandas as pd
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from openretailscience.analysis.composite_rank import CompositeRank
+from openretailscience.analysis.composite_rank import VALID_AGG_FUNCS, CompositeRank
+from openretailscience.core.validation import VALID_SORT_ORDERS
+from openretailscience.options import ColumnHelper
+from strategies import CATEGORY_COL, REGION_COL, transactions
+
+cols = ColumnHelper()
+
+LINE_COL = "line"
+METRIC_COLS = [cols.unit_spend, cols.unit_qty, cols.unit_discount]
+GROUP_COLS = [None, cols.store_id, [REGION_COL, CATEGORY_COL]]
+# Enough lines that most groups have several rows to rank.
+LINES = transactions(min_lines=10, nulls=True)
+RANK_COLS = st.lists(
+    st.tuples(st.sampled_from(METRIC_COLS), st.sampled_from(VALID_SORT_ORDERS)),
+    min_size=1,
+    unique_by=lambda spec: spec[0],
+)
 
 
 class TestCompositeRank:
@@ -82,8 +100,8 @@ class TestCompositeRank:
 
         pd.testing.assert_frame_equal(result, expected)
 
-    def test_ignore_ties(self):
-        """Test the behavior with the ignore_ties parameter."""
+    def test_tied_values_share_the_lowest_rank(self):
+        """Tied values share the best rank of their block, and the next value skips the ranks they fill."""
         df = pd.DataFrame(
             {
                 "product_id": [1, 2, 3, 4],
@@ -91,7 +109,6 @@ class TestCompositeRank:
             },
         )
 
-        # Without ignore_ties (should have ties)
         cr_with_ties = CompositeRank(df=df, rank_cols=[("spend", "desc")], agg_func="mean", ignore_ties=False)
 
         result_with_ties = cr_with_ties.df.sort_values("product_id").reset_index(drop=True)
@@ -107,21 +124,46 @@ class TestCompositeRank:
 
         pd.testing.assert_frame_equal(result_with_ties, expected_df)
 
-        # With ignore_ties (should have unique ranks)
-        cr_no_ties = CompositeRank(df=df, rank_cols=[("spend", "desc")], agg_func="mean", ignore_ties=True)
+    @given(
+        lines=LINES,
+        rank_cols=RANK_COLS,
+        agg_func=st.sampled_from(VALID_AGG_FUNCS),
+        group_col=st.sampled_from(GROUP_COLS),
+    )
+    def test_ranks_count_the_rows_ranked_ahead(self, lines, rank_cols, agg_func, group_col):
+        """A rank is 1 plus the rows ahead of it in its group, nulls last, and composite_rank aggregates the ranks."""
+        lines = lines.rename_axis(LINE_COL).reset_index()
+        rank_names = [f"{col}_rank" for col, _ in rank_cols]
+        expected = lines[[LINE_COL]].copy()
+        for col, sort_order in rank_cols:
+            values = lines[col] if group_col is None else lines.groupby(group_col, dropna=False)[col]
+            ascending = sort_order.startswith("asc")
+            expected[f"{col}_rank"] = values.rank(method="min", ascending=ascending, na_option="bottom").astype("int64")
+        expected["composite_rank"] = expected[rank_names].agg(agg_func, axis=1)
 
-        # Verify all ranks are unique and span the expected range
-        expected_unique_count = 4
-        assert len(cr_no_ties.df["spend_rank"].unique()) == expected_unique_count
-        assert set(cr_no_ties.df["spend_rank"]) == {1, 2, 3, 4}
+        result = CompositeRank(df=lines, rank_cols=rank_cols, agg_func=agg_func, group_col=group_col).df
 
-        # Verify ordering: products with higher spend should have lower (better) ranks
-        result = cr_no_ties.df
-        high_spend = 150
-        low_spend = 100
-        high_spend_ranks = result.loc[result["spend"] == high_spend, "spend_rank"]
-        low_spend_ranks = result.loc[result["spend"] == low_spend, "spend_rank"]
-        assert high_spend_ranks.max() < low_spend_ranks.min()
+        pd.testing.assert_frame_equal(
+            result[[LINE_COL, *rank_names, "composite_rank"]].sort_values(LINE_COL, ignore_index=True),
+            expected,
+        )
+
+    @given(lines=LINES, rank_cols=RANK_COLS, group_col=st.sampled_from(GROUP_COLS))
+    def test_ignore_ties_numbers_each_row_within_its_tied_block(self, lines, rank_cols, group_col):
+        """With ignore_ties, ranks are unique within a group, stay in their tied block, and composite_rank uses them."""
+        group_cols = [] if group_col is None else [group_col] if isinstance(group_col, str) else group_col
+        rank_names = [f"{col}_rank" for col, _ in rank_cols]
+
+        result = CompositeRank(df=lines, rank_cols=rank_cols, agg_func="mean", ignore_ties=True, group_col=group_col).df
+
+        for col, sort_order in rank_cols:
+            values = result[col] if group_col is None else result.groupby(group_col, dropna=False)[col]
+            ascending = sort_order.startswith("asc")
+            first = values.rank(method="min", ascending=ascending, na_option="bottom")
+            last = values.rank(method="max", ascending=ascending, na_option="bottom")
+            assert result[f"{col}_rank"].between(first, last).all()
+            assert not result.duplicated([*group_cols, f"{col}_rank"]).any()
+        pd.testing.assert_series_equal(result["composite_rank"], result[rank_names].mean(axis=1), check_names=False)
 
     @pytest.mark.parametrize(
         ("agg_func", "expected_composite_ranks"),
@@ -375,40 +417,6 @@ class TestCompositeRank:
             result,
             expected.sort_values("product_id").reset_index(drop=True),
         )
-
-    def test_group_with_ignore_ties(self):
-        """Test group-based ranking with ignore_ties=True produces unique ranks within each group."""
-        df = pd.DataFrame(
-            {
-                "product_id": [1, 2, 3, 4],
-                "category": ["Electronics", "Electronics", "Apparel", "Apparel"],
-                "sales": [100, 100, 50, 50],  # Ties within each group
-            },
-        )
-
-        ranker = CompositeRank(
-            df=df,
-            rank_cols=[("sales", "desc")],
-            agg_func="mean",
-            group_col="category",
-            ignore_ties=True,
-        )
-
-        result = ranker.df
-        expected_group_size = 2
-        expected_ranks = {1, 2}
-
-        # Verify ranks are unique within each group and in the expected range
-        for group_name in ["Electronics", "Apparel"]:
-            group_data = result.loc[result["category"] == group_name]
-            group_ranks = group_data["sales_rank"]
-            assert len(group_ranks.unique()) == expected_group_size
-            assert set(group_ranks) == expected_ranks
-
-            # composite_rank equals sales_rank when there's only one rank column with mean agg
-            group_composite = group_data["composite_rank"]
-            assert len(group_composite.unique()) == expected_group_size
-            assert set(group_composite) == {1.0, 2.0}
 
     @pytest.mark.parametrize(
         ("agg_func", "expected_composite_ranks"),
