@@ -6,15 +6,21 @@ import ibis
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import assume, given
+from hypothesis import strategies as st
 
-from openretailscience.analysis.index_analysis import IndexAnalysis
+from openretailscience.analysis.index_analysis import BASELINE_INDEX, VALID_AGG_FUNCS, IndexAnalysis
 from openretailscience.options import ColumnHelper
+from strategies import BRAND_COL as LINE_BRAND_COL
+from strategies import CATEGORY_COL, transactions
 
 cols = ColumnHelper()
 
 BRAND_COL = "brand"
 AGE_BAND_COL = "age_band"
 REGION_COL = "region"
+# Category splits Meadow Farm's products and holds no Hillside ones in Snacks, so a subgroup can have no subset rows.
+SUBGROUP_COLS = [None, CATEGORY_COL]
 
 
 @pytest.fixture
@@ -76,6 +82,62 @@ class TestIndexAnalysis:
         )
 
         result = _meadow_farm_index(prepare(brand_customers)).df
+
+        pd.testing.assert_frame_equal(result, expected)
+
+    @pytest.mark.parametrize("agg_func", VALID_AGG_FUNCS)
+    @given(
+        lines=transactions(min_lines=10, max_stores=8, nulls=True),
+        subgroup_col=st.sampled_from(SUBGROUP_COLS),
+        data=st.data(),
+    )
+    def test_df_matches_aggregating_each_store(self, lines, agg_func, subgroup_col, data):
+        """Each store's (or category and store's) values, shares and index follow from aggregating its rows.
+
+        Null stores and spends are skipped.
+        """
+        keys = [cols.store_id] if subgroup_col is None else [subgroup_col, cols.store_id]
+        known = lines.dropna(subset=keys)
+        # No strategy argument rules out a draw where every line lacks a store, leaving no subset to index.
+        assume(len(known) > 0)
+        brand = data.draw(st.sampled_from(sorted(known[LINE_BRAND_COL].unique())))
+        # pandas sums an all-null group to 0 where SQL gives null.
+        agg = {"func": agg_func} | ({"min_count": 1} if agg_func == "sum" else {})
+        baseline_value = known.groupby(keys)[cols.unit_spend].agg(**agg)
+        subset_value = (
+            known[known[LINE_BRAND_COL] == brand]
+            .groupby(keys)[cols.unit_spend]
+            .agg(**agg)
+            .reindex(baseline_value.index, fill_value=0)
+        )
+        if subgroup_col is None:
+            subset_total, baseline_total = subset_value.sum(), baseline_value.sum()
+        else:
+            subset_total = subset_value.groupby(level=subgroup_col).transform("sum")
+            baseline_total = baseline_value.groupby(level=subgroup_col).transform("sum")
+        subset_share = subset_value / subset_total
+        baseline_share = baseline_value / baseline_total
+        expected = pd.DataFrame(
+            {
+                "subset_value": subset_value,
+                "baseline_value": baseline_value,
+                "subset_share": subset_share,
+                "baseline_share": baseline_share,
+                "index": subset_share / baseline_share.replace(0, np.nan) * BASELINE_INDEX,
+            },
+        ).reset_index()
+        # The strategy's nullable store ids come back as int64 once null stores are left out.
+        expected[cols.store_id] = expected[cols.store_id].astype("int64")
+
+        result = IndexAnalysis(
+            lines,
+            value_col=cols.unit_spend,
+            group_col=cols.store_id,
+            index_col=LINE_BRAND_COL,
+            value_to_index=brand,
+            agg_func=agg_func,
+            subgroup_col=subgroup_col,
+        ).df
 
         pd.testing.assert_frame_equal(result, expected)
 
