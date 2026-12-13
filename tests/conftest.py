@@ -1,8 +1,12 @@
-"""Suite-wide test configuration: the Hypothesis profiles every property test runs under."""
+"""Suite-wide test configuration: matplotlib's default style and the Hypothesis profiles."""
 
 import os
 
+import matplotlib as mpl
 from hypothesis import settings
+
+# Ignore any machine-wide matplotlibrc, whose fonts and dpi change the label sizes the plot tests measure.
+mpl.rcdefaults()
 
 # Examples per property. A property usually runs a query per example, so the local count keeps the pre-commit run
 # short; CI can afford more.
