@@ -6,7 +6,7 @@ import ibis
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from openretailscience.analysis.index_analysis import BASELINE_INDEX, VALID_AGG_FUNCS, IndexAnalysis
@@ -98,6 +98,8 @@ class TestIndexAnalysis:
         """
         keys = [cols.store_id] if subgroup_col is None else [subgroup_col, cols.store_id]
         known = lines.dropna(subset=keys)
+        # No strategy argument rules out a draw where every line lacks a store, leaving no subset to index.
+        assume(len(known) > 0)
         brand = data.draw(st.sampled_from(sorted(known[LINE_BRAND_COL].unique())))
         # pandas sums an all-null group to 0 where SQL gives null.
         agg = {"func": agg_func} | ({"min_count": 1} if agg_func == "sum" else {})
