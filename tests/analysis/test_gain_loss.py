@@ -14,14 +14,13 @@ from ibis.common.exceptions import IbisTypeError
 
 from openretailscience.analysis.gain_loss import COMPONENTS, VALID_AGG_FUNCS, VALUE_COLS, GainLoss
 from openretailscience.options import ColumnHelper, option_context
-from strategies import BRAND_COL, REGION_COL
+from strategies import BRAND_COL, BRANDS, REGION_COL
 from strategies import transactions as transaction_lines
 
 cols = ColumnHelper()
 
-FOCUS = "Meadow Farm"
-COMPARISON = "Greenvale"
-OTHER_BRAND = "Hillside"
+# The brands the transactions strategy draws, so its frames hold both selected brands and an unselected one
+FOCUS, COMPARISON, OTHER_BRAND = BRANDS
 P1 = "2025Q1"
 P2 = "2025Q2"
 SELECTION = {
@@ -441,14 +440,16 @@ class TestResults:
         grouped = _gain_loss(df, group_col=group_col).customer_table.execute()[VALUE_COLS].sum()
 
         spend = df[cols.unit_spend]
-        p1, p2 = (
-            [spend[(df["period"] == period) & (df["brand"] == brand)].sum() for brand in (FOCUS, COMPARISON)]
-            for period in (P1, P2)
-        )
-        p1, p2 = np.append(p1, sum(p1)), np.append(p2, sum(p2))
-        expected = pd.Series([*p1, *p2, *(p2 - p1)], index=VALUE_COLS)
+        expected = {}
+        for suffix, period in (("p1", P1), ("p2", P2)):
+            in_period = df["period"] == period
+            expected[f"focus_{suffix}"] = spend[in_period & (df["brand"] == FOCUS)].sum()
+            expected[f"comparison_{suffix}"] = spend[in_period & (df["brand"] == COMPARISON)].sum()
+            expected[f"total_{suffix}"] = expected[f"focus_{suffix}"] + expected[f"comparison_{suffix}"]
+        for group in ("focus", "comparison", "total"):
+            expected[f"{group}_diff"] = expected[f"{group}_p2"] - expected[f"{group}_p1"]
 
-        pd.testing.assert_series_equal(ungrouped, expected)
+        pd.testing.assert_series_equal(ungrouped, pd.Series(expected)[VALUE_COLS])
         pd.testing.assert_series_equal(grouped, ungrouped)
 
 
