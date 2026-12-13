@@ -11,10 +11,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from matplotlib.axes import Axes
 
 from openretailscience.analysis.revenue_tree import RevenueTree, calc_tree_kpis
 from openretailscience.options import ColumnHelper, get_option, option_context
+from strategies import FIRST_CUSTOMER, REGION_COL, transactions
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,6 +39,32 @@ def _period_totals(
 def _ungrouped_periods(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Split a two-row ``[p1, p2]`` aggregate into one-row period frames that share the label 0."""
     return df.iloc[[0]].reset_index(drop=True), df.iloc[[1]].reset_index(drop=True)
+
+
+Q1, Q2 = "2025Q1", "2025Q2"
+# Customer 1's lines stand in for guest checkouts when the unknown-customer option is set
+UNKNOWN_CUSTOMER_VALUES = [None, FIRST_CUSTOMER]
+# Lines in the quarter drawn long: a store usually trades in both quarters with ratios that move, while the short
+# quarter can be one line, so a store trading in only one quarter still comes up
+LONG_QUARTER_LINES = 10
+GROUP_COLS = [None, ColumnHelper().store_id, [REGION_COL, ColumnHelper().store_id]]
+
+
+def _two_quarters(q1: pd.DataFrame, q2: pd.DataFrame, include_quantity: bool) -> pd.DataFrame:
+    """Label two drawn frames as consecutive quarters, with one transaction per customer, store and day.
+
+    Args:
+        q1 (pd.DataFrame): Lines drawn by ``transactions`` for the first quarter.
+        q2 (pd.DataFrame): Lines drawn by ``transactions`` for the second quarter.
+        include_quantity (bool): Whether to keep the unit quantity column.
+
+    Returns:
+        pd.DataFrame: Both quarters' lines with a ``period`` label and a transaction ID.
+    """
+    cols = ColumnHelper()
+    df = pd.concat([q1.assign(period=Q1), q2.assign(period=Q2)], ignore_index=True)
+    df[cols.transaction_id] = df.groupby(["period", cols.customer_id, cols.store_id, cols.transaction_date]).ngroup()
+    return df if include_quantity else df.drop(columns=cols.unit_qty)
 
 
 @pytest.fixture(autouse=True)
@@ -212,104 +241,173 @@ class TestRevenueTree:
                 expected_df[cols.agg.unit_qty] = [qty for _, _, qty in expected.values()]
             pd.testing.assert_frame_equal(result.sort_values(cols.store_id, ignore_index=True), expected_df)
 
-    @pytest.mark.parametrize("unknown_customer_value", [None, -1])
-    @pytest.mark.parametrize("include_quantity", [True, False])
-    @pytest.mark.parametrize(
-        ("store_ids", "row"),
-        [
-            # Ungrouped: the single row compares all of P1 with all of P2
-            (None, 0),
-            # Store 103, the last row, trades only in P1, so its P2 side is zero-filled
-            ([101, 101, 101, 102, 102, 102, 103], 2),
-        ],
+    @given(
+        long_quarter=transactions(min_lines=LONG_QUARTER_LINES),
+        short_quarter=transactions(),
+        # Q2 drawn long gives stores that opened in Q2, Q1 drawn long stores that closed after Q1
+        q2_long=st.booleans(),
+        include_quantity=st.booleans(),
+        group_col=st.sampled_from(GROUP_COLS),
+        unknown_customer_value=st.sampled_from(UNKNOWN_CUSTOMER_VALUES),
     )
     def test_contribs_sum_to_parent(
         self,
-        cols: ColumnHelper,
+        long_quarter: pd.DataFrame,
+        short_quarter: pd.DataFrame,
+        q2_long: bool,
         include_quantity: bool,
-        store_ids: list[int] | None,
-        row: int,
+        group_col: str | list[str] | None,
         unknown_customer_value: int | None,
     ) -> None:
-        """Sibling contributions sum to their parent's, and every ``_diff`` is p2 minus p1.
+        """Sibling contributions sum to their parent, and a store in only one quarter puts its change on its count.
 
-        With the unknown-customer option set, the identified and unknown sales sum to the total, and the unknown and
-        total transaction trees sum the same way. Store 103 has no unknown rows, so its unknown factors contribute 0.
+        This holds in the identified tree and, with the unknown-customer option set, in the unknown and total trees.
+        Every contribution is finite, and the top pair sums to the tree's spend diff.
         """
-        df = pd.DataFrame(
-            {
-                # -1 marks a guest checkout
-                cols.customer_id: [1, -1, 3, 4, -1, 6, 7],
-                cols.transaction_id: [1, 2, 3, 4, 5, 6, 7],
-                cols.unit_spend: [150.0, 75.5, 220.0, 310.0, 450.0, 120.0, 700.0],
-                "period": ["P1", "P2", "P1", "P2", "P1", "P2", "P1"],
-            },
-        )
-        if include_quantity:
-            df[cols.unit_qty] = [2, 1, 3, 4, 5, 2, 7]
-        group_col = None
-        if store_ids is not None:
-            df[cols.store_id] = store_ids
-            group_col = cols.store_id
+        cols = ColumnHelper()
+        q1, q2 = (short_quarter, long_quarter) if q2_long else (long_quarter, short_quarter)
+        df = _two_quarters(q1, q2, include_quantity)
 
         with option_context("data.unknown_customer_value", unknown_customer_value):
-            rt = RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2", group_col=group_col)
-        tree = rt.df.iloc[row]
+            tree = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col).df
 
-        assert math.isclose(
-            tree[cols.agg.customer_id_contrib] + tree[cols.calc.spend_per_cust_contrib],
-            tree[cols.agg.unit_spend_diff],
+        p1, p2, diff, contrib = (
+            get_option(f"column.suffix.{s}") for s in ("period_1", "period_2", "difference", "contribution")
         )
-        assert math.isclose(
-            tree[cols.calc.trans_per_cust_contrib] + tree[cols.calc.spend_per_trans_contrib],
-            tree[cols.calc.spend_per_cust_contrib],
-        )
-        metrics = [
-            cols.agg.unit_spend,
-            cols.agg.customer_id,
-            cols.agg.transaction_id,
-            cols.calc.spend_per_cust,
-            cols.calc.trans_per_cust,
-            cols.calc.spend_per_trans,
+        quantity_contribs = {cols.calc.units_per_trans_contrib, cols.calc.price_per_unit_contrib}
+        assert quantity_contribs & set(tree.columns) == (quantity_contribs if include_quantity else set())
+        # Per tree: its transactions column and its (contribution, sibling contribution, parent) levels, top first
+        identified = [
+            (cols.agg.customer_id_contrib, cols.calc.spend_per_cust_contrib, cols.agg.unit_spend_diff),
+            (cols.calc.trans_per_cust_contrib, cols.calc.spend_per_trans_contrib, cols.calc.spend_per_cust_contrib),
         ]
         if include_quantity:
-            assert math.isclose(
-                tree[cols.calc.units_per_trans_contrib] + tree[cols.calc.price_per_unit_contrib],
-                tree[cols.calc.spend_per_trans_contrib],
+            identified.append(
+                (cols.calc.units_per_trans_contrib, cols.calc.price_per_unit_contrib, cols.calc.spend_per_trans_contrib)
             )
-            metrics += [cols.agg.unit_qty, cols.calc.units_per_trans, cols.calc.price_per_unit]
-        else:
-            assert cols.calc.units_per_trans_contrib not in rt.df.columns
-            assert cols.calc.price_per_unit_contrib not in rt.df.columns
-
-        p1, p2, diff = (get_option(f"column.suffix.{s}") for s in ("period_1", "period_2", "difference"))
-        contrib = get_option("column.suffix.contribution")
+        trees = [(cols.agg.transaction_id, identified)]
         if unknown_customer_value is not None:
-            unknown, total = get_option("column.suffix.unknown_customer"), get_option("column.suffix.total")
-            assert math.isclose(
-                tree[cols.agg.unit_spend_diff] + tree[f"{cols.agg.unit_spend_unknown}_{diff}"],
-                tree[f"{cols.agg.unit_spend_total}_{diff}"],
-            )
-            for variant in (unknown, total):
-                spend, trans = f"{cols.agg.unit_spend}_{variant}", f"{cols.agg.transaction_id}_{variant}"
+            for variant in (get_option("column.suffix.unknown_customer"), get_option("column.suffix.total")):
+                trans = f"{cols.agg.transaction_id}_{variant}"
                 spend_per_trans = f"{cols.calc.spend_per_trans}_{variant}"
-                assert math.isclose(
-                    tree[f"{trans}_{contrib}"] + tree[f"{spend_per_trans}_{contrib}"],
-                    tree[f"{spend}_{diff}"],
-                )
-                metrics += [spend, trans, spend_per_trans]
+                levels = [
+                    (f"{trans}_{contrib}", f"{spend_per_trans}_{contrib}", f"{cols.agg.unit_spend}_{variant}_{diff}")
+                ]
                 if include_quantity:
                     units, price = f"{cols.calc.units_per_trans}_{variant}", f"{cols.calc.price_per_unit}_{variant}"
-                    assert math.isclose(
-                        tree[f"{units}_{contrib}"] + tree[f"{price}_{contrib}"],
-                        tree[f"{spend_per_trans}_{contrib}"],
+                    levels.append((f"{units}_{contrib}", f"{price}_{contrib}", f"{spend_per_trans}_{contrib}"))
+                trees.append((trans, levels))
+
+        for trans, levels in trees:
+            contribs = [col for child, sibling, _ in levels for col in (child, sibling)]
+            assert np.isfinite(tree[contribs]).all().all(), tree[contribs]
+            for child, sibling, parent in levels:
+                np.testing.assert_allclose(
+                    tree[child] + tree[sibling],
+                    tree[parent],
+                    rtol=1e-9,
+                    atol=1e-6,
+                    err_msg=f"{child} + {sibling} != {parent}",
+                )
+            # A group with no transactions in one period puts its whole spend change on the top count factor
+            single_period = (tree[f"{trans}_{p1}"] == 0) | (tree[f"{trans}_{p2}"] == 0)
+            below_top = tree.loc[single_period, contribs[1:]]
+            assert (below_top == 0).all().all(), below_top
+
+    @given(
+        q1=transactions(min_lines=LONG_QUARTER_LINES),
+        q2=transactions(),
+        group_col=st.sampled_from(GROUP_COLS),
+        unknown_customer_value=st.sampled_from(UNKNOWN_CUSTOMER_VALUES),
+    )
+    def test_period_totals_add_up_to_input(
+        self,
+        q1: pd.DataFrame,
+        q2: pd.DataFrame,
+        group_col: str | list[str] | None,
+        unknown_customer_value: int | None,
+    ) -> None:
+        """Each quarter's spend summed over groups is the input's, and identified plus unknown sales are the total."""
+        cols = ColumnHelper()
+        df = _two_quarters(q1, q2, include_quantity=True)
+
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            rt = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col)
+
+        unknown, total = get_option("column.suffix.unknown_customer"), get_option("column.suffix.total")
+        spend = cols.agg.unit_spend if unknown_customer_value is None else f"{cols.agg.unit_spend}_{total}"
+        for period, label in ((get_option("column.suffix.period_1"), Q1), (get_option("column.suffix.period_2"), Q2)):
+            assert math.isclose(
+                rt.df[f"{spend}_{period}"].sum(), df.loc[df["period"] == label, cols.unit_spend].sum(), rel_tol=1e-9
+            )
+            if unknown_customer_value is not None:
+                for measure in (cols.agg.unit_spend, cols.agg.unit_qty):
+                    np.testing.assert_allclose(
+                        rt.df[f"{measure}_{period}"] + rt.df[f"{measure}_{unknown}_{period}"],
+                        rt.df[f"{measure}_{total}_{period}"],
                     )
-                    metrics += [f"{cols.agg.unit_qty}_{variant}", units, price]
-        # assert_series_equal treats NaN == NaN, which store 103's undefined P2 ratios need
-        pd.testing.assert_series_equal(
-            pd.Series({metric: tree[f"{metric}_{diff}"] for metric in metrics}),
-            pd.Series({metric: tree[f"{metric}_{p2}"] - tree[f"{metric}_{p1}"] for metric in metrics}),
+
+    @given(
+        q1=transactions(),
+        # Q2 is the long quarter, so a store that opened in Q2 gives p1 = 0
+        q2=transactions(min_lines=LONG_QUARTER_LINES),
+        include_quantity=st.booleans(),
+        group_col=st.sampled_from(GROUP_COLS),
+        unknown_customer_value=st.sampled_from(UNKNOWN_CUSTOMER_VALUES),
+    )
+    def test_diffs_follow_period_values(
+        self,
+        q1: pd.DataFrame,
+        q2: pd.DataFrame,
+        include_quantity: bool,
+        group_col: str | list[str] | None,
+        unknown_customer_value: int | None,
+    ) -> None:
+        """Every ``_diff`` is p2 - p1, every ``_pct_diff`` is diff / p1 or NaN when p1 is 0, and nothing is inf."""
+        df = _two_quarters(q1, q2, include_quantity)
+
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            rt = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col)
+
+        p1, p2, diff, pct_diff = (
+            get_option(f"column.suffix.{s}") for s in ("period_1", "period_2", "difference", "percent_difference")
         )
+        for metric in [col.removesuffix(f"_{p1}") for col in rt.df.columns if col.endswith(f"_{p1}")]:
+            p1_values = rt.df[f"{metric}_{p1}"]
+            pd.testing.assert_series_equal(
+                rt.df[f"{metric}_{diff}"], rt.df[f"{metric}_{p2}"] - p1_values, check_names=False
+            )
+            pd.testing.assert_series_equal(
+                rt.df[f"{metric}_{pct_diff}"],
+                rt.df[f"{metric}_{diff}"] / p1_values.where(p1_values != 0),
+                check_names=False,
+            )
+        assert not np.isinf(rt.df.select_dtypes("number")).any().any()
+
+    @given(
+        q1=transactions(min_lines=LONG_QUARTER_LINES),
+        q2=transactions(),
+        include_quantity=st.booleans(),
+        group_col=st.sampled_from(GROUP_COLS),
+        unknown_customer_value=st.sampled_from(UNKNOWN_CUSTOMER_VALUES),
+    )
+    def test_swapping_periods_negates_contribs(
+        self,
+        q1: pd.DataFrame,
+        q2: pd.DataFrame,
+        include_quantity: bool,
+        group_col: str | list[str] | None,
+        unknown_customer_value: int | None,
+    ) -> None:
+        """The midpoint weights are symmetric, so comparing Q2 with Q1 reverses every contribution."""
+        df = _two_quarters(q1, q2, include_quantity)
+
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            forward = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col).df
+            swapped = RevenueTree(df=df, period_col="period", p1_value=Q2, p2_value=Q1, group_col=group_col).df
+
+        contrib_cols = [col for col in forward.columns if col.endswith(f"_{get_option('column.suffix.contribution')}")]
+        pd.testing.assert_frame_equal(swapped[contrib_cols], -forward[contrib_cols])
 
     @pytest.mark.parametrize("include_unknown", [False, True])
     @pytest.mark.parametrize("include_quantity", [True, False])
@@ -939,80 +1037,3 @@ class TestRevenueTree:
         # Test that out of bounds raises IndexError
         with pytest.raises(IndexError):
             rt.draw_tree(row_index=2)
-
-    @pytest.mark.parametrize("include_quantity", [True, False])
-    def test_pct_diff_returns_nan_when_p1_is_zero(self, cols: ColumnHelper, include_quantity: bool):
-        """Test that percentage difference produces NaN instead of inf when period 1 values are zero."""
-        df = pd.DataFrame(
-            {
-                cols.agg.customer_id: [0, 5],
-                cols.agg.transaction_id: [0, 5],
-                cols.agg.unit_spend: [0.0, 500.0],
-            },
-            index=["p1", "p2"],
-        )
-
-        if include_quantity:
-            df[cols.agg.unit_qty] = [0, 20]
-
-        result = calc_tree_kpis(*_ungrouped_periods(df))
-
-        # All percentage difference columns should be NaN (not inf) when p1 is zero
-        for pct_col in [
-            cols.agg.customer_id_pct_diff,
-            cols.agg.transaction_id_pct_diff,
-            cols.agg.unit_spend_pct_diff,
-            cols.calc.spend_per_cust_pct_diff,
-            cols.calc.spend_per_trans_pct_diff,
-            cols.calc.trans_per_cust_pct_diff,
-        ]:
-            val = result[pct_col].iloc[0]
-            assert math.isnan(val), f"{pct_col} should be NaN when p1 is zero, got {val}"
-
-        if include_quantity:
-            for pct_col in [
-                cols.agg.unit_qty_pct_diff,
-                cols.calc.units_per_trans_pct_diff,
-                cols.calc.price_per_unit_pct_diff,
-            ]:
-                val = result[pct_col].iloc[0]
-                assert math.isnan(val), f"{pct_col} should be NaN when p1 is zero, got {val}"
-
-    def test_no_inf_values_with_p2_only_group(self, cols: ColumnHelper):
-        """Test that a group with data only in P2 (new product) produces NaN, not inf."""
-        df = pd.DataFrame(
-            {
-                "group_id": [1, 1, 2],
-                cols.customer_id: [1, 2, 3],
-                cols.transaction_id: [1, 2, 3],
-                cols.unit_spend: [100.0, 200.0, 300.0],
-                cols.unit_qty: [5, 10, 15],
-                "period": ["P1", "P2", "P2"],
-            },
-        )
-
-        rt = RevenueTree(
-            df=df,
-            period_col="period",
-            p1_value="P1",
-            p2_value="P2",
-            group_col="group_id",
-        )
-
-        # Group 2 has no P1 data, so every pct_diff and P1 ratio built from them is undefined
-        group2_data = rt.df.set_index("group_id").loc[2]
-
-        expected_nan_cols = [
-            cols.agg.customer_id_pct_diff,
-            cols.agg.transaction_id_pct_diff,
-            cols.agg.unit_spend_pct_diff,
-            cols.calc.spend_per_cust_pct_diff,
-            cols.calc.spend_per_trans_pct_diff,
-            cols.calc.trans_per_cust_pct_diff,
-            cols.agg.unit_qty_pct_diff,
-            cols.calc.units_per_trans_pct_diff,
-            cols.calc.price_per_unit_pct_diff,
-        ]
-        for col_name in expected_nan_cols:
-            val = group2_data[col_name]
-            assert math.isnan(val), f"{col_name} should be NaN for P2-only group, got {val}"
