@@ -377,6 +377,24 @@ class TestBaselineMetricsEstimate:
         expected = pd.DataFrame({cols.product_id: [501, 502], "base_sales": [500.0, 230.0]})
         assert_frame_equal(_sorted(result[[cols.product_id, "base_sales"]], cols.product_id), expected)
 
+    @pytest.mark.parametrize(
+        ("milk_spend", "promo_week", "return_week"),
+        [([100.0, 0.0, 0.0, 100.0, 0.0, 300.0], 5, 0), ([300.0, 0.0, 100.0, 0.0, 0.0, 100.0], 0, 5)],
+        ids=["first_week_unknown", "last_week_unknown"],
+    )
+    def test_span_runs_between_the_known_weeks(self, baseline_weeks, milk_spend, promo_week, return_week):
+        """A butter return makes milk's first or last week unknown, so its span starts or ends at its next known week.
+
+        Milk's level is its one kept 100 over the 2 unpromoted weeks of that span, and its price cut takes 50.
+        """
+        sold = [week for week, spend in enumerate(milk_spend) if spend != 0.0]
+        milk = baseline_weeks(milk_spend, store_id=101, promo_weeks={promo_week}).iloc[sold]
+        butter_spend = [-200.0 if week == return_week else 50.0 for week in range(len(milk_spend))]
+        butter = baseline_weeks(butter_spend, store_id=101, product_id=502, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, butter], ignore_index=True), group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], "base_sales": [250.0, 50.0]})
+        assert_frame_equal(_sorted(result[[cols.product_id, "base_sales"]], cols.product_id), expected)
+
     def test_week_whose_unpromoted_sales_net_negative_has_no_index(self, baseline_weeks):
         """Butter's return outweighs every unpromoted sale in week 3, so that week's index is 1, not negative.
 

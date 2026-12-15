@@ -243,15 +243,15 @@ class BaselineMetrics:
     undiscounted price (``unit_discount / (unit_spend + unit_discount)``). Feature and display flags are not used.
     A promoted series-week takes ``level x index`` as its base; every other series-week keeps its actual sales.
 
-    The level is the series' unpromoted sales, each week deflated by its index, over its open weeks: the weeks from
-    its first series-week to its last in which the store's net sales in the category are above zero (net sales of
-    anything without ``category_col``; all stores together without ``store_id``), less the promoted ones. Such a
-    week with no row for the series counts as zero sales; any other week is left out. The index is a week's
-    unpromoted sales over the summed mean unpromoted sales of the series behind them, within the category, and 1
-    in a week where either is not above zero.
-    A series with no open week borrows the level pooled over the same product and category in every store; without
-    ``store_id`` there is nothing to pool and its base is NaN. A NaN base makes its group NaN in every column built
-    on base, never a partial sum.
+    A week is known when the store's net sales in the category are above zero (net sales of anything without
+    ``category_col``; all stores together without ``store_id``). The level is the series' unpromoted sales, each
+    week deflated by its index, over its open weeks: the known weeks from its first series-week in a known week to
+    its last, less the promoted ones. A known week with no row for the series counts as zero sales; a week that is
+    not known is left out, at the ends of the series as well as inside it. The index is a week's unpromoted sales
+    over the summed mean unpromoted sales of the series behind them, within the category, and 1 in a week where
+    either is not above zero. A series with no open week borrows the level pooled over the same product and
+    category in every store; without ``store_id`` there is nothing to pool and its base is NaN. A NaN base makes its
+    group NaN in every column built on base, never a partial sum.
 
     Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. With ``store_id``, rows with a NULL
     store count toward ``sales`` only: they are never promoted, their base and baseline are their actual sales, and
@@ -267,7 +267,7 @@ class BaselineMetrics:
       - ``base_sales``: actual sales of unpromoted series-weeks plus ``level x index`` of promoted ones.
       - ``incremental_sales``: ``sales - base_sales``.
       - ``baseline_sales``: expected sales without promotion, ``level x index`` in every series-week plus the level
-        in each week counted as zero sales; the base in a week that is left out.
+        in each week counted as zero sales; the base in a week that is not known.
       - ``normal_sales`` and ``bump_sales``: currently computed the same way as ``base_sales`` and
         ``incremental_sales``.
       - ``pct_baseline_sales_to_total_sales``, ``pct_incremental_sales_to_total_sales``: over the group's sales.

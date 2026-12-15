@@ -94,8 +94,8 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
       the sum of ``m_c`` of those series-weeks, or 1 when either is not above zero or the partition has no kept
       series-week that week.
     - ``level_c`` is the sum of c's kept spend deflated by the index, over c's open weeks: the known weeks from its
-      first series-week to its last, less its promoted ones. With no open week the ratio is pooled over the same
-      product and category in every store, and is NULL without a store column.
+      first series-week in a known week to its last, less its promoted ones. With no open week the ratio is pooled
+      over the same product and category in every store, and is NULL without a store column.
 
     Args:
         cells (ibis.Table): One row per cell with ``WEEK_COL``, ``SPEND``, ``flag_cols`` (1 or 0) and optionally
