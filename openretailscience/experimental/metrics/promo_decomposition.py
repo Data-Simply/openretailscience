@@ -66,9 +66,8 @@ class PromoDecomposition:
     A series-week with an active flag takes ``level x index`` as its base. Every other series-week's base is its
     actual sales, so ``"none"`` has no incremental sales. The level and index are those of ``BaselineMetrics`` with
     flagged weeks in place of price cuts, so weeks with no row count the same way and group columns never change the
-    estimate: a group column varying inside a series-week shares its base by spend,
-    equally when the spend is zero. A series-week with no base makes its condition NaN in every base column, never a
-    partial sum.
+    estimate: a group column varying inside a series-week shares its base by spend, equally when the spend is zero.
+    A series-week with no base makes its condition NaN in every base column, never a partial sum.
 
     Output columns, one row per group and ``promo_condition``:
 

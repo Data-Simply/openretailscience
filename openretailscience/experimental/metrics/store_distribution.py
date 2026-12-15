@@ -150,11 +150,10 @@ class StoreDistributionMetrics:
     A store sells a group when the group's net ``unit_quantity`` in that store is above zero, or its net spend when
     no quantity is recorded for the group there. Lines with no spend sell nothing. A store with only returns or
     zero-value lines for the group does not sell it, and adding ``unit_quantity`` can change every distribution
-    column. A store's weight is its
-    ``store_acv_col`` value; without one it is the store's spend across the whole input, so ``total_acv`` and
-    ``selling_store_weight`` depend on the length of the input. Store counts, ``total_acv`` and category totals cover
-    every store in the input, or with ``geography_cols`` every store in the group's geography, so filtering the
-    table first shrinks them. Shares are 0-1 proportions.
+    column. A store's weight is its ``store_acv_col`` value; without one it is the store's spend across the whole
+    input, so ``total_acv`` and ``selling_store_weight`` depend on the length of the input. Store counts,
+    ``total_acv`` and category totals cover every store in the input, or with ``geography_cols`` every store in the
+    group's geography, so filtering the table first shrinks them. Shares are 0-1 proportions.
 
     Output columns, with the inputs each needs beyond the required ``unit_spend`` and ``store_id``:
 
