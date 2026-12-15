@@ -205,8 +205,8 @@ takes an estimate built from two parts:
 - The store-item's **level** is its average weekly sales over its unpromoted weeks, from its first week to its
   last. A week with no row counts as zero sales when the store's sales in the category that week came to more
   than its returns (its sales of anything, without `category_col`; every store's, without `store_id`). Otherwise
-  the week is unknown and left out, so a store-item whose first or last week is unknown starts or ends at its
-  nearest known week.
+  the week is unknown and left out, and the span runs from the store-item's first sale in a known week to its
+  last.
 - The week's **index** is how the store-items that were not promoted that week sold against their own usual
   sales. An index of 1.1 means the week ran 10% above usual, so season, weather, holidays and trend all
   enter through it. It is computed within the category when you pass `category_col`, and over the whole input
