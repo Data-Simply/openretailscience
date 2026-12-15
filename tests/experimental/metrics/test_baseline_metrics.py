@@ -388,6 +388,28 @@ class TestBaselineMetricsEstimate:
         expected = pd.DataFrame({cols.product_id: [501, 502], "base_sales": [300.0 + 100.0 / 1.2, 100.0]})
         assert_frame_equal(_sorted(result[[cols.product_id, "base_sales"]], cols.product_id), expected)
 
+    def test_week_whose_unpromoted_sales_cancel_to_a_float_residue_has_no_index(self, baseline_weeks):
+        """Butter's week 3 lines sum to 5.6e-17, not zero, so that week's index is 1, not 1e-18.
+
+        Milk's other weeks have an index of 150 / (100 + 250 / 6), so its price cut in week 3 takes 100 over that.
+        """
+        milk = baseline_weeks([100.0, 100.0, 100.0, 150.0, 100.0, 100.0], store_id=101, promo_weeks={3})
+        butter = baseline_weeks([50.0] * 6, store_id=101, product_id=502, promo_weeks=set())
+        cancelling = butter.iloc[[3] * 3].assign(**{cols.unit_spend: [0.1, 0.2, -0.3]})
+        df = pd.concat([milk, butter.drop(index=3), cancelling], ignore_index=True)
+        result = BaselineMetrics(df, group_col=cols.product_id).df
+        milk_base = _sorted(result, cols.product_id)["base_sales"].iloc[0]
+        assert milk_base == pytest.approx(500.0 + (100.0 + 250.0 / 6) / 1.5)
+
+    def test_price_cut_in_a_week_of_net_returns_takes_the_level_in_the_baseline(self, baseline_weeks):
+        """Butter's 400 return makes week 4 unknown, yet milk's price cut there (300) still takes its level of 100."""
+        milk = baseline_weeks([100.0] * 4 + [300.0] + [100.0] * 5, store_id=101, promo_weeks={4})
+        butter = baseline_weeks([50.0] * 4 + [-400.0] + [50.0] * 5, store_id=101, product_id=502, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, butter], ignore_index=True), group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501], "base_sales": [1000.0], "baseline_sales": [1000.0]})
+        milk_result = _sorted(result, cols.product_id).iloc[[0]][[cols.product_id, "base_sales", "baseline_sales"]]
+        assert_frame_equal(milk_result, expected)
+
     @pytest.mark.parametrize(
         ("group_col", "expected"),
         [

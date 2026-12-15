@@ -94,8 +94,8 @@ classes' per-store and per-point ratios, and nothing else: no store count, store
 estimate includes them, and the baseline per-million columns leave them out entirely. Rows with a NULL
 `transaction_date` are left out of every class that works by week. A NULL `unit_discount` means no discount. A line
 with a NULL `unit_spend` adds no sales, units or selling store. A line with a NULL `unit_quantity` adds its spend
-and no units, which raises `avg_price`, and leaves base volume unknown for its store, item and week. A figure that
-cannot be estimated is NaN, never 0.
+and no units, which raises `avg_price` and `weighted_avg_base_price`, and leaves base volume unknown for its store,
+item and week. A figure that cannot be estimated is NaN, never 0.
 
 **Weeks.** A week is the calendar week your database truncates a date to, so its first day follows the database's
 setting (Monday on DuckDB). The same data can fall into slightly different weeks on another engine.

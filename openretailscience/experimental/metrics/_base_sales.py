@@ -107,7 +107,7 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
     Returns:
         ibis.Table: ``cells`` with each of ``flag_cols`` taken over its series-week, plus ``PROMOTED`` (1 or 0,
             never 1 on a row with no store), ``EXPECTED`` (``level x index`` plus the series' known weeks with no
-            row spread over its series-weeks; actual sales in a week that is not known), ``BASE`` (actual sales, or
+            row spread over its series-weeks; ``BASE`` in a week that is not known), ``BASE`` (actual sales, or
             ``level x index`` on a promoted series-week) and, with ``UNITS``, ``BASE_UNITS`` (actual units, or the
             unit level x index capped at the series-week's units on a promoted series-week). A series-week's
             estimates are shared among its cells by spend (units for ``BASE_UNITS``), equally when its cells cancel
@@ -176,9 +176,10 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
     kept = cells[_KEPT] == 1
     partition_week = [*category_cols, WEEK_COL]
     kept_mean = cells[_MEAN].sum(where=kept & (cells[_FIRST_CELL] == 1)).over(group_by=partition_week)
-    index = cells[SPEND].sum(where=kept).over(group_by=partition_week) / kept_mean.nullif(0)
+    kept_spend = cells[SPEND].sum(where=kept).over(group_by=partition_week)
+    index = kept_spend / kept_mean.nullif(0)
     # Kept sales that net to nothing or to a return say nothing about the week, and a NULL ratio is no kept sales.
-    cells = cells.mutate(**{_INDEX: (index > 0).ifelse(index, 1)})
+    cells = cells.mutate(**{_INDEX: ((kept_spend > MIN_NET_SOLD) & (index > 0)).ifelse(index, 1)})
 
     pool = [*category_cols, get_option("column.product_id")] if store_col in series else []
     levels = {_LEVEL: _level(cells, cells[SPEND], cells[_OPEN_WEEKS], series, pool)}
@@ -195,10 +196,8 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
     spend_share = _share(cells[SPEND], cells[_SERIES_WEEK_SPEND], cells[_SERIES_WEEK_GROSS_SPEND], n_cells)
     gaps_per_series_week = (cells[_KNOWN_WEEKS] - cells[_SERIES_WEEKS]) / cells[_SERIES_WEEKS]
     expected = cells[_LEVEL] * (cells[_INDEX] + gaps_per_series_week) * spend_share
-    outputs = {
-        EXPECTED: in_known_series.ifelse(expected, cells[SPEND]),
-        BASE: promoted.ifelse(cells[_LEVEL] * cells[_INDEX] * spend_share, cells[SPEND]),
-    }
+    base = promoted.ifelse(cells[_LEVEL] * cells[_INDEX] * spend_share, cells[SPEND])
+    outputs = {EXPECTED: in_known_series.ifelse(expected, base), BASE: base}
     if has_units:
         units, series_week_units = cells[UNITS], cells[_SERIES_WEEK_UNITS]
         estimated_units = cells[_UNIT_LEVEL] * cells[_INDEX]
