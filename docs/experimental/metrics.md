@@ -197,47 +197,44 @@ do not depend on how you group: the total equals the sum over brands, stores, it
 `unit_discount` and `product_id`, and `store_id` is used when the data has it. `avg_weekly_base_volume` also needs
 `unit_quantity`, and the per-MM-ACV columns need `store_id`.
 
-A store-item-week is **promoted** when any of its lines is a [price cut](#how-the-classes-count). That week is
-held out of the estimate, and so is the same store-item's following week, because shoppers who stocked up buy less
-then. Every other store-item-week keeps its actual sales as its base. A held-out one takes an estimate built from
-two parts:
+A store-item-week is **promoted** when any of its lines is a [price cut](#how-the-classes-count). Every other
+store-item-week keeps its actual sales as its base, so only promoted weeks have incremental sales. A promoted one
+takes an estimate built from two parts:
 
-- The store-item's **level** is its average weekly sales over the weeks that were not held out, from its first
-  week to its last. A week with no row counts as zero sales when the store's sales in the category that week
-  came to more than its returns (its sales of anything, without `category_col`; every store's, without
-  `store_id`). Otherwise the week is unknown and left out. The week after a promoted one is held out whether or
-  not the store-item has a row in it.
-- The week's **index** is how the store-items that were not held out that week sold against their own usual
+- The store-item's **level** is its average weekly sales over its unpromoted weeks, from its first week to its
+  last. A week with no row counts as zero sales when the store's sales in the category that week came to more
+  than its returns (its sales of anything, without `category_col`; every store's, without `store_id`). Otherwise
+  the week is unknown and left out.
+- The week's **index** is how the store-items that were not promoted that week sold against their own usual
   sales. An index of 1.1 means the week ran 10% above usual, so season, weather, holidays and trend all
   enter through it. It is computed within the category when you pass `category_col`, and over the whole input
   otherwise. In a week when those sales net to zero or below, the index is 1.
 
 $$
-\text{Index}_w = \frac{\sum_{i \,\text{not held out in}\, w} \text{Sales}_{i,w}}
-{\sum_{i \,\text{not held out in}\, w} \text{Usual Sales}_i}
+\text{Index}_w = \frac{\sum_{i \,\text{not promoted in}\, w} \text{Sales}_{i,w}}
+{\sum_{i \,\text{not promoted in}\, w} \text{Usual Sales}_i}
 $$
 
 $$
 \text{Base}_{i,w} =
 \begin{cases}
-\text{Sales}_{i,w} & \text{if not held out} \\
-\text{Level}_i \times \text{Index}_w & \text{if held out}
+\text{Sales}_{i,w} & \text{if not promoted} \\
+\text{Level}_i \times \text{Index}_w & \text{if promoted}
 \end{cases}
 $$
 
 **Base sales** (`base_sales`) is what the group would have sold without promotion, the sum of the base over its
 store-item-weeks. **Incremental sales** (`incremental_sales`) is actual minus base. It is lift above the estimate
-rather than a measured causal effect, and a held-out store-item-week that sold below its estimate adds a negative
-amount. The week after a promotion is held out too, so its gap to the estimate counts as incremental although
-nothing was promoted in it. When a group column varies within a store-item-week (a customer segment, say), each
-group takes a share of that week's base in proportion to its spend.
+rather than a measured causal effect, and a promoted store-item-week that sold below its estimate adds a negative
+amount. When a group column varies within a store-item-week (a customer segment, say), each group takes a share of
+that week's base in proportion to its spend.
 
 $$
 \text{Incremental Sales} = \text{Sales} - \text{Base Sales}
 $$
 
 **Baseline sales** (`baseline_sales`) is expected sales with no promotion at all: level times index in every week
-the store-item has a row, held out or not, plus the level alone for each week counted as zero sales, which has no
+the store-item has a row, promoted or not, plus the level alone for each week counted as zero sales, which has no
 row to take that week's index from. **Normal sales** (`normal_sales`) is currently computed the
 same way as base sales, and **bump sales** (`bump_sales`) the same way as incremental sales. Their fuller
 definitions count only price reductions and main feature ads as promotion, and this class sees price cuts only.
@@ -295,9 +292,9 @@ $$
 $$
 
 **Average weekly base volume** (`avg_weekly_base_volume`) is base units per week. Base units are actual units on
-store-item-weeks that were not held out and the unit level times the index on held-out ones, never more than the
-units actually sold. The unit level averages the weeks whose units are known. Base units are divided by the weeks
-from the input's first week to its last.
+unpromoted store-item-weeks and the unit level times the index on promoted ones, never more than the units actually
+sold. The unit level averages the weeks whose units are known. Base units are divided by the weeks from the input's
+first week to its last.
 
 Example:
 
@@ -328,23 +325,24 @@ result = metrics.df.sort_values("brand_name")[[
 print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
 
-A store-item held out in every week of its span has no level of its own, so it takes the level of the same product
+A store-item promoted in every week of its span has no level of its own, so it takes the level of the same product
 across all stores. When no store has one, or the data has no `store_id`, its base is NaN, and so is every
 base-derived column of its group, since a partial sum would understate the base.
 
 !!! warning "What the estimate does not capture"
     - The index needs many store-items outside promotion each week to be steady. On a small input, or in a week
       when nearly the whole category is promoted, one item's unusual week moves the base of every other item. In
-      a week where every store-item is held out the index is 1.
+      a week where every store-item is promoted the index is 1.
     - The index compares store-items in the weeks they sold. When a seasonal peak shows as slow items selling in
       more weeks, not as more sales per week, the index misses it and promoted bases in the peak come out low.
     - The level is an average over the store-item's whole span. For an item whose sales are rising or falling,
-      the base lags behind: too low late in a rise, too high late in a decline. The week after a promotion then
-      shows that lag as incremental sales.
+      the base lags behind: too low late in a rise, too high late in a decline.
+    - The dip that can follow a promotion, when shoppers who stocked up buy less, is not measured. Those weeks
+      keep their actual sales as base, and they pull the level down a little.
     - A promotion that takes sales from the items around it lowers the index, and with it the promoted item's
       base.
-    - A store-item that sells only when promoted, with a week in between that was not held out and in which the
-      store sold the rest of the category, has a level of zero, so all of its sales are incremental.
+    - A store-item that sells only when promoted, with an unpromoted week in between in which the store sold the
+      rest of the category, has a level of zero, so all of its sales are incremental.
     - On very large data, include `store_id` or pass `category_col`. With neither, the query orders every item's
       weeks in a single sort, which a distributed warehouse cannot spread across workers.
     - Feature and display activity is not an input. A store-item-week promoted that way without a price cut counts
@@ -363,10 +361,9 @@ joined with `_` in `promo_flag_cols` order (`feature_display` when both are set,
 are therefore mutually exclusive, and a broader one is a sum of rows: any feature activity is `feature` plus
 `feature_display`. If you pass a price-cut flag, build it with the [5% rule](#how-the-classes-count).
 
-Base sales are estimated as in [Baseline Metrics](#baseline-metrics), with flagged store-item-weeks held out in
-place of price cuts, so the two classes can give different base totals for the same data. The week after a flagged
-week is held out too and keeps its own condition, usually `none`, so the dip from shoppers who stocked up shows as
-negative incremental sales under `none`.
+Base sales are estimated as in [Baseline Metrics](#baseline-metrics), with flagged store-item-weeks in place of
+price cuts, so the two classes can give different base totals for the same data. Unflagged weeks keep their actual
+sales as base, so `none` has no incremental sales.
 
 **Sales** (`sales`) is the spend of the store-item-weeks in the condition. **Base decomposed sales**
 (`base_decomposed_sales`) is their base, and **incremental decomposed sales** (`incremental_decomposed_sales`) is
@@ -379,9 +376,8 @@ $$
 **Share of decomposed base** (`share_of_decomposed_base`) is each condition's base as a 0-1 proportion of the
 group's base across all conditions, so the conditions sum to 1. `pct_base_decomposed_sales_to_total_sales` divides
 by the group's actual sales instead. `pct_incremental_decomposed_sales` is each condition's incremental sales as a
-proportion of the group's incremental sales across all conditions. The dip after a promotion sits under `none` as
-negative incremental sales, so when the group's total is near zero or negative these proportions become very large
-or change sign.
+proportion of the group's incremental sales across all conditions. When that total is near zero or negative these
+proportions become very large or change sign.
 
 $$
 \text{Share of Decomposed Base}_c = \frac{\text{Base Decomposed Sales}_c}{\sum_c \text{Base Decomposed Sales}_c}
@@ -414,8 +410,6 @@ result = decomposition.df.sort_values("promo_condition")[[
 ]]
 print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
-
-The `none` row's incremental sales are the three weeks that followed a promotion, measured against their estimate.
 
 !!! warning "Flag names containing `_`"
     Conditions are labelled by joining flag names with `_`, so flag names that themselves contain `_` can give two

@@ -257,13 +257,13 @@ class TestBaselineMetricsEstimate:
     @pytest.mark.parametrize(
         ("group_col", "expected"),
         [
-            # m_A = 100, m_B = (9 x 200 + 260) / 10 = 206. Index 300 / 306 in the other weeks, and 260 / 206 and
-            # 200 / 206 in weeks 5 and 6, where B is the only kept cell. Level_A = 8 x 100 x 306 / 300 / 8 = 102, so
-            # A's held-out weeks 5 (150) and 6 (100) take 102 x 260 / 206 and 102 x 200 / 206; B is never promoted.
-            (None, pd.DataFrame({"incremental_sales": [250.0 - 102.0 * 460.0 / 206.0]})),
+            # m_A = 100, m_B = (9 x 200 + 260) / 10 = 206. Index 300 / 306 in the other weeks and 260 / 206 in week
+            # 5, where B is the only kept cell. Level_A = 9 x 100 x 306 / 300 / 9 = 102, so A's promoted week 5 (150)
+            # takes 102 x 260 / 206; B is never promoted.
+            (None, pd.DataFrame({"incremental_sales": [150.0 - 102.0 * 260.0 / 206.0]})),
             (
                 cols.product_id,
-                pd.DataFrame({cols.product_id: [501, 502], "incremental_sales": [250.0 - 102.0 * 460.0 / 206.0, 0.0]}),
+                pd.DataFrame({cols.product_id: [501, 502], "incremental_sales": [150.0 - 102.0 * 260.0 / 206.0, 0.0]}),
             ),
         ],
         ids=["ungrouped", "by_item"],
@@ -309,7 +309,7 @@ class TestBaselineMetricsEstimate:
 
     @pytest.mark.parametrize(
         ("butter_category", "milk_base"),
-        [("Bakery", 2000.0), ("Dairy", 1800.0 + 2 * 1800.0 / 38)],
+        [("Bakery", 2000.0), ("Dairy", 1900.0 + 1900.0 / 39)],
         ids=["store_sold_nothing_else_in_the_category", "category_kept_selling"],
     )
     def test_week_without_a_row_is_zero_only_when_the_store_sold_the_category(
@@ -318,7 +318,7 @@ class TestBaselineMetricsEstimate:
         """Milk sells 100 a week with no row in weeks 10 to 29 and a price cut in week 35; butter sells every week.
 
         The 20 gap weeks are unknown unless butter sold in milk's category, when they are open at zero sales: the
-        level is 1,800 over 18 open weeks or over 38, and weeks 35 and 36 take it.
+        level is 1,900 over 19 open weeks or over 39, and week 35 takes it.
         """
         milk = baseline_weeks(
             [300.0 if week == GAP_PROMO_WEEK else 100.0 for week in range(GAP_SERIES_WEEKS)],
@@ -346,13 +346,16 @@ class TestBaselineMetricsEstimate:
         assert result["sales"].tolist() == [500.0, 2100.0]
         assert result["baseline_sales"].tolist() == pytest.approx([500.0, 1800.0])
 
-    @pytest.mark.parametrize("promo_weeks", [[4, 5], [4, 6]], ids=["consecutive", "week_between"])
-    @pytest.mark.parametrize("store_sells_butter", [False, True], ids=["nothing_else_sold", "butter_sold_weekly"])
-    def test_store_item_sold_only_on_promotion(self, baseline_weeks, promo_weeks, store_sells_butter):
+    @pytest.mark.parametrize(
+        ("promo_weeks", "store_sells_butter", "milk_base"),
+        [([4, 5], False, 1200.0), ([4, 5], True, 1200.0), ([4, 6], False, 1200.0), ([4, 6], True, 1000.0)],
+        ids=["consecutive", "consecutive_butter_sold", "week_between", "week_between_butter_sold"],
+    )
+    def test_store_item_sold_only_on_promotion(self, baseline_weeks, promo_weeks, store_sells_butter, milk_base):
         """Store 102 sells milk only in two promoted weeks, so its level is pooled over milk's stores: 1,000 / 10.
 
-        Week 5, between weeks 4 and 6, is never an open week at zero: it is unknown when store 102 sold nothing
-        else, and it follows a price cut when the store sold butter.
+        Week 5, between weeks 4 and 6, is unknown when store 102 sold nothing else. When the store sold butter it is
+        an open week at zero sales, so the store's own level is 0.
         """
         regular = baseline_weeks([100.0] * TEN_WEEKS, store_id=101, promo_weeks=set())
         promo_only = baseline_weeks([300.0] * TEN_WEEKS, store_id=102, promo_weeks=set(promo_weeks)).iloc[promo_weeks]
@@ -361,22 +364,7 @@ class TestBaselineMetricsEstimate:
             frames.append(baseline_weeks([50.0] * TEN_WEEKS, store_id=102, product_id=502, promo_weeks=set()))
         result = BaselineMetrics(pd.concat(frames, ignore_index=True), group_col=cols.product_id).df
         milk = _sorted(result, cols.product_id).iloc[[0]][["base_sales", "incremental_sales"]]
-        assert_frame_equal(milk, pd.DataFrame({"base_sales": [1200.0], "incremental_sales": [400.0]}))
-
-    def test_week_after_a_price_cut_is_held_out_without_a_row(self, baseline_weeks):
-        """Milk sells 100 a week, 300 on a price cut in week 2 and nothing in week 3, while butter sells every week.
-
-        Week 3 follows the price cut, so it is not an open week at zero: the level is 400 over 4 open weeks.
-        """
-        milk = baseline_weeks([100.0, 100.0, 300.0, 0.0, 100.0, 100.0], store_id=101, promo_weeks={2}).drop(index=3)
-        butter = baseline_weeks([50.0] * 6, store_id=101, product_id=502, promo_weeks=set())
-        result = BaselineMetrics(pd.concat([milk, butter], ignore_index=True), group_col=cols.product_id).df
-        expected = pd.DataFrame(
-            {cols.product_id: [501, 502], "base_sales": [500.0, 300.0], "incremental_sales": [200.0, 0.0]}
-        )
-        assert_frame_equal(
-            _sorted(result[[cols.product_id, "base_sales", "incremental_sales"]], cols.product_id), expected
-        )
+        assert_frame_equal(milk, pd.DataFrame({"base_sales": [milk_base], "incremental_sales": [1600.0 - milk_base]}))
 
     def test_week_of_only_returns_in_the_store_is_unknown(self, baseline_weeks):
         """Milk has no row in week 2, when the store's only line is a butter return, so that week is not a zero.
@@ -425,16 +413,16 @@ class TestBaselineMetricsEstimate:
     @pytest.mark.parametrize(
         ("group_col", "expected"),
         [
-            (None, pd.DataFrame({"incremental_sales": [500.0 - 2 * 2600.0 / 18]})),
-            (YEAR, pd.DataFrame({YEAR: [2025, 2026], "incremental_sales": [0.0, 500.0 - 2 * 2600.0 / 18]})),
+            (None, pd.DataFrame({"incremental_sales": [300.0 - 2800.0 / 19]})),
+            (YEAR, pd.DataFrame({YEAR: [2025, 2026], "incremental_sales": [0.0, 300.0 - 2800.0 / 19]})),
         ],
         ids=["ungrouped", "by_year"],
     )
     def test_group_column_changing_inside_a_series_does_not_split_it(self, baseline_weeks, group_col, expected):
         """The year changes at the week 10 price cut, but the store-item stays one series.
 
-        Weeks 0 to 9 sell 100 and weeks 12 to 19 sell 200, so the level is their mean, 2,600 / 18; weeks 10 (300)
-        and 11 (200) take it.
+        Weeks 0 to 9 sell 100 and weeks 11 to 19 sell 200, so the level is their mean, 2,800 / 19; week 10 (300)
+        takes it.
         """
         df = baseline_weeks([100.0] * 10 + [300.0] + [200.0] * 9, store_id=101, promo_weeks={10}).assign(
             **{YEAR: [2025] * 10 + [2026] * 10}
@@ -443,24 +431,12 @@ class TestBaselineMetricsEstimate:
         keys = [] if group_col is None else [group_col]
         assert_frame_equal(_sorted(result[[*keys, "incremental_sales"]], keys or "incremental_sales"), expected)
 
-    def test_week_after_a_price_cut_takes_the_level(self, baseline_weeks):
-        """Week 2 follows the price cut, so it takes the level of 100 though it sold 70.
-
-        The promoted measures read week 1 alone: (200 - 100) / 100 and (200 - 100) / 200.
-        """
+    def test_only_the_promoted_week_has_incremental_sales(self, baseline_weeks):
+        """Week 2 follows the price cut and sells 70: it keeps its sales as base and counts toward the level of 90."""
         df = baseline_weeks([100.0, 200.0, 70.0, 100.0], promo_weeks={1})
-        result = BaselineMetrics(df).df[
-            ["base_sales", "incremental_sales", "pct_increase_in_sales", "pct_promoted_sales_incremental"]
-        ]
-        expected = pd.DataFrame(
-            {
-                "base_sales": [400.0],
-                "incremental_sales": [70.0],
-                "pct_increase_in_sales": [1.0],
-                "pct_promoted_sales_incremental": [0.5],
-            }
-        )
-        assert_frame_equal(result, expected)
+        result = BaselineMetrics(df, group_col=cols.transaction_date).df
+        expected = pd.DataFrame({"base_sales": [100.0, 90.0, 70.0, 100.0], "incremental_sales": [0.0, 110.0, 0.0, 0.0]})
+        assert_frame_equal(_sorted(result, cols.transaction_date)[["base_sales", "incremental_sales"]], expected)
 
     @pytest.mark.parametrize(
         ("lines", "expected"),
@@ -484,10 +460,7 @@ class TestBaselineMetricsEstimate:
         ids=["by_spend", "zero_spend", "spend_cancelling_to_a_float_residue"],
     )
     def test_store_item_week_split_by_a_group_shares_its_estimate(self, baseline_weeks, lines, expected):
-        """Week 6 has a price-cut line in two segments: one store-item-week, its estimate shared between them.
-
-        Week 7 follows the cut and takes the level at full: 100 and 10 units.
-        """
+        """Week 6 has a price-cut line in two segments: one store-item-week, its estimate shared between them."""
         result = BaselineMetrics(_split_week(baseline_weeks, lines), group_col=SEGMENT).df
         expected = pd.DataFrame({SEGMENT: ["Loyalty", "Walk-in"]} | expected)
         expected["avg_weekly_base_volume"] /= FLAT_WEEKS
@@ -695,10 +668,9 @@ class TestBaselineMetricsDenominators:
         [
             # Dairy's index is 1 in every week (butter is flat), so milk's promoted base is its level of 100.
             (CATEGORY, 50.0),
-            # Across both categories bread's spike enters: index 360 / 306 in week 5, 300 / 306 in week 6 (held out
-            # after the cut) and 400 / 406 elsewhere, so milk's level is 100 x 406 / 400 = 101.5 and weeks 5 (150)
-            # and 6 (100) take 101.5 x 360 / 306 and 101.5 x 300 / 306.
-            (None, 250.0 - 101.5 * 660.0 / 306.0),
+            # Across both categories bread's spike enters: index 360 / 306 in week 5 and 400 / 406 elsewhere, so
+            # milk's level is 100 x 406 / 400 = 101.5 and its promoted week 5 (150) takes 101.5 x 360 / 306.
+            (None, 150.0 - 101.5 * 360.0 / 306.0),
         ],
         ids=["within_category", "whole_input"],
     )

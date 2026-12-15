@@ -14,7 +14,6 @@ import ibis
 from ibis import _
 
 from openretailscience.experimental.metrics._distribution import MIN_NET_SOLD, SPEND, WEEK_COL, unique
-from openretailscience.experimental.metrics.base import periods_between
 from openretailscience.options import get_option
 
 if TYPE_CHECKING:
@@ -24,7 +23,6 @@ WEEK_UNIT = "week"
 # Cells that cancel sum to a float residue, not zero: 0.1 + 0.2 - 0.3 is 5.6e-17.
 NET_ZERO_TOLERANCE = 1e-9
 PROMOTED = "__orsm_promoted__"
-EXCLUDED = "__orsm_excluded__"
 BASE = "__orsm_base__"
 EXPECTED = "__orsm_expected__"
 # A cell's units, NULL when any of its lines has no quantity. Not the net quantity that decides whether a store sells.
@@ -40,10 +38,6 @@ _SERIES_WEEK_CELLS = "__orsm_series_week_cells__"
 _FIRST_CELL = "__orsm_first_cell__"
 _KNOWN = "__orsm_known__"
 _KNOWN_RANK = "__orsm_known_rank__"
-_NEXT_SERIES_WEEK = "__orsm_next_series_week__"
-_LATER_KNOWN_WEEK = "__orsm_later_known_week__"
-_NEXT_KNOWN_WEEK = "__orsm_next_known_week__"
-_LAST_PROMOTED_WEEK = "__orsm_last_promoted_week__"
 _KEPT = "__orsm_kept__"
 _MEAN = "__orsm_mean__"
 _FIRST_WEEK = "__orsm_first_week__"
@@ -93,17 +87,15 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
 
     A week is known for a store when its sales in the category that week, net of returns, are above zero (all
     stores together without a store column). A series-week is promoted when a cell of it has a ``flag_cols`` flag
-    on, excluded from the estimate when promoted or when its series was promoted exactly one calendar week earlier,
-    and kept when it is neither and its week is known. For series c and week w, with the index partition being the
-    category (or the whole input):
+    on, and kept when it is not promoted and its week is known. For series c and week w, with the index partition
+    being the category (or the whole input):
 
     - ``m_c`` is the mean spend of c's kept series-weeks, and ``index_w`` the partition's kept spend in week w over
       the sum of ``m_c`` of those series-weeks, or 1 when that is not above zero or the partition has no kept
       series-week that week.
     - ``level_c`` is the sum of c's kept spend deflated by the index, over c's open weeks: the known weeks from its
-      first series-week to its last, less its excluded ones and the weeks after a promoted one in which it has no
-      row. With no open week the ratio is pooled over the same product and category in every store, and is NULL
-      without a store column.
+      first series-week to its last, less its promoted ones. With no open week the ratio is pooled over the same
+      product and category in every store, and is NULL without a store column.
 
     Args:
         cells (ibis.Table): One row per cell with ``WEEK_COL``, ``SPEND``, ``flag_cols`` (1 or 0) and optionally
@@ -113,14 +105,14 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
         flag_cols (list[str]): The cells' 1/0 promotion flags.
 
     Returns:
-        ibis.Table: ``cells`` with each of ``flag_cols`` taken over its series-week, plus ``PROMOTED`` and
-            ``EXCLUDED`` (1 or 0, never 1 on a row with no store), ``EXPECTED`` (``level x index`` plus the series'
-            known weeks with no row spread over its series-weeks; actual sales in a week that is not known),
-            ``BASE`` (actual sales, or ``level x index`` on
-            an excluded series-week) and, with ``UNITS``, ``BASE_UNITS`` (actual units, or the unit level x
-            index capped at the series-week's units). A series-week's estimates are shared among its cells by
-            spend (units for ``BASE_UNITS``), equally when its cells cancel to zero. NULL where the level is NULL.
-            Rows with no store keep their actual sales and units in all three.
+        ibis.Table: ``cells`` with each of ``flag_cols`` taken over its series-week, plus ``PROMOTED`` (1 or 0,
+            never 1 on a row with no store), ``EXPECTED`` (``level x index`` plus the series' known weeks with no
+            row spread over its series-weeks; actual sales in a week that is not known), ``BASE`` (actual sales, or
+            ``level x index`` on a promoted series-week) and, with ``UNITS``, ``BASE_UNITS`` (actual units, or the
+            unit level x index capped at the series-week's units on a promoted series-week). A series-week's
+            estimates are shared among its cells by spend (units for ``BASE_UNITS``), equally when its cells cancel
+            to zero. NULL where the level is NULL. Rows with no store keep their actual sales and units in all
+            three.
     """
     store_col = get_option("column.store_id")
     week = cells[WEEK_COL]
@@ -145,47 +137,28 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
         **{
             _IN_SERIES: in_series,
             _KNOWN: (cells[SPEND].sum().over(group_by=store_week) > MIN_NET_SOLD).ifelse(1, 0),
-            # From the cells' own flags: a week with a flagged cell is promoted, so only an unflagged week reads this.
-            _LAST_PROMOTED_WEEK: week.max(where=sum(cells[flag] for flag in flag_cols) > 0).over(
-                ibis.cumulative_window(group_by=series, order_by=WEEK_COL),
-            ),
         },
     )
 
     in_series = cells[_IN_SERIES] == 1
     promoted = in_series & (sum(cells[flag] for flag in flag_cols) > 0)
-    # Filled as a number: SQL Server cannot COALESCE a comparison.
-    follows = periods_between(cells[_LAST_PROMOTED_WEEK], cells[WEEK_COL], WEEK_UNIT).fill_null(0) == 1
-    excluded = promoted | (in_series & follows)
     known = cells[_KNOWN] == 1
-    known_week = ibis.cases((known, cells[WEEK_COL]))
-    later_rows = {"order_by": [WEEK_COL, _FIRST_CELL], "rows": (1, None)}
     cells = cells.mutate(
         **{
             PROMOTED: promoted.ifelse(1, 0),
-            EXCLUDED: excluded.ifelse(1, 0),
-            _KEPT: (in_series & ~excluded & known).ifelse(1, 0),
+            _KEPT: (in_series & ~promoted & known).ifelse(1, 0),
             # Ranks the known weeks among themselves; the rank of a week that is not known is never read.
             _KNOWN_RANK: ibis.dense_rank().over(group_by=[*known_partition, _KNOWN], order_by=WEEK_COL),
-            # A series-week's first cell sorts last, so the rows after it are the series' later weeks.
-            _NEXT_SERIES_WEEK: known_week.min().over(ibis.window(group_by=series, **later_rows)),
-            _LATER_KNOWN_WEEK: known_week.min().over(ibis.window(group_by=known_partition, **later_rows)),
         },
     )
-    # Only the last row of a store's week sees later weeks alone; the others see their own week too, which is earlier.
-    cells = cells.mutate(**{_NEXT_KNOWN_WEEK: cells[_LATER_KNOWN_WEEK].max().over(group_by=store_week)})
 
     first_cell = cells[_FIRST_CELL] == 1
     known = cells[_KNOWN] == 1
+    promoted = cells[PROMOTED] == 1
     known_rank = ibis.cases((known, cells[_KNOWN_RANK]))
     known_weeks = known_rank.max().over(group_by=series) - known_rank.min().over(group_by=series) + 1
-    excluded_weeks = cells[WEEK_COL].count(where=first_cell & known & (cells[EXCLUDED] == 1)).over(group_by=series)
-    # The week after a promoted one is held out with or without a row: without one it is not an open week at zero.
-    skipped = (periods_between(cells[WEEK_COL], cells[_NEXT_KNOWN_WEEK], WEEK_UNIT) == 1) & (
-        periods_between(cells[WEEK_COL], cells[_NEXT_SERIES_WEEK], WEEK_UNIT) > 1
-    )
-    skipped_weeks = cells[WEEK_COL].count(where=first_cell & (cells[PROMOTED] == 1) & skipped).over(group_by=series)
-    open_weeks = cells[_IN_SERIES] * (known_weeks - excluded_weeks - skipped_weeks)
+    promoted_weeks = cells[WEEK_COL].count(where=first_cell & known & promoted).over(group_by=series)
+    open_weeks = cells[_IN_SERIES] * (known_weeks - promoted_weeks)
     spans = {
         _MEAN: cells[_SERIES_WEEK_SPEND].mean(where=first_cell & (cells[_KEPT] == 1)).over(group_by=series),
         _FIRST_WEEK: cells[WEEK_COL].min().over(group_by=series),
@@ -217,14 +190,14 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
     cells = cells.mutate(**levels)
 
     in_known_series = (cells[_IN_SERIES] == 1) & (cells[_KNOWN] == 1)
-    excluded = cells[EXCLUDED] == 1
+    promoted = cells[PROMOTED] == 1
     n_cells = cells[_SERIES_WEEK_CELLS]
     spend_share = _share(cells[SPEND], cells[_SERIES_WEEK_SPEND], cells[_SERIES_WEEK_GROSS_SPEND], n_cells)
     gaps_per_series_week = (cells[_KNOWN_WEEKS] - cells[_SERIES_WEEKS]) / cells[_SERIES_WEEKS]
     expected = cells[_LEVEL] * (cells[_INDEX] + gaps_per_series_week) * spend_share
     outputs = {
         EXPECTED: in_known_series.ifelse(expected, cells[SPEND]),
-        BASE: excluded.ifelse(cells[_LEVEL] * cells[_INDEX] * spend_share, cells[SPEND]),
+        BASE: promoted.ifelse(cells[_LEVEL] * cells[_INDEX] * spend_share, cells[SPEND]),
     }
     if has_units:
         units, series_week_units = cells[UNITS], cells[_SERIES_WEEK_UNITS]
@@ -235,7 +208,7 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
             (series_week_units < estimated_units, series_week_units),
         )
         unit_share = _share(units, series_week_units, cells[_SERIES_WEEK_GROSS_UNITS], n_cells)
-        outputs[BASE_UNITS] = excluded.ifelse(capped * unit_share, units)
+        outputs[BASE_UNITS] = promoted.ifelse(capped * unit_share, units)
     return cells.mutate(**outputs)
 
 

@@ -241,20 +241,19 @@ class BaselineMetrics:
 
     A series-week is promoted when any of its lines has a positive ``unit_discount`` of at least 5% of its
     undiscounted price (``unit_discount / (unit_spend + unit_discount)``). Feature and display flags are not used.
-    A promoted series-week, and the same series' week one calendar week later when it has a row, are held out and
-    take ``level x index`` as their base; every other series-week keeps its actual sales.
+    A promoted series-week takes ``level x index`` as its base; every other series-week keeps its actual sales.
 
-    The level is the series' kept sales, each week deflated by its index, over its open weeks: the weeks from its
-    first series-week to its last in which the store sold anything in the category (anything at all without
-    ``category_col``; all stores together without ``store_id``), less the held-out ones. Such a week with no row for
-    the series counts as zero sales; any other week with no row is left out. The index is a week's kept sales over
-    the summed mean kept sales of the series behind them, within the category, and 1 in a week with none. A series
-    with no open week borrows the level pooled over the same product and category in every store; without
+    The level is the series' unpromoted sales, each week deflated by its index, over its open weeks: the weeks from
+    its first series-week to its last in which the store sold anything in the category (anything at all without
+    ``category_col``; all stores together without ``store_id``), less the promoted ones. Such a week with no row for
+    the series counts as zero sales; any other week with no row is left out. The index is a week's unpromoted sales
+    over the summed mean unpromoted sales of the series behind them, within the category, and 1 in a week with none.
+    A series with no open week borrows the level pooled over the same product and category in every store; without
     ``store_id`` there is nothing to pool and its base is NaN. A NaN base makes its group NaN in every column built
     on base, never a partial sum.
 
     Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. With ``store_id``, rows with a NULL
-    store count toward ``sales`` only: they are never held out, their base and baseline are their actual sales, and
+    store count toward ``sales`` only: they are never promoted, their base and baseline are their actual sales, and
     they are left out of the markdown and of the per-million columns. ``table`` (ibis, lazy) and ``df`` (pandas)
     have the ``group_col`` columns as ordinary columns, in no particular order; NULL group values form their own
     group. Shares are 0-1 proportions; a zero denominator gives NaN.
@@ -264,14 +263,14 @@ class BaselineMetrics:
     - ``sales``: sum of spend.
     - ``unit_discount`` and ``product_id`` add:
 
-      - ``base_sales``: actual sales of kept series-weeks plus ``level x index`` of held-out ones.
+      - ``base_sales``: actual sales of unpromoted series-weeks plus ``level x index`` of promoted ones.
       - ``incremental_sales``: ``sales - base_sales``.
       - ``baseline_sales``: expected sales without promotion, ``level x index`` in every series-week plus the level
         in each week counted as zero sales.
       - ``normal_sales`` and ``bump_sales``: currently computed the same way as ``base_sales`` and
         ``incremental_sales``.
       - ``pct_baseline_sales_to_total_sales``, ``pct_incremental_sales_to_total_sales``: over the group's sales.
-      - ``pct_increase_in_sales``: (sales - base) / base of promoted series-weeks, not the weeks after them.
+      - ``pct_increase_in_sales``: (sales - base) / base of promoted series-weeks.
       - ``pct_promoted_sales_incremental``: (sales - base) / sales of promoted series-weeks.
       - ``incremental_sales_per_markdown_spend``: incremental sales over the ``unit_discount`` of every line at
         least 5% off, a return of one netting its discount off.
@@ -283,9 +282,9 @@ class BaselineMetrics:
       selling in several categories divides by the sum of their totals.
 
     - ``unit_discount``, ``product_id`` and ``unit_quantity`` add ``avg_weekly_base_volume``: base units (actual on
-      kept series-weeks, the unit level x index capped at actual units on held-out ones) over the calendar weeks
-      from the input's first week to its last. NaN when a line of the group, or of a held-out series-week the group
-      shares, has no quantity.
+      unpromoted series-weeks, the unit level x index capped at actual units on promoted ones) over the calendar
+      weeks from the input's first week to its last. NaN when a line of the group, or of a promoted series-week
+      the group shares, has no quantity.
     - ``store_id`` adds ``avg_weekly_sales_per_mm_acv``: sales over the summed weekly weight of the stores selling
       the group that week, per 1,000,000. With the base columns it also adds ``avg_weekly_base_sales_per_mm_acv``
       and ``avg_weekly_incremental_sales_per_mm_acv`` on that divisor, and ``base_sales_per_mm_acv``: base sales

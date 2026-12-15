@@ -115,8 +115,7 @@ class TestPromoDecomposition:
         ("spend", "flags", "rows"),
         [
             ([500.0] * WEEKS, _flags(), [("none", 6000.0, 6000.0, 6000.0)]),
-            # Weeks 5 and 9 follow a promotion, so the level is 500 from the 8 other weeks; each promoted and
-            # post-promotion week's base is 500.
+            # The level is 500 from the 10 unflagged weeks, so each flagged week's base is 500.
             (
                 _spiked({4: 1500.0, 8: 1400.0}),
                 _flags(feature_weeks={4}, display_weeks={8}),
@@ -149,12 +148,12 @@ class TestPromoDecomposition:
         ids=["no_promotion", "feature_and_display", "co_occurring_flags", "week_count_shares", "every_week_promoted"],
     )
     def test_decomposition_by_condition(self, baseline_weeks, spend, flags, rows):
-        """Promoted and post-promotion weeks take the level; with no other week the base is NaN, not 0."""
+        """Flagged weeks take the level; with no other week the base is NaN, not 0."""
         result = PromoDecomposition(baseline_weeks(spend, flags=flags), promo_flag_cols=PROMO_FLAG_COLS).df
         assert_frame_equal(_sorted(result), _expected(rows))
 
     def test_lines_of_one_store_item_week_share_its_combined_condition(self, two_lines_per_week):
-        """A week with a feature line and a display line is one feature_display cell; weeks 6 and 9 take the level."""
+        """A week with a feature line and a display line is one feature_display cell, and takes the level."""
         result = PromoDecomposition(two_lines_per_week, promo_flag_cols=PROMO_FLAG_COLS).df
         expected = _expected([("feature_display", 1400.0, 1000.0, 6400.0), ("none", 5000.0, 5000.0, 6400.0)])
         assert_frame_equal(_sorted(result), expected)
@@ -162,7 +161,7 @@ class TestPromoDecomposition:
     @pytest.mark.parametrize(
         ("n_stores", "feature_spend", "rows"),
         [
-            # Store 101's week 6 follows its feature and takes its level of 100; store 102 keeps its actuals.
+            # Store 101's featured week takes its level of 100; store 102 keeps its actuals.
             (2, 300.0, [("feature", 300.0, 100.0, 2200.0), ("none", 1900.0, 1900.0, 2200.0)]),
             (3, 150.0, [("feature", 150.0, 100.0, 3050.0), ("none", 2900.0, 2900.0, 3050.0)]),
         ],
@@ -174,33 +173,24 @@ class TestPromoDecomposition:
         result = PromoDecomposition(df, promo_flag_cols="feature").df
         assert_frame_equal(_sorted(result), _expected(rows))
 
-    def test_week_after_a_promotion_takes_the_level(self, baseline_weeks):
-        """The week after the feature sells 70 but is left out of the level: its base is 100, its condition none.
-
-        The feature's share of base is 100 / 300.
-        """
+    def test_only_a_flagged_week_has_incremental_sales(self, baseline_weeks):
+        """The week after the feature sells 70 and keeps it as base: the level is 170 over the 2 unflagged weeks."""
         df = baseline_weeks([100.0, 200.0, 70.0], flags={"feature": [0, 1, 0]})
         result = PromoDecomposition(df, promo_flag_cols="feature").df
-        expected = _expected([("feature", 200.0, 100.0, 370.0), ("none", 170.0, 200.0, 370.0)])
+        expected = _expected([("feature", 200.0, 85.0, 370.0), ("none", 170.0, 170.0, 370.0)])
         assert_frame_equal(_sorted(result), expected)
 
     @pytest.mark.parametrize(
         ("spend", "feature_week", "dropped_weeks", "rows"),
         [
-            # Week 6 has no row, so week 7 follows no promotion and week 6 is unknown: the level is 800 / 8.
+            # Week 6 has no row and nothing else sold, so it is unknown: the level is 800 / 8.
             (
                 [300.0 if week == FEATURE_WEEK else 100.0 for week in range(TEN_WEEKS)],
                 FEATURE_WEEK,
                 [FEATURE_WEEK + 1],
                 [("feature", 300.0, 100.0, 1100.0), ("none", 800.0, 800.0, 1100.0)],
             ),
-            (
-                [100.0, 100.0, 300.0, 100.0, 100.0, 100.0],
-                2,
-                [3],
-                [("feature", 300.0, 100.0, 700.0), ("none", 400.0, 400.0, 700.0)],
-            ),
-            # Week 4's only line has NULL spend, so week 4 is unknown; week 9 follows the feature and takes 500.
+            # Week 4's only line has NULL spend, so week 4 is unknown: the level is 5,000 / 10.
             (
                 _spiked({4: np.nan}),
                 8,
@@ -208,7 +198,7 @@ class TestPromoDecomposition:
                 [("feature", 500.0, 500.0, 5500.0), ("none", 5000.0, 5000.0, 5500.0)],
             ),
         ],
-        ids=["week_after_has_no_row", "gap_after_the_feature", "null_spend_week"],
+        ids=["no_row", "null_spend_week"],
     )
     def test_week_without_a_row_is_unknown_when_nothing_else_sold(
         self, baseline_weeks, spend, feature_week, dropped_weeks, rows
@@ -274,7 +264,7 @@ class TestPromoDecomposition:
         assert_frame_equal(summed, total, rtol=ADDITIVITY_RTOL, atol=ADDITIVITY_ATOL)
 
     def test_rows_without_a_store_keep_their_sales_as_base(self, baseline_weeks):
-        """A NULL store's featured week keeps its 150 as base and its next week is not held out."""
+        """A NULL store's featured week keeps its 150 as base."""
         featured = {"feature": [1 if week == FEATURE_WEEK else 0 for week in range(TEN_WEEKS)]}
         stored = baseline_weeks([100.0] * TEN_WEEKS, store_id=101, flags={"feature": [0] * TEN_WEEKS})
         no_store = baseline_weeks(
@@ -289,8 +279,8 @@ class TestPromoDecomposition:
         [
             # Within Dairy the index is 1 every week (butter is flat), so milk's feature week takes its level, 100.
             (CATEGORY, 100.0),
-            # Across both categories bread's unpromoted spike enters: milk's weeks 5 and 6 are left out, the index is
-            # 360 / 306 in week 5 and 400 / 406 in milk's other weeks, so its level is 100 x 406 / 400 = 101.5.
+            # Across both categories bread's unpromoted spike enters: the index is 360 / 306 in week 5 and 400 / 406
+            # in milk's other weeks, so its level is 100 x 406 / 400 = 101.5.
             (None, 101.5 * 360.0 / 306.0),
         ],
         ids=["within_category", "whole_input"],
@@ -361,7 +351,7 @@ class TestPromoDecomposition:
         assert_frame_equal(result, _expected([("none", 6000.0, 6000.0, 6000.0)]))
 
     def test_week_without_recorded_spend_is_dropped(self, baseline_weeks):
-        """A featured week whose spend is NULL adds no feature condition and no week after a promotion."""
+        """A featured week whose spend is NULL adds no feature condition."""
         result = PromoDecomposition(
             baseline_weeks(_spiked({4: np.nan}), flags=_flags(feature_weeks={4})), promo_flag_cols=PROMO_FLAG_COLS
         ).df

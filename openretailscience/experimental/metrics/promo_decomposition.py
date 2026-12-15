@@ -63,11 +63,10 @@ class PromoDecomposition:
     the rows whose label includes it (``"feature"``, ``"feature_display"``). Flag names containing ``"_"`` can make
     two combinations share a label. A price-cut flag passed in should follow the 5% rule of ``BaselineMetrics``.
 
-    A series-week with an active flag, and the same series' week one calendar week later when it has a row, are held
-    out and take ``level x index`` as their base; the later week keeps the condition its own flags give it, usually
-    ``"none"``. Every other series-week's base is its actual sales. The level and index are those of
-    ``BaselineMetrics`` with these weeks held out in place of price cuts, so weeks with no row count the same way and
-    group columns never change the estimate: a group column varying inside a series-week shares its base by spend,
+    A series-week with an active flag takes ``level x index`` as its base. Every other series-week's base is its
+    actual sales, so ``"none"`` has no incremental sales. The level and index are those of ``BaselineMetrics`` with
+    flagged weeks in place of price cuts, so weeks with no row count the same way and group columns never change the
+    estimate: a group column varying inside a series-week shares its base by spend,
     equally when the spend is zero. A series-week with no base makes its condition NaN in every base column, never a
     partial sum.
 
@@ -82,7 +81,7 @@ class PromoDecomposition:
     - ``pct_incremental_decomposed_sales``: over the group's incremental sales summed across conditions.
 
     Rows with a NULL ``transaction_date`` or ``unit_spend`` are dropped first. With ``store_id``, rows with a NULL
-    store take the condition of their product and week but are never held out: their base is their actual sales.
+    store take the condition of their product and week, and their base is always their actual sales.
     ``table`` (ibis, lazy) and ``df`` (pandas) have the group columns as ordinary columns, in no particular order;
     NULL group values form their own group. Shares are 0-1 proportions; a zero denominator, or a NaN term in a
     cross-condition sum, gives NaN.
