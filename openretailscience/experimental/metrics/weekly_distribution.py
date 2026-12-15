@@ -94,7 +94,7 @@ class WeeklyDistributionMetrics:
     as ordinary columns, in no particular order. NULL group values form their own group.
 
     A store sells a group in a week when the group's net ``unit_quantity`` in that store that week is above zero, or
-    its net spend when no quantity is recorded for it there that week. Lines with no spend are left out. Returns and
+    its net spend when no quantity is recorded for it there that week. Lines with no spend sell nothing. Returns and
     zero-value lines sell nothing, and adding ``unit_quantity`` can change every column. A store's weight is its
     ``store_acv_col`` value, or without one
     its spend across the whole input. Store weights and category totals cover every store in the input, or with

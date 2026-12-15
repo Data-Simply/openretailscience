@@ -401,6 +401,21 @@ class TestBaselineMetricsEstimate:
         milk_base = _sorted(result, cols.product_id)["base_sales"].iloc[0]
         assert milk_base == pytest.approx(500.0 + (100.0 + 250.0 / 6) / 1.5)
 
+    def test_week_whose_usual_sales_cancel_to_a_float_residue_has_no_index(self, baseline_weeks):
+        """Yoghurt's usual 0.3 and a discontinued cream's returns of 0.3 sum to 5.6e-17, so week 1's index is 1.
+
+        Milk's other weeks have an index of (100 + yoghurt - 0.3) / 100, so its price cut in week 1 takes its level.
+        """
+        yoghurt_spend = [0.1, 0.5, 0.2, 0.4]
+        milk = baseline_weeks([100.0] * 4, store_id=101, promo_weeks={1})
+        yoghurt = baseline_weeks(yoghurt_spend, store_id=101, product_id=502, promo_weeks=set())
+        cream = baseline_weeks([-0.3] * 4, store_id=101, product_id=503, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, yoghurt, cream], ignore_index=True), group_col=cols.product_id).df
+        unpromoted = [0, 2, 3]
+        level = np.mean([100.0 * 100.0 / (100.0 + yoghurt_spend[week] - 0.3) for week in unpromoted])
+        milk_base = _sorted(result[[cols.product_id, "base_sales"]], cols.product_id).iloc[[0]]
+        assert_frame_equal(milk_base, pd.DataFrame({cols.product_id: [501], "base_sales": [300.0 + level]}))
+
     def test_price_cut_in_a_week_of_net_returns_takes_the_level_in_the_baseline(self, baseline_weeks):
         """Butter's 400 return makes week 4 unknown, yet milk's price cut there (300) still takes its level of 100."""
         milk = baseline_weeks([100.0] * 4 + [300.0] + [100.0] * 5, store_id=101, promo_weeks={4})

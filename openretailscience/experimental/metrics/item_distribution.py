@@ -148,7 +148,7 @@ class ItemDistributionMetrics:
 
     A store sells an item when the item's net ``unit_quantity`` in that store is above zero, or its net spend when
     no quantity is recorded for the item there, and sells the group when it sells any of the group's items. Lines
-    with no spend are left out. Returns and zero-value lines therefore sell nothing, and adding ``unit_quantity``
+    with no spend sell nothing. Returns and zero-value lines therefore sell nothing, and adding ``unit_quantity``
     can change every column. A store's weight is
     its ``store_acv_col`` value, or without one its spend across the whole input. Store weights and category totals
     cover every store in the input, or with ``geography_cols`` every store in the group's geography, so filtering the

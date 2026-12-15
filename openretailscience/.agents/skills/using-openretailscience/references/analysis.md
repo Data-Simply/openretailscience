@@ -243,7 +243,7 @@ Rules the classes share:
 - A line is a price cut when `unit_discount / (unit_spend + unit_discount)` is from 0.05 to 1; a NULL discount is
   no discount.
 - NULL `store_id` rows count in `sales` only; NULL `transaction_date` rows are dropped by every weekly measure; a
-  NULL `unit_spend` line counts toward nothing, and a NULL `unit_quantity` line toward no unit figure.
+  NULL `unit_spend` line adds no sales, units or selling store, and a NULL `unit_quantity` line adds no units.
 
 - `SalesMetrics(df, *, group_col=None, geography_cols=None)`. Needs `unit_spend`; `unit_quantity`, `unit_discount`
   optional. `sales`, `sales_share_of_category` (over all groups' sales: filter to one category first), `units`,

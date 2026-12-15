@@ -148,7 +148,7 @@ class StoreDistributionMetrics:
     as ordinary columns, in no particular order. NULL group values form their own group.
 
     A store sells a group when the group's net ``unit_quantity`` in that store is above zero, or its net spend when
-    no quantity is recorded for the group there. Lines with no spend are left out. A store with only returns or
+    no quantity is recorded for the group there. Lines with no spend sell nothing. A store with only returns or
     zero-value lines for the group does not sell it, and adding ``unit_quantity`` can change every distribution
     column. A store's weight is its
     ``store_acv_col`` value; without one it is the store's spend across the whole input, so ``total_acv`` and

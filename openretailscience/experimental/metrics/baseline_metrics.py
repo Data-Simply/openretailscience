@@ -244,10 +244,11 @@ class BaselineMetrics:
     A promoted series-week takes ``level x index`` as its base; every other series-week keeps its actual sales.
 
     The level is the series' unpromoted sales, each week deflated by its index, over its open weeks: the weeks from
-    its first series-week to its last in which the store sold anything in the category (anything at all without
-    ``category_col``; all stores together without ``store_id``), less the promoted ones. Such a week with no row for
-    the series counts as zero sales; any other week with no row is left out. The index is a week's unpromoted sales
-    over the summed mean unpromoted sales of the series behind them, within the category, and 1 in a week with none.
+    its first series-week to its last in which the store's net sales in the category are above zero (net sales of
+    anything without ``category_col``; all stores together without ``store_id``), less the promoted ones. Such a
+    week with no row for the series counts as zero sales; any other week is left out. The index is a week's
+    unpromoted sales over the summed mean unpromoted sales of the series behind them, within the category, and 1
+    in a week where either is not above zero.
     A series with no open week borrows the level pooled over the same product and category in every store; without
     ``store_id`` there is nothing to pool and its base is NaN. A NaN base makes its group NaN in every column built
     on base, never a partial sum.
@@ -266,7 +267,7 @@ class BaselineMetrics:
       - ``base_sales``: actual sales of unpromoted series-weeks plus ``level x index`` of promoted ones.
       - ``incremental_sales``: ``sales - base_sales``.
       - ``baseline_sales``: expected sales without promotion, ``level x index`` in every series-week plus the level
-        in each week counted as zero sales.
+        in each week counted as zero sales; the base in a week that is left out.
       - ``normal_sales`` and ``bump_sales``: currently computed the same way as ``base_sales`` and
         ``incremental_sales``.
       - ``pct_baseline_sales_to_total_sales``, ``pct_incremental_sales_to_total_sales``: over the group's sales.

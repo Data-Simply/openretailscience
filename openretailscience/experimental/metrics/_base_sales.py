@@ -91,7 +91,7 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
     being the category (or the whole input):
 
     - ``m_c`` is the mean spend of c's kept series-weeks, and ``index_w`` the partition's kept spend in week w over
-      the sum of ``m_c`` of those series-weeks, or 1 when that is not above zero or the partition has no kept
+      the sum of ``m_c`` of those series-weeks, or 1 when either is not above zero or the partition has no kept
       series-week that week.
     - ``level_c`` is the sum of c's kept spend deflated by the index, over c's open weeks: the known weeks from its
       first series-week to its last, less its promoted ones. With no open week the ratio is pooled over the same
@@ -178,8 +178,8 @@ def estimate(cells: ibis.Table, series: list[str], category_cols: list[str], fla
     kept_mean = cells[_MEAN].sum(where=kept & (cells[_FIRST_CELL] == 1)).over(group_by=partition_week)
     kept_spend = cells[SPEND].sum(where=kept).over(group_by=partition_week)
     index = kept_spend / kept_mean.nullif(0)
-    # Kept sales that net to nothing or to a return say nothing about the week, and a NULL ratio is no kept sales.
-    cells = cells.mutate(**{_INDEX: ((kept_spend > MIN_NET_SOLD) & (index > 0)).ifelse(index, 1)})
+    # Kept or usual sales that net to nothing or to a return say nothing about the week; NULL is no kept sales.
+    cells = cells.mutate(**{_INDEX: ((kept_spend > MIN_NET_SOLD) & (kept_mean > MIN_NET_SOLD)).ifelse(index, 1)})
 
     pool = [*category_cols, get_option("column.product_id")] if store_col in series else []
     levels = {_LEVEL: _level(cells, cells[SPEND], cells[_OPEN_WEEKS], series, pool)}

@@ -150,7 +150,8 @@ $$
 **Weighted average base price** (`weighted_avg_base_price`) is the everyday selling price: sales with the markdown
 added back, per unit. Adding the markdown back recovers the price each unit would have carried without its price
 cut. Because it divides summed spend by summed units, a high-volume item weighs more in a brand's base price than
-a low-volume one. Lines missing spend or quantity are left out of both sides.
+a low-volume one. A line missing spend is left out of both sides; a line missing quantity adds its spend and
+markdown but no units.
 
 $$
 \text{Base Price} = \frac{\text{Sales} + \text{Markdown Spend}}{\text{Units}}
@@ -208,7 +209,7 @@ takes an estimate built from two parts:
 - The week's **index** is how the store-items that were not promoted that week sold against their own usual
   sales. An index of 1.1 means the week ran 10% above usual, so season, weather, holidays and trend all
   enter through it. It is computed within the category when you pass `category_col`, and over the whole input
-  otherwise. In a week when those sales net to zero or below, the index is 1.
+  otherwise. In a week when those sales, or their usual sales, net to zero or below, the index is 1.
 
 $$
 \text{Index}_w = \frac{\sum_{i \,\text{not promoted in}\, w} \text{Sales}_{i,w}}
@@ -235,9 +236,10 @@ $$
 
 **Baseline sales** (`baseline_sales`) is expected sales with no promotion at all: level times index in every week
 the store-item has a row, promoted or not, plus the level alone for each week counted as zero sales, which has no
-row to take that week's index from. **Normal sales** (`normal_sales`) is currently computed the
-same way as base sales, and **bump sales** (`bump_sales`) the same way as incremental sales. Their fuller
-definitions count only price reductions and main feature ads as promotion, and this class sees price cuts only.
+row to take that week's index from. In a week that is unknown for the store, baseline is the base. **Normal
+sales** (`normal_sales`) is currently computed the same way as base sales, and **bump sales** (`bump_sales`) the
+same way as incremental sales. Their fuller definitions count only price reductions and main feature ads as
+promotion, and this class sees price cuts only.
 
 **% increase in sales** (`pct_increase_in_sales`) is the lift on the promoted store-item-weeks as a proportion of
 their base. It is NaN for a group with no promotion.
