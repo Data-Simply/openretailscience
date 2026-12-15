@@ -240,12 +240,14 @@ Rules the classes share:
   category share are then taken within each place. For `SalesMetrics`, put a period column there too.
 - `category_col` in the distribution classes must also be in `group_col`: CWD is measured inside one category, e.g.
   `group_col=["category", "brand"], category_col="category"`.
-- A line is a price cut when `unit_discount / (unit_spend + unit_discount) >= 0.05`; a NULL discount is no discount.
-- NULL `store_id` rows count in `sales` only; NULL `transaction_date` rows are dropped by every weekly measure.
+- A line is a price cut when `unit_discount / (unit_spend + unit_discount)` is from 0.05 to 1; a NULL discount is
+  no discount.
+- NULL `store_id` rows count in `sales` only; NULL `transaction_date` rows are dropped by every weekly measure; a
+  NULL `unit_spend` line counts toward nothing, and a NULL `unit_quantity` line toward no unit figure.
 
 - `SalesMetrics(df, *, group_col=None, geography_cols=None)`. Needs `unit_spend`; `unit_quantity`, `unit_discount`
   optional. `sales`, `sales_share_of_category` (over all groups' sales: filter to one category first), `units`,
-  `avg_price`, `markdown_spend` (price-cut lines), `weighted_avg_pct_price_cut` /
+  `avg_price` (`sales / units`), `markdown_spend` (price-cut lines), `weighted_avg_pct_price_cut` /
   `weighted_avg_pct_price_reduction` (currently computed the same way), `weighted_avg_base_price`
   (`(sales + markdown_spend) / units`).
 - `BaselineMetrics(df, *, group_col=None, category_col=None, geography_cols=None, store_acv_col=None)`. Needs

@@ -161,6 +161,20 @@ class TestTotalPointsOfDistribution:
         expected = pd.DataFrame({"tdp": [(8.48 / 20.49 + 1.0) * 100], "avg_items_per_store": [8.48 / 20.49 + 1.0]})
         assert_frame_equal(result[["tdp", "avg_items_per_store"]], expected)
 
+    def test_line_without_spend_adds_no_distribution(self):
+        """Store 102's only 501 line has a unit but no spend, so 501 is in store 101 alone: 100 of 150 ACV."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 102, 102],
+                cols.product_id: [501, 501, 502],
+                cols.unit_qty: [1, 1, 1],
+                cols.unit_spend: [100.0, None, 50.0],
+            },
+        )
+        result = ItemDistributionMetrics(df, group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], "tdp": [100 / 150 * 100, 50 / 150 * 100]})
+        assert_frame_equal(_select(result, [cols.product_id], ["tdp"]), expected)
+
 
 class TestAvgItemsPerStore:
     """TDP over the group's own weighted distribution."""

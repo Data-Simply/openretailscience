@@ -291,7 +291,7 @@ class BaselineMetrics:
       and ``avg_weekly_incremental_sales_per_mm_acv`` on that divisor, and ``base_sales_per_mm_acv``: base sales
       over the weight of the stores selling the group over the period, per 1,000,000. A store's weight is its
       ``store_acv_col`` value, or its spend over the input. A store sells a group when the group's net
-      ``unit_quantity`` there (net spend without ``unit_quantity``) is above zero.
+      ``unit_quantity`` there (net spend where no quantity is recorded) is above zero.
 
     Args:
         df (pd.DataFrame | ibis.Table): Transaction data.

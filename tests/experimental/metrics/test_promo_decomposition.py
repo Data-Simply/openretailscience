@@ -4,10 +4,13 @@ import ibis
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pandas.testing import assert_frame_equal
 
 from openretailscience.experimental.metrics.promo_decomposition import MAX_PROMO_FLAGS, PromoDecomposition
 from openretailscience.options import ColumnHelper
+from strategies import BRAND_COL, long_histories
 
 cols = ColumnHelper()
 
@@ -21,6 +24,12 @@ TEN_WEEKS = 10
 FEATURE_WEEK = 5
 SPEND_DTYPES = ["float64", "int64", "decimal(18, 2)"]
 WAREHOUSE_DIALECTS = ["mssql", "databricks", "snowflake", "bigquery", "oracle"]
+ADDITIVE_COLS = ["sales", "base_decomposed_sales", "incremental_decomposed_sales"]
+ADDITIVITY_RTOL = 1e-9
+# Incremental sales can net to zero, where a relative tolerance has nothing to scale by.
+ADDITIVITY_ATOL = 1e-6
+# A product or store attribute, a column that splits a store-item-week, and one that changes inside a series.
+ADDITIVITY_GROUPINGS = [cols.product_id, cols.store_id, BRAND_COL, cols.customer_id, cols.transaction_date]
 METRIC_COLS = [
     "sales",
     "base_decomposed_sales",
@@ -249,6 +258,20 @@ class TestPromoDecomposition:
         result = PromoDecomposition(df, promo_flag_cols="feature", group_col=group_col).df
         expected = pd.DataFrame({CONDITION: ["feature"], "sales": [100.0]})
         assert_frame_equal(result.groupby(CONDITION, as_index=False)["sales"].sum(), expected)
+
+    @given(
+        df=st.one_of(long_histories(nulls=True), long_histories(returns=True)),
+        group_col=st.sampled_from(ADDITIVITY_GROUPINGS),
+        category_col=st.sampled_from([None, CATEGORY]),
+    )
+    def test_each_condition_adds_up_across_groups(self, df, group_col, category_col):
+        """Each condition's sales, base and incremental sales equal their sums over any grouping, NaN only together."""
+        flagged = df.assign(feature=(df[cols.unit_discount] > 0).astype(int), display=df[cols.customer_id] % 2)
+        kwargs = {"promo_flag_cols": PROMO_FLAG_COLS, "category_col": category_col}
+        total = PromoDecomposition(flagged, **kwargs).df.set_index(CONDITION)[ADDITIVE_COLS].sort_index()
+        by_group = PromoDecomposition(flagged, group_col=group_col, **kwargs).df
+        summed = by_group.groupby(CONDITION)[ADDITIVE_COLS].agg(lambda column: column.sum(skipna=False))
+        assert_frame_equal(summed, total, rtol=ADDITIVITY_RTOL, atol=ADDITIVITY_ATOL)
 
     def test_rows_without_a_store_keep_their_sales_as_base(self, baseline_weeks):
         """A NULL store's featured week keeps its 150 as base and its next week is not held out."""

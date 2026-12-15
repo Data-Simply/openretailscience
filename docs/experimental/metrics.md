@@ -66,9 +66,9 @@ A few rules are shared by the classes, so they are stated once here.
 
 **Selling stores.** A store sells a group when the group's net `unit_quantity` in that store is above zero, over
 the period or the week being measured. A store with only returns or zero-quantity lines for the group does not
-sell it. Without a `unit_quantity` column, or for a store with no quantity recorded for the group, the test is
-net spend above zero, so adding the column can change the distribution columns. A selling store counts with its
-full weight; partial stocking does not scale it down.
+sell it, and lines with no spend are left out. Without a `unit_quantity` column, or for a store with no quantity
+recorded for the group, the test is net spend above zero, so adding the column can change the distribution
+columns. A selling store counts with its full weight; partial stocking does not scale it down.
 
 **Store weight (ACV).** ACV (All Commodity Volume) is a store's sales across all products, a measure of its size.
 Pass `store_acv_col`, a column holding each store's yearly ACV, to use your own figures. Without it a store's
@@ -85,15 +85,17 @@ totals cover that place only, so a group is measured against the stores of its o
 for each.
 
 **Price cuts.** A line counts as a price cut when its `unit_discount` is at least 5% of its undiscounted price,
-`unit_spend + unit_discount`. Smaller discounts are treated as everyday price noise. The return of a price-cut line
-takes its discount back off the markdown total.
+`unit_spend + unit_discount`. Smaller discounts are treated as everyday price noise, and a discount larger than the
+undiscounted price is not a price cut. The return of a price-cut line takes its discount back off the markdown
+total.
 
 **Missing values.** Rows with a NULL `store_id` count toward `sales`, including the sales in the distribution
 classes' per-store and per-point ratios, and nothing else: no store count, store weight, category total or base
 estimate includes them, and the baseline per-million columns leave them out entirely. Rows with a NULL
 `transaction_date` are left out of every class that works by week. A NULL `unit_discount` means no discount. A line
-with a NULL `unit_quantity` leaves base volume unknown for its store, item and week. A figure that cannot be
-estimated is NaN, never 0.
+with a NULL `unit_spend` adds no sales, units or selling store. A line with a NULL `unit_quantity` adds its spend
+and no units, which raises `avg_price`, and leaves base volume unknown for its store, item and week. A figure that
+cannot be estimated is NaN, never 0.
 
 **Weeks.** A week is the calendar week your database truncates a date to, so its first day follows the database's
 setting (Monday on DuckDB). The same data can fall into slightly different weeks on another engine.
@@ -121,8 +123,8 @@ store or a week, name those columns in `geography_cols` and the share is taken w
 its region's sales that week, not of every region's over the whole input.
 
 **Units** (`units`) is total units sold, the sum of `unit_quantity`. **Average price** (`avg_price`) is spend per
-unit. Once a group combines pack sizes, its price per unit mixes those sizes, so compare it only between groups
-with the same pack mix.
+unit, `sales` divided by `units`. Once a group combines pack sizes, its price per unit mixes those sizes, so
+compare it only between groups with the same pack mix.
 
 $$
 \text{Avg Price} = \frac{\sum \text{unit_spend}}{\sum \text{unit_quantity}}
@@ -159,7 +161,7 @@ differences between stores.
 
 Example:
 
-```python
+```python exec="on" source="above"
 import pandas as pd
 from openretailscience.experimental.metrics.sales_metrics import SalesMetrics
 
@@ -171,19 +173,12 @@ transactions = pd.DataFrame({
 })
 
 metrics = SalesMetrics(transactions, group_col="brand_name")
-metrics.df.sort_values("sales", ascending=False)[[
+result = metrics.df.sort_values("sales", ascending=False)[[
     "brand_name", "sales", "sales_share_of_category", "avg_price",
     "weighted_avg_pct_price_cut", "weighted_avg_base_price",
 ]]
+print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
-
-<!-- markdownlint-disable MD013 -->
-| brand_name   |   sales |   sales_share_of_category |   avg_price |   weighted_avg_pct_price_cut |   weighted_avg_base_price |
-|:-------------|--------:|--------------------------:|------------:|-----------------------------:|--------------------------:|
-| Meadow Farm  |    9.98 |                  0.483059 |     1.66333 |                     0.248485 |                      1.8  |
-| Greenvale    |    8.58 |                  0.415295 |     2.145   |                     0.24898  |                      2.45 |
-| Hillside     |    2.1  |                  0.101646 |     2.1     |                   nan        |                      2.1  |
-<!-- markdownlint-enable MD013 -->
 
 !!! warning "Filter to one category for share of category"
     `sales_share_of_category` divides by the sales of every group in the input, or in the same `geography_cols`
@@ -208,13 +203,14 @@ then. Every other store-item-week keeps its actual sales as its base. A held-out
 two parts:
 
 - The store-item's **level** is its average weekly sales over the weeks that were not held out, from its first
-  week to its last. A week with no row counts as zero sales when the store sold something else in the category
-  that week (anything else, without `category_col`; any store, without `store_id`). Otherwise the week is
-  unknown and left out.
+  week to its last. A week with no row counts as zero sales when the store's sales in the category that week
+  came to more than its returns (its sales of anything, without `category_col`; every store's, without
+  `store_id`). Otherwise the week is unknown and left out. The week after a promoted one is held out whether or
+  not the store-item has a row in it.
 - The week's **index** is how the store-items that were not held out that week sold against their own usual
   sales. An index of 1.1 means the week ran 10% above usual, so season, weather, holidays and trend all
   enter through it. It is computed within the category when you pass `category_col`, and over the whole input
-  otherwise.
+  otherwise. In a week when those sales net to zero or below, the index is 1.
 
 $$
 \text{Index}_w = \frac{\sum_{i \,\text{not held out in}\, w} \text{Sales}_{i,w}}
@@ -232,8 +228,9 @@ $$
 **Base sales** (`base_sales`) is what the group would have sold without promotion, the sum of the base over its
 store-item-weeks. **Incremental sales** (`incremental_sales`) is actual minus base. It is lift above the estimate
 rather than a measured causal effect, and a held-out store-item-week that sold below its estimate adds a negative
-amount. When a group column varies within a store-item-week (a customer segment, say), each group takes a share of
-that week's base in proportion to its spend.
+amount. The week after a promotion is held out too, so its gap to the estimate counts as incremental although
+nothing was promoted in it. When a group column varies within a store-item-week (a customer segment, say), each
+group takes a share of that week's base in proportion to its spend.
 
 $$
 \text{Incremental Sales} = \text{Sales} - \text{Base Sales}
@@ -299,11 +296,12 @@ $$
 
 **Average weekly base volume** (`avg_weekly_base_volume`) is base units per week. Base units are actual units on
 store-item-weeks that were not held out and the unit level times the index on held-out ones, never more than the
-units actually sold. They are divided by the weeks from the input's first week to its last.
+units actually sold. The unit level averages the weeks whose units are known. Base units are divided by the weeks
+from the input's first week to its last.
 
 Example:
 
-```python
+```python exec="on" source="above"
 import pandas as pd
 from openretailscience.experimental.metrics.baseline_metrics import BaselineMetrics
 
@@ -323,18 +321,12 @@ transactions = pd.DataFrame({
 })
 
 metrics = BaselineMetrics(transactions, group_col="brand_name")
-metrics.df.sort_values("brand_name")[[
+result = metrics.df.sort_values("brand_name")[[
     "brand_name", "sales", "base_sales", "incremental_sales",
     "pct_increase_in_sales", "incremental_sales_per_markdown_spend",
 ]]
+print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
-
-<!-- markdownlint-disable MD013 -->
-| brand_name   |   sales |   base_sales |   incremental_sales |   pct_increase_in_sales |   incremental_sales_per_markdown_spend |
-|:-------------|--------:|-------------:|--------------------:|------------------------:|---------------------------------------:|
-| Greenvale    |    3765 |      3623.63 |             141.374 |                0.500921 |                                2.35623 |
-| Meadow Farm  |    6650 |      6045.93 |             604.068 |                0.605873 |                                2.62638 |
-<!-- markdownlint-enable MD013 -->
 
 A store-item held out in every week of its span has no level of its own, so it takes the level of the same product
 across all stores. When no store has one, or the data has no `store_id`, its base is NaN, and so is every
@@ -344,12 +336,15 @@ base-derived column of its group, since a partial sum would understate the base.
     - The index needs many store-items outside promotion each week to be steady. On a small input, or in a week
       when nearly the whole category is promoted, one item's unusual week moves the base of every other item. In
       a week where every store-item is held out the index is 1.
+    - The index compares store-items in the weeks they sold. When a seasonal peak shows as slow items selling in
+      more weeks, not as more sales per week, the index misses it and promoted bases in the peak come out low.
     - The level is an average over the store-item's whole span. For an item whose sales are rising or falling,
-      the base lags behind: too low late in a rise, too high late in a decline.
+      the base lags behind: too low late in a rise, too high late in a decline. The week after a promotion then
+      shows that lag as incremental sales.
     - A promotion that takes sales from the items around it lowers the index, and with it the promoted item's
       base.
-    - A store-item that sells only when promoted, in a store that sold the rest of the category in between, has
-      a level of zero, so all of its sales are incremental.
+    - A store-item that sells only when promoted, with a week in between that was not held out and in which the
+      store sold the rest of the category, has a level of zero, so all of its sales are incremental.
     - On very large data, include `store_id` or pass `category_col`. With neither, the query orders every item's
       weeks in a single sort, which a distributed warehouse cannot spread across workers.
     - Feature and display activity is not an input. A store-item-week promoted that way without a price cut counts
@@ -384,7 +379,9 @@ $$
 **Share of decomposed base** (`share_of_decomposed_base`) is each condition's base as a 0-1 proportion of the
 group's base across all conditions, so the conditions sum to 1. `pct_base_decomposed_sales_to_total_sales` divides
 by the group's actual sales instead. `pct_incremental_decomposed_sales` is each condition's incremental sales as a
-proportion of the group's incremental sales across all conditions.
+proportion of the group's incremental sales across all conditions. The dip after a promotion sits under `none` as
+negative incremental sales, so when the group's total is near zero or negative these proportions become very large
+or change sign.
 
 $$
 \text{Share of Decomposed Base}_c = \frac{\text{Base Decomposed Sales}_c}{\sum_c \text{Base Decomposed Sales}_c}
@@ -398,7 +395,7 @@ Filtering or grouping by size changes the denominator of `pct_base_decomposed_sa
 
 Example:
 
-```python
+```python exec="on" source="above"
 import pandas as pd
 from openretailscience.experimental.metrics.promo_decomposition import PromoDecomposition
 
@@ -411,20 +408,12 @@ transactions = pd.DataFrame({
 })
 
 decomposition = PromoDecomposition(transactions, promo_flag_cols=["feature", "display"])
-decomposition.df.sort_values("promo_condition")[[
+result = decomposition.df.sort_values("promo_condition")[[
     "promo_condition", "sales", "base_decomposed_sales",
     "incremental_decomposed_sales", "share_of_decomposed_base",
 ]]
+print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
-
-<!-- markdownlint-disable MD013 -->
-| promo_condition   |   sales |   base_decomposed_sales |   incremental_decomposed_sales |   share_of_decomposed_base |
-|:------------------|--------:|------------------------:|-------------------------------:|---------------------------:|
-| display           |     640 |                   502.5 |                          137.5 |                  0.0833333 |
-| feature           |     800 |                   502.5 |                          297.5 |                  0.0833333 |
-| feature_display   |     820 |                   502.5 |                          317.5 |                  0.0833333 |
-| none              |    4515 |                  4522.5 |                           -7.5 |                   0.75     |
-<!-- markdownlint-enable MD013 -->
 
 The `none` row's incremental sales are the three weeks that followed a promotion, measured against their estimate.
 
@@ -518,12 +507,12 @@ $$
 \text{Sales per 1K Category Sales} = \frac{\text{Sales}}{\text{Category Sales in Selling Stores} \,/\, 1{,}000}
 $$
 
-A group no store sells has zero distribution: `stores`, `selling_store_weight`, `pct_acv` and `pct_cwd` are 0, and
-the ratios that divide by them are NaN.
+A group no store sells has zero distribution: `stores`, `selling_store_weight` and `pct_acv` are 0, and the ratios
+that divide by them are NaN. `pct_cwd` is 0 too, or NaN when no known store has sales in the group's category.
 
 Example:
 
-```python
+```python exec="on" source="above"
 import pandas as pd
 from openretailscience.experimental.metrics.store_distribution import StoreDistributionMetrics
 
@@ -540,18 +529,11 @@ transactions = pd.DataFrame({
 metrics = StoreDistributionMetrics(
     transactions, group_col=["category_name", "brand_name"], category_col="category_name"
 )
-metrics.df.sort_values("brand_name")[
+result = metrics.df.sort_values("brand_name")[
     ["category_name", "brand_name", "stores", "stores_pct", "pct_acv", "pct_cwd", "avg_sales_per_store_selling"]
 ]
+print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
-
-<!-- markdownlint-disable MD013 -->
-| category_name   | brand_name   |   stores |   stores_pct |   pct_acv |   pct_cwd |   avg_sales_per_store_selling |
-|:----------------|:-------------|---------:|-------------:|----------:|----------:|------------------------------:|
-| Snacks          | Crunchy Co   |        3 |         0.75 |  0.818182 |  1        |                       153.333 |
-| Dairy           | Greenvale    |        2 |         0.5  |  0.798701 |  0.861111 |                       165     |
-| Dairy           | Meadow Farm  |        3 |         0.75 |  0.961039 |  1        |                       250     |
-<!-- markdownlint-enable MD013 -->
 
 !!! danger "Broken: the store universe is inferred from your data"
     "All stores" is the distinct stores present in the input, not a real store master. `store_acv_col` supplies
@@ -613,7 +595,7 @@ $$
 
 Example:
 
-```python
+```python exec="on" source="above"
 import pandas as pd
 from openretailscience.experimental.metrics.item_distribution import ItemDistributionMetrics
 
@@ -628,15 +610,9 @@ transactions = pd.DataFrame({
 })
 
 metrics = ItemDistributionMetrics(transactions, group_col="brand_name")
-metrics.df.sort_values("brand_name")[["brand_name", "tdp", "avg_items_per_store", "sales_per_tdp"]]
+result = metrics.df.sort_values("brand_name")[["brand_name", "tdp", "avg_items_per_store", "sales_per_tdp"]]
+print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
-
-<!-- markdownlint-disable MD013 -->
-| brand_name   |     tdp |   avg_items_per_store |   sales_per_tdp |
-|:-------------|--------:|----------------------:|----------------:|
-| Greenvale    | 100     |               1       |         4.7     |
-| Meadow Farm  | 174.522 |               1.74522 |         6.30292 |
-<!-- markdownlint-enable MD013 -->
 
 ### Weekly Distribution Metrics
 
@@ -680,7 +656,7 @@ weekly shares are 0-1 proportions, so the averages are too.
 
 Example:
 
-```python
+```python exec="on" source="above"
 import pandas as pd
 from openretailscience.experimental.metrics.weekly_distribution import WeeklyDistributionMetrics
 
@@ -695,14 +671,8 @@ transactions = pd.DataFrame({
 })
 
 metrics = WeeklyDistributionMetrics(transactions, group_col="product_id")
-metrics.df.sort_values("product_id")[
+result = metrics.df.sort_values("product_id")[
     ["product_id", "weeks_in_dist", "distribution_weeks", "avg_weekly_share_all_weeks", "avg_weekly_pct_acv"]
 ]
+print(result.to_markdown(index=False))  # markdown-exec: hide
 ```
-
-<!-- markdownlint-disable MD013 -->
-|   product_id |   weeks_in_dist |   distribution_weeks |   avg_weekly_share_all_weeks |   avg_weekly_pct_acv |
-|-------------:|----------------:|---------------------:|-----------------------------:|---------------------:|
-|          101 |               3 |              3       |                      1       |              1       |
-|          102 |               2 |              1.51938 |                      0.50646 |              0.75969 |
-<!-- markdownlint-enable MD013 -->
