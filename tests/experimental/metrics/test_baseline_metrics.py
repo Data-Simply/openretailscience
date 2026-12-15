@@ -13,7 +13,7 @@ from pandas.testing import assert_frame_equal
 
 from openretailscience.experimental.metrics.baseline_metrics import BaselineMetrics
 from openretailscience.options import ColumnHelper
-from strategies import BRAND_COL, transactions
+from strategies import BRAND_COL, long_histories
 
 cols = ColumnHelper()
 
@@ -68,11 +68,11 @@ WAREHOUSE_DIALECTS = {
 ADDITIVITY_RTOL = 1e-9
 # Incremental sales can net to zero, where a relative tolerance has nothing to scale by.
 ADDITIVITY_ATOL = 1e-6
-ADDITIVE_COLS = ["base_sales", "incremental_sales"]
+ADDITIVE_COLS = ["base_sales", "incremental_sales", "baseline_sales"]
 # A product or store attribute, a column that splits a store-item-week, and one that changes inside a series.
 ADDITIVITY_GROUPINGS = [cols.product_id, cols.store_id, BRAND_COL, cols.customer_id, cols.transaction_date]
-# Enough lines that most store-items have unpromoted weeks; the default frames are mostly too sparse to estimate.
-LONG_HISTORIES = transactions(min_lines=30, max_lines=60, nulls=True)
+# Nine in ten of these frames have incremental sales to add up, against one in six of the default frames.
+LONG_HISTORIES = st.one_of(long_histories(nulls=True), long_histories(returns=True))
 GAP_WEEKS = range(10, 30)
 GAP_SERIES_WEEKS = 40
 GAP_PROMO_WEEK = 35
@@ -257,13 +257,13 @@ class TestBaselineMetricsEstimate:
     @pytest.mark.parametrize(
         ("group_col", "expected"),
         [
-            # m_A = 100, m_B = (9 x 200 + 260) / 10 = 206. Index 300 / 306 in the other weeks, and 260 / 206 and
-            # 200 / 206 in weeks 5 and 6, where B is the only kept cell. Level_A = 8 x 100 x 306 / 300 / 8 = 102, so
-            # A's held-out weeks 5 (150) and 6 (100) take 102 x 260 / 206 and 102 x 200 / 206; B is never promoted.
-            (None, pd.DataFrame({"incremental_sales": [250.0 - 102.0 * 460.0 / 206.0]})),
+            # m_A = 100, m_B = (9 x 200 + 260) / 10 = 206. Index 300 / 306 in the other weeks and 260 / 206 in week
+            # 5, where B is the only kept cell. Level_A = 9 x 100 x 306 / 300 / 9 = 102, so A's promoted week 5 (150)
+            # takes 102 x 260 / 206; B is never promoted.
+            (None, pd.DataFrame({"incremental_sales": [150.0 - 102.0 * 260.0 / 206.0]})),
             (
                 cols.product_id,
-                pd.DataFrame({cols.product_id: [501, 502], "incremental_sales": [250.0 - 102.0 * 460.0 / 206.0, 0.0]}),
+                pd.DataFrame({cols.product_id: [501, 502], "incremental_sales": [150.0 - 102.0 * 260.0 / 206.0, 0.0]}),
             ),
         ],
         ids=["ungrouped", "by_item"],
@@ -309,7 +309,7 @@ class TestBaselineMetricsEstimate:
 
     @pytest.mark.parametrize(
         ("butter_category", "milk_base"),
-        [("Bakery", 2000.0), ("Dairy", 1800.0 + 2 * 1800.0 / 38)],
+        [("Bakery", 2000.0), ("Dairy", 1900.0 + 1900.0 / 39)],
         ids=["store_sold_nothing_else_in_the_category", "category_kept_selling"],
     )
     def test_week_without_a_row_is_zero_only_when_the_store_sold_the_category(
@@ -318,7 +318,7 @@ class TestBaselineMetricsEstimate:
         """Milk sells 100 a week with no row in weeks 10 to 29 and a price cut in week 35; butter sells every week.
 
         The 20 gap weeks are unknown unless butter sold in milk's category, when they are open at zero sales: the
-        level is 1,800 over 18 open weeks or over 38, and weeks 35 and 36 take it.
+        level is 1,900 over 19 open weeks or over 39, and week 35 takes it.
         """
         milk = baseline_weeks(
             [300.0 if week == GAP_PROMO_WEEK else 100.0 for week in range(GAP_SERIES_WEEKS)],
@@ -346,17 +346,102 @@ class TestBaselineMetricsEstimate:
         assert result["sales"].tolist() == [500.0, 2100.0]
         assert result["baseline_sales"].tolist() == pytest.approx([500.0, 1800.0])
 
-    @pytest.mark.parametrize("promo_weeks", [[4, 5], [4, 6]], ids=["consecutive", "week_between"])
-    def test_store_item_sold_only_on_promotion(self, baseline_weeks, promo_weeks):
-        """Store 102 sells only in two promoted weeks, so its level is pooled over the product's stores: 1,000 / 10.
+    @pytest.mark.parametrize(
+        ("promo_weeks", "store_sells_butter", "milk_base"),
+        [([4, 5], False, 1200.0), ([4, 5], True, 1200.0), ([4, 6], False, 1200.0), ([4, 6], True, 1000.0)],
+        ids=["consecutive", "consecutive_butter_sold", "week_between", "week_between_butter_sold"],
+    )
+    def test_store_item_sold_only_on_promotion(self, baseline_weeks, promo_weeks, store_sells_butter, milk_base):
+        """Store 102 sells milk only in two promoted weeks, so its level is pooled over milk's stores: 1,000 / 10.
 
-        Store 102 sells nothing between weeks 4 and 6, so week 5 is unknown rather than an open week at zero.
+        Week 5, between weeks 4 and 6, is unknown when store 102 sold nothing else. When the store sold butter it is
+        an open week at zero sales, so the store's own level is 0.
         """
         regular = baseline_weeks([100.0] * TEN_WEEKS, store_id=101, promo_weeks=set())
         promo_only = baseline_weeks([300.0] * TEN_WEEKS, store_id=102, promo_weeks=set(promo_weeks)).iloc[promo_weeks]
-        df = pd.concat([regular, promo_only], ignore_index=True)
-        result = BaselineMetrics(df).df[["base_sales", "incremental_sales"]]
-        assert_frame_equal(result, pd.DataFrame({"base_sales": [1200.0], "incremental_sales": [400.0]}))
+        frames = [regular, promo_only]
+        if store_sells_butter:
+            frames.append(baseline_weeks([50.0] * TEN_WEEKS, store_id=102, product_id=502, promo_weeks=set()))
+        result = BaselineMetrics(pd.concat(frames, ignore_index=True), group_col=cols.product_id).df
+        milk = _sorted(result, cols.product_id).iloc[[0]][["base_sales", "incremental_sales"]]
+        assert_frame_equal(milk, pd.DataFrame({"base_sales": [milk_base], "incremental_sales": [1600.0 - milk_base]}))
+
+    def test_week_of_only_returns_in_the_store_is_unknown(self, baseline_weeks):
+        """Milk has no row in week 2, when the store's only line is a butter return, so that week is not a zero.
+
+        Milk's level is 400 over the 4 open weeks either side, and its price cut in week 4 takes it.
+        """
+        milk = baseline_weeks([100.0, 100.0, 0.0, 100.0, 300.0, 100.0], store_id=101, promo_weeks={4}).drop(index=2)
+        butter = baseline_weeks([50.0, 50.0, -20.0, 50.0, 50.0, 50.0], store_id=101, product_id=502, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, butter], ignore_index=True), group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], "base_sales": [500.0, 230.0]})
+        assert_frame_equal(_sorted(result[[cols.product_id, "base_sales"]], cols.product_id), expected)
+
+    @pytest.mark.parametrize(
+        ("milk_spend", "promo_week", "return_week"),
+        [([100.0, 0.0, 0.0, 100.0, 0.0, 300.0], 5, 0), ([300.0, 0.0, 100.0, 0.0, 0.0, 100.0], 0, 5)],
+        ids=["first_week_unknown", "last_week_unknown"],
+    )
+    def test_span_runs_between_the_known_weeks(self, baseline_weeks, milk_spend, promo_week, return_week):
+        """A butter return makes milk's first or last week unknown, so its span starts or ends at its next known week.
+
+        Milk's level is its one kept 100 over the 2 unpromoted weeks of that span, and its price cut takes 50.
+        """
+        sold = [week for week, spend in enumerate(milk_spend) if spend != 0.0]
+        milk = baseline_weeks(milk_spend, store_id=101, promo_weeks={promo_week}).iloc[sold]
+        butter_spend = [-200.0 if week == return_week else 50.0 for week in range(len(milk_spend))]
+        butter = baseline_weeks(butter_spend, store_id=101, product_id=502, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, butter], ignore_index=True), group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], "base_sales": [250.0, 50.0]})
+        assert_frame_equal(_sorted(result[[cols.product_id, "base_sales"]], cols.product_id), expected)
+
+    def test_week_whose_unpromoted_sales_net_negative_has_no_index(self, baseline_weeks):
+        """Butter's return outweighs every unpromoted sale in week 3, so that week's index is 1, not negative.
+
+        Milk's other weeks have an index of 150 / 125, so its level is 100 / 1.2 and its price cut in week 3 takes it.
+        """
+        milk = baseline_weeks([100.0, 100.0, 100.0, 150.0], store_id=101, promo_weeks={3})
+        butter = baseline_weeks([50.0, 50.0, 50.0, -50.0], store_id=101, product_id=502, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, butter], ignore_index=True), group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501, 502], "base_sales": [300.0 + 100.0 / 1.2, 100.0]})
+        assert_frame_equal(_sorted(result[[cols.product_id, "base_sales"]], cols.product_id), expected)
+
+    def test_week_whose_unpromoted_sales_cancel_to_a_float_residue_has_no_index(self, baseline_weeks):
+        """Butter's week 3 lines sum to 5.6e-17, not zero, so that week's index is 1, not 1e-18.
+
+        Milk's other weeks have an index of 150 / (100 + 250 / 6), so its price cut in week 3 takes 100 over that.
+        """
+        milk = baseline_weeks([100.0, 100.0, 100.0, 150.0, 100.0, 100.0], store_id=101, promo_weeks={3})
+        butter = baseline_weeks([50.0] * 6, store_id=101, product_id=502, promo_weeks=set())
+        cancelling = butter.iloc[[3] * 3].assign(**{cols.unit_spend: [0.1, 0.2, -0.3]})
+        df = pd.concat([milk, butter.drop(index=3), cancelling], ignore_index=True)
+        result = BaselineMetrics(df, group_col=cols.product_id).df
+        milk_base = _sorted(result, cols.product_id)["base_sales"].iloc[0]
+        assert milk_base == pytest.approx(500.0 + (100.0 + 250.0 / 6) / 1.5)
+
+    def test_week_whose_usual_sales_cancel_to_a_float_residue_has_no_index(self, baseline_weeks):
+        """Yoghurt's usual 0.3 and a discontinued cream's returns of 0.3 sum to 5.6e-17, so week 1's index is 1.
+
+        Milk's other weeks have an index of (100 + yoghurt - 0.3) / 100, so its price cut in week 1 takes its level.
+        """
+        yoghurt_spend = [0.1, 0.5, 0.2, 0.4]
+        milk = baseline_weeks([100.0] * 4, store_id=101, promo_weeks={1})
+        yoghurt = baseline_weeks(yoghurt_spend, store_id=101, product_id=502, promo_weeks=set())
+        cream = baseline_weeks([-0.3] * 4, store_id=101, product_id=503, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, yoghurt, cream], ignore_index=True), group_col=cols.product_id).df
+        unpromoted = [0, 2, 3]
+        level = np.mean([100.0 * 100.0 / (100.0 + yoghurt_spend[week] - 0.3) for week in unpromoted])
+        milk_base = _sorted(result[[cols.product_id, "base_sales"]], cols.product_id).iloc[[0]]
+        assert_frame_equal(milk_base, pd.DataFrame({cols.product_id: [501], "base_sales": [300.0 + level]}))
+
+    def test_price_cut_in_a_week_of_net_returns_takes_the_level_in_the_baseline(self, baseline_weeks):
+        """Butter's 400 return makes week 4 unknown, yet milk's price cut there (300) still takes its level of 100."""
+        milk = baseline_weeks([100.0] * 4 + [300.0] + [100.0] * 5, store_id=101, promo_weeks={4})
+        butter = baseline_weeks([50.0] * 4 + [-400.0] + [50.0] * 5, store_id=101, product_id=502, promo_weeks=set())
+        result = BaselineMetrics(pd.concat([milk, butter], ignore_index=True), group_col=cols.product_id).df
+        expected = pd.DataFrame({cols.product_id: [501], "base_sales": [1000.0], "baseline_sales": [1000.0]})
+        milk_result = _sorted(result, cols.product_id).iloc[[0]][[cols.product_id, "base_sales", "baseline_sales"]]
+        assert_frame_equal(milk_result, expected)
 
     @pytest.mark.parametrize(
         ("group_col", "expected"),
@@ -383,16 +468,16 @@ class TestBaselineMetricsEstimate:
     @pytest.mark.parametrize(
         ("group_col", "expected"),
         [
-            (None, pd.DataFrame({"incremental_sales": [500.0 - 2 * 2600.0 / 18]})),
-            (YEAR, pd.DataFrame({YEAR: [2025, 2026], "incremental_sales": [0.0, 500.0 - 2 * 2600.0 / 18]})),
+            (None, pd.DataFrame({"incremental_sales": [300.0 - 2800.0 / 19]})),
+            (YEAR, pd.DataFrame({YEAR: [2025, 2026], "incremental_sales": [0.0, 300.0 - 2800.0 / 19]})),
         ],
         ids=["ungrouped", "by_year"],
     )
     def test_group_column_changing_inside_a_series_does_not_split_it(self, baseline_weeks, group_col, expected):
         """The year changes at the week 10 price cut, but the store-item stays one series.
 
-        Weeks 0 to 9 sell 100 and weeks 12 to 19 sell 200, so the level is their mean, 2,600 / 18; weeks 10 (300)
-        and 11 (200) take it.
+        Weeks 0 to 9 sell 100 and weeks 11 to 19 sell 200, so the level is their mean, 2,800 / 19; week 10 (300)
+        takes it.
         """
         df = baseline_weeks([100.0] * 10 + [300.0] + [200.0] * 9, store_id=101, promo_weeks={10}).assign(
             **{YEAR: [2025] * 10 + [2026] * 10}
@@ -401,24 +486,12 @@ class TestBaselineMetricsEstimate:
         keys = [] if group_col is None else [group_col]
         assert_frame_equal(_sorted(result[[*keys, "incremental_sales"]], keys or "incremental_sales"), expected)
 
-    def test_week_after_a_price_cut_takes_the_level(self, baseline_weeks):
-        """Week 2 follows the price cut, so it takes the level of 100 though it sold 70.
-
-        The promoted measures read week 1 alone: (200 - 100) / 100 and (200 - 100) / 200.
-        """
+    def test_only_the_promoted_week_has_incremental_sales(self, baseline_weeks):
+        """Week 2 follows the price cut and sells 70: it keeps its sales as base and counts toward the level of 90."""
         df = baseline_weeks([100.0, 200.0, 70.0, 100.0], promo_weeks={1})
-        result = BaselineMetrics(df).df[
-            ["base_sales", "incremental_sales", "pct_increase_in_sales", "pct_promoted_sales_incremental"]
-        ]
-        expected = pd.DataFrame(
-            {
-                "base_sales": [400.0],
-                "incremental_sales": [70.0],
-                "pct_increase_in_sales": [1.0],
-                "pct_promoted_sales_incremental": [0.5],
-            }
-        )
-        assert_frame_equal(result, expected)
+        result = BaselineMetrics(df, group_col=cols.transaction_date).df
+        expected = pd.DataFrame({"base_sales": [100.0, 90.0, 70.0, 100.0], "incremental_sales": [0.0, 110.0, 0.0, 0.0]})
+        assert_frame_equal(_sorted(result, cols.transaction_date)[["base_sales", "incremental_sales"]], expected)
 
     @pytest.mark.parametrize(
         ("lines", "expected"),
@@ -442,10 +515,7 @@ class TestBaselineMetricsEstimate:
         ids=["by_spend", "zero_spend", "spend_cancelling_to_a_float_residue"],
     )
     def test_store_item_week_split_by_a_group_shares_its_estimate(self, baseline_weeks, lines, expected):
-        """Week 6 has a price-cut line in two segments: one store-item-week, its estimate shared between them.
-
-        Week 7 follows the cut and takes the level at full: 100 and 10 units.
-        """
+        """Week 6 has a price-cut line in two segments: one store-item-week, its estimate shared between them."""
         result = BaselineMetrics(_split_week(baseline_weeks, lines), group_col=SEGMENT).df
         expected = pd.DataFrame({SEGMENT: ["Loyalty", "Walk-in"]} | expected)
         expected["avg_weekly_base_volume"] /= FLAT_WEEKS
@@ -463,11 +533,15 @@ class TestBaselineMetricsEstimate:
         )
         assert_frame_equal(result, expected)
 
-    @given(df=st.one_of(transactions(), LONG_HISTORIES), group_col=st.sampled_from(ADDITIVITY_GROUPINGS))
-    def test_base_and_incremental_sales_add_up_across_groups(self, df, group_col):
-        """Ungrouped base and incremental sales equal their sums over any grouping, and are NaN only together."""
-        total = BaselineMetrics(df).df[ADDITIVE_COLS].iloc[0]
-        by_group = BaselineMetrics(df, group_col=group_col).df[ADDITIVE_COLS]
+    @given(
+        df=LONG_HISTORIES,
+        group_col=st.sampled_from(ADDITIVITY_GROUPINGS),
+        category_col=st.sampled_from([None, CATEGORY]),
+    )
+    def test_base_incremental_and_baseline_sales_add_up_across_groups(self, df, group_col, category_col):
+        """Ungrouped base, incremental and baseline sales equal their sums over any grouping, NaN only together."""
+        total = BaselineMetrics(df, category_col=category_col).df[ADDITIVE_COLS].iloc[0]
+        by_group = BaselineMetrics(df, group_col=group_col, category_col=category_col).df[ADDITIVE_COLS]
         np.testing.assert_allclose(
             by_group.sum(skipna=False), total, rtol=ADDITIVITY_RTOL, atol=ADDITIVITY_ATOL, equal_nan=True
         )
@@ -512,16 +586,16 @@ class TestBaselineMetricsVolume:
         ids=["unknown_week_in_one_group", "unknown_week_split_by_segment"],
     )
     def test_unit_level_skips_a_week_of_unknown_units_however_grouped(self, baseline_weeks, group_col):
-        """Week 6 has a 5-unit line and a line with no quantity, so the level counts none of its units.
+        """Week 6 has a 5-unit line and a line with no quantity, so the level leaves the week out.
 
-        The last week is a price cut and takes the level: the 100 units of the other ten weeks over 11 open weeks.
+        The last week is a price cut and takes the level: the 100 units of the other ten weeks over those ten weeks.
         """
         df = _split_week(baseline_weeks, [("Loyalty", 50.0, 0.0, 5.0), ("Walk-in", 50.0, 0.0, np.nan)])
         price_cut_week = df[cols.transaction_date].max()
         df.loc[df[cols.transaction_date] == price_cut_week, cols.unit_discount] = PROMO_DISCOUNT
         result = BaselineMetrics(df, group_col=group_col).df
         result = result[result[cols.transaction_date] == price_cut_week].reset_index(drop=True)[VOLUME_COLS]
-        assert_frame_equal(result, pd.DataFrame({"avg_weekly_base_volume": [100.0 / 11 / FLAT_WEEKS]}))
+        assert_frame_equal(result, pd.DataFrame({"avg_weekly_base_volume": [100.0 / 10 / FLAT_WEEKS]}))
 
     def test_avg_weekly_base_volume_counts_weeks_without_sales(self, baseline_weeks):
         """A 12-week input with three weeks of no sales divides the 180 base units by all 12 calendar weeks."""
@@ -649,10 +723,9 @@ class TestBaselineMetricsDenominators:
         [
             # Dairy's index is 1 in every week (butter is flat), so milk's promoted base is its level of 100.
             (CATEGORY, 50.0),
-            # Across both categories bread's spike enters: index 360 / 306 in week 5, 300 / 306 in week 6 (held out
-            # after the cut) and 400 / 406 elsewhere, so milk's level is 100 x 406 / 400 = 101.5 and weeks 5 (150)
-            # and 6 (100) take 101.5 x 360 / 306 and 101.5 x 300 / 306.
-            (None, 250.0 - 101.5 * 660.0 / 306.0),
+            # Across both categories bread's spike enters: index 360 / 306 in week 5 and 400 / 406 elsewhere, so
+            # milk's level is 100 x 406 / 400 = 101.5 and its promoted week 5 (150) takes 101.5 x 360 / 306.
+            (None, 150.0 - 101.5 * 360.0 / 306.0),
         ],
         ids=["within_category", "whole_input"],
     )

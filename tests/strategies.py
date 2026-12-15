@@ -36,6 +36,9 @@ DISCOUNT_SHARES = [0.0, 0.0, 0.0, 0.03, 0.1, 0.25]
 COMPLETE = "complete"
 NULLABLE_COLUMNS = ["transaction_date", "store_id", "unit_spend", "unit_qty", "unit_discount"]
 MISSING_FIELDS = [COMPLETE] * 6 + NULLABLE_COLUMNS
+# Enough lines that most stores sell most products in several weeks.
+HISTORY_MIN_LINES = 30
+HISTORY_MAX_LINES = 60
 
 
 @st.composite
@@ -115,3 +118,18 @@ def transactions(
         df[column] = df[column].mask(lines["missing"] == attribute)
     df[REGION_COL] = df[REGION_COL].mask(df[cols.store_id].isna())
     return df
+
+
+def long_histories(*, returns: bool = False, nulls: bool = False) -> st.SearchStrategy[pd.DataFrame]:
+    """Draws ``transactions`` with enough lines for a property that needs several weeks of each store and product.
+
+    Args:
+        returns (bool, optional): Whether a line may be a return. Defaults to False.
+        nulls (bool, optional): Whether a line may have a NULL date, store, spend, quantity or discount. Defaults to
+            False.
+
+    Returns:
+        st.SearchStrategy[pd.DataFrame]: The ``transactions`` strategy with ``HISTORY_MIN_LINES`` to
+            ``HISTORY_MAX_LINES`` lines.
+    """
+    return transactions(min_lines=HISTORY_MIN_LINES, max_lines=HISTORY_MAX_LINES, returns=returns, nulls=nulls)

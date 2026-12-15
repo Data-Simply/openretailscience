@@ -240,19 +240,22 @@ Rules the classes share:
   category share are then taken within each place. For `SalesMetrics`, put a period column there too.
 - `category_col` in the distribution classes must also be in `group_col`: CWD is measured inside one category, e.g.
   `group_col=["category", "brand"], category_col="category"`.
-- A line is a price cut when `unit_discount / (unit_spend + unit_discount) >= 0.05`; a NULL discount is no discount.
-- NULL `store_id` rows count in `sales` only; NULL `transaction_date` rows are dropped by every weekly measure.
+- A line is a price cut when `unit_discount / (unit_spend + unit_discount)` is from 0.05 to 1; a NULL discount is
+  no discount.
+- NULL `store_id` rows count in `sales` only; NULL `transaction_date` rows are dropped by every weekly measure; a
+  NULL `unit_spend` line adds no sales, units or selling store, and a NULL `unit_quantity` line adds no units.
 
 - `SalesMetrics(df, *, group_col=None, geography_cols=None)`. Needs `unit_spend`; `unit_quantity`, `unit_discount`
   optional. `sales`, `sales_share_of_category` (over all groups' sales: filter to one category first), `units`,
-  `avg_price`, `markdown_spend` (price-cut lines), `weighted_avg_pct_price_cut` /
+  `avg_price` (`sales / units`), `markdown_spend` (price-cut lines), `weighted_avg_pct_price_cut` /
   `weighted_avg_pct_price_reduction` (currently computed the same way), `weighted_avg_base_price`
   (`(sales + markdown_spend) / units`).
 - `BaselineMetrics(df, *, group_col=None, category_col=None, geography_cols=None, store_acv_col=None)`. Needs
   `unit_spend`, `transaction_date` (tz-naive); uses `store_id` when present. Base is estimated per store, item and
-  week: a promoted store-item-week (any price-cut line) and the store-item's following week are held out and take
-  the store-item's level times that week's index (store-items not held out against their usual sales, within
-  `category_col` when given); every other store-item-week keeps its sales. Results add up across any grouping.
+  week: a promoted store-item-week (any price-cut line) takes the store-item's level times that week's index
+  (unpromoted store-items against their usual sales, within `category_col` when given); every other
+  store-item-week keeps its sales, so only promoted weeks have incremental sales. Results add up across any
+  grouping.
   `sales` always. `unit_discount` with `product_id` adds `base_sales`,
   `incremental_sales`, `baseline_sales`, `normal_sales` / `bump_sales` (currently computed the same way as base /
   incremental), `pct_baseline_sales_to_total_sales` and `pct_incremental_sales_to_total_sales` (over the group's
@@ -271,8 +274,7 @@ Rules the classes share:
   is the sum of the rows whose label includes it): `sales`, `base_decomposed_sales`,
   `incremental_decomposed_sales`, `share_of_decomposed_base` (sums to 1 per group),
   `pct_base_decomposed_sales_to_total_sales`, `pct_incremental_decomposed_sales`. Estimated as in
-  `BaselineMetrics` with flagged store-item-weeks held out; the store-item's week after a flagged one is held out
-  too and keeps its own label, so the post-promotion dip is negative incremental under `"none"`.
+  `BaselineMetrics` with flagged store-item-weeks in place of price cuts, so `"none"` has no incremental sales.
 - `StoreDistributionMetrics(df, *, group_col=None, category_col=None, category_value=None, geography_cols=None,
   store_acv_col=None)`. Needs `unit_spend`, `store_id`. `sales`, `stores`, `stores_pct`, `selling_store_weight` /
   `total_acv` (in millions), `pct_acv`, `pct_cwd` and `sales_per_point_cwd` (need `category_col`, in `group_col`),
