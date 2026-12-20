@@ -1,19 +1,19 @@
 default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.4.0
+    rev: 91ab4bf57e58b32adf1a122681f6ebe164d081c8  # frozen: v4.4.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
         args: []
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: "v0.17.2"
+    rev: f368fb366ff7f2f808dd324b83a6d32267799e19  # frozen: v0.17.2
     hooks:
       - id: ruff-check
         args: ["--fix"]
       - id: ruff-format
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -22,13 +22,13 @@ repos:
       - id: debug-statements
         language_version: python3
   - repo: https://github.com/kynan/nbstripout
-    rev: 0.9.1
+    rev: 34071b78c181af3bf5af955c1426466e096fc3db  # frozen: 0.9.1
     hooks:
       - id: nbstripout
         files: \.(ipynb)$
         args: [--keep-output, --drop-empty-cells]
   - repo: https://github.com/ComPWA/taplo-pre-commit
-    rev: v0.9.3
+    rev: ade0f95ddcf661c697d4670d2cfcbe95d0048a0a  # frozen: v0.9.3
     hooks:
       - id: taplo-format
         name: Format TOML files
@@ -39,13 +39,13 @@ repos:
         args: ["--config", "taplo.toml"]
         exclude: ^tests/toml_files/corrupt.toml$
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.50.0
+    rev: cbcdc463be5464e25e3e955a511599a67b9b987f  # frozen: v0.50.0
     hooks:
       - id: markdownlint
         args: ["--config", ".markdownlint.json"]
         exclude: ^\.claude/
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.31.1
+    rev: c92afdf2c6ca336aaa8f39e2bd8d48f62dbd8e1f  # frozen: v1.31.1
     hooks:
       # zizmor enables online audits whenever GH_TOKEN/GITHUB_TOKEN is in the
       # environment, so audit depth would otherwise vary by machine. CI runs this

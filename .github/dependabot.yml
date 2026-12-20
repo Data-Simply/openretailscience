@@ -31,3 +31,17 @@ updates:
     groups:
       actions-minor-patch:
         update-types: ["minor", "patch"]
+
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    labels: ["dependencies", "minor-change"]
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps-dev)"
+    groups:
+      pre-commit-hooks:
+        patterns: ["*"]
