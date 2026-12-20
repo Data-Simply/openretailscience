@@ -261,7 +261,7 @@ class SegTransactionStats:
         self,
         data: pd.DataFrame | ibis.Table,
         *,
-        segment_col: str | list[str] = "segment_name",
+        segment_col: str | list[str] | None = "segment_name",
         extra_aggs: dict[str, tuple[str, str]] | None = None,
         rollup_value: Any | list[Any] | None = None,  # noqa: ANN401 - Any is required for ibis.literal typing
         grouping_sets: Literal["rollup", "cube", "total"] | list[tuple[str, ...]] | None = None,
@@ -274,8 +274,9 @@ class SegTransactionStats:
             data (pd.DataFrame | ibis.Table): The transaction data. Must contain unit_spend and
                 transaction_id; customer_id and unit_quantity are optional and add the
                 customer-based and quantity-based columns when present.
-            segment_col (str | list[str], optional): The column or list of columns to use for
-                the segmentation. Defaults to "segment_name".
+            segment_col (str | list[str] | None, optional): The column or list of columns to use for
+                the segmentation. None or [] returns a single row of metrics over all the data, with no
+                segment columns. Defaults to "segment_name".
             extra_aggs (dict[str, tuple[str, str]], optional): Additional aggregations. Keys are
                 output column names; values are (column_name, aggregation_function) tuples, e.g.
                 {"stores": ("store_id", "nunique")} counts unique store_ids. The function is any
@@ -305,8 +306,9 @@ class SegTransactionStats:
                 Defaults to False.
 
         Raises:
-            ValueError: If grouping_sets is an unknown string or an empty list, or a spec tuple holds
-                more than one or an empty cube()/rollup() result; if the grouping sets and
+            ValueError: If grouping_sets or expected_segments is set without segment_col columns; if grouping_sets
+                is an unknown string or an empty list, or a spec tuple holds more than one or an empty
+                cube()/rollup() result; if the grouping sets and
                 segment_col do not cover each other; if rollup_value is set without grouping_sets, or
                 is a list whose length does not match segment_col; if rollup_value can't be cast to its
                 segment_col column's type; if the data.unknown_customer_value option is set and the data has
@@ -322,7 +324,16 @@ class SegTransactionStats:
         cols = ColumnHelper()
         unknown_customer_value = get_option("data.unknown_customer_value")
 
-        segment_col = ensure_columns(data, segment_col, "segment_col")
+        if segment_col is None or (isinstance(segment_col, list) and len(segment_col) == 0):
+            segment_col = []
+            if grouping_sets is not None or expected_segments is not None:
+                msg = (
+                    "grouping_sets and expected_segments need segment_col columns; with no segment_col the result is "
+                    "already the single total row. Drop them or pass segment_col."
+                )
+                raise ValueError(msg)
+        else:
+            segment_col = ensure_columns(data, segment_col, "segment_col")
 
         # segment_col is already validated above; only the function's hard-coded requirements remain.
         ensure_data_has_columns(
@@ -367,7 +378,7 @@ class SegTransactionStats:
             expected_segments,
         )
 
-        if sort_by:
+        if sort_by and len(segment_col) > 0:
             self.table = self.table.order_by(segment_col)
 
     @staticmethod
