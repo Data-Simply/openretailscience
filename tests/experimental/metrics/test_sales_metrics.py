@@ -378,6 +378,13 @@ VALUE_CASES = [
         id="nan_discount_is_no_discount",
     ),
     pytest.param(
+        {cols.unit_spend: [10.0, 8.0], cols.unit_qty: [2, np.nan], cols.unit_discount: [0.0, 2.0]},
+        None,
+        # The line with no quantity adds its spend and markdown but no units: (18 + 2) / 2.
+        {"markdown_spend": [2.0], "weighted_avg_base_price": [10.0]},
+        id="line_without_quantity_adds_spend_and_markdown_to_the_base_price",
+    ),
+    pytest.param(
         {cols.unit_spend: [10.0, np.nan, 6.0], cols.unit_qty: [2, 1, 1], cols.unit_discount: [0.0, 2.0, 2.0]},
         None,
         {
