@@ -44,7 +44,11 @@ uv run pre-commit install  # the hooks mirror CI: ruff, conventional commits, py
 uv run pytest
 ```
 
-To test every supported Python version, install them and run `tox -p auto` (`uv sync` installs tox).
+To test every supported Python version (uv downloads any that are missing, and leaves `.venv` alone):
+
+```bash
+for v in 3.11 3.12 3.13 3.14; do uv run --isolated --locked --python $v pytest; done
+```
 
 Integration tests run the analyses against PySpark, BigQuery, Snowflake, Databricks, SQL Server and Oracle. See
 [tests/integration/README.md](tests/integration/README.md) for credentials and commands.
