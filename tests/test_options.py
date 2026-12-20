@@ -1,13 +1,13 @@
 """Tests for the Options module."""
 
 import re
+import tomllib
 from pathlib import Path
 
 import ibis
 import numpy as np
 import pandas as pd
 import pytest
-import toml
 
 import openretailscience.options as opt
 
@@ -390,9 +390,9 @@ class TestOptions:
         assert options.describe_option("data.unknown_customer_value").endswith("(current value: ibis.null())")
 
     def test_load_invalid_format_toml(self):
-        """Test loading an invalid TOML file raises a TomlDecodeError."""
+        """Test loading an invalid TOML file raises a TOMLDecodeError."""
         test_file_path = Path("tests/toml_files/corrupt.toml").resolve()
-        with pytest.raises(toml.TomlDecodeError):
+        with pytest.raises(tomllib.TOMLDecodeError):
             opt.Options.load_from_toml(test_file_path)
 
     def test_load_valid_toml(self):
@@ -438,8 +438,8 @@ class TestOptions:
         copies the file.
         """
         template_path = Path("options_template.toml").resolve()
-        with template_path.open() as f:
-            template_data = toml.load(f)
+        with template_path.open("rb") as f:
+            template_data = tomllib.load(f)
 
         flat_template: dict[str, opt.OptionTypes] = {}
         for section, options in template_data.items():
