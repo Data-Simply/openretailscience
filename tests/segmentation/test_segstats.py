@@ -320,6 +320,13 @@ class TestInputValidation:
                 id="expected_segments_without_segment_col",
             ),
             pytest.param(
+                {"segment_col": None, "rollup_value": "All stores"},
+                {},
+                ValueError,
+                r"rollup_value labels rolled-up rows, and with grouping_sets=None there are none",
+                id="rollup_value_without_segment_col",
+            ),
+            pytest.param(
                 {"segment_col": pd.Index([cols.store_id])},
                 {},
                 TypeError,

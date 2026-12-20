@@ -308,11 +308,11 @@ class SegTransactionStats:
         Raises:
             ValueError: If grouping_sets or expected_segments is set without segment_col columns; if grouping_sets
                 is an unknown string or an empty list, or a spec tuple holds more than one or an empty
-                cube()/rollup() result; if the grouping sets and
-                segment_col do not cover each other; if rollup_value is set without grouping_sets, or
-                is a list whose length does not match segment_col; if rollup_value can't be cast to its
-                segment_col column's type; if the data.unknown_customer_value option is set and the data has
-                no customer_id column; or if expected_segments' columns aren't exactly segment_col.
+                cube()/rollup() result; if the grouping sets and segment_col do not cover each other; if
+                rollup_value is set without grouping_sets, or is a list whose length does not match segment_col;
+                if rollup_value can't be cast to its segment_col column's type; if the data.unknown_customer_value
+                option is set and the data has no customer_id column; or if expected_segments' columns aren't
+                exactly segment_col.
             TypeError: If grouping_sets is not a str, list or None; if a grouping_sets list element is not a
                 tuple, or holds a column that isn't a str, or a spec tuple holds a list that isn't a list of tuples;
                 if unit_spend or unit_quantity is not numeric; if the data.unknown_customer_value option
