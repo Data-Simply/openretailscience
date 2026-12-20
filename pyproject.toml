@@ -19,7 +19,6 @@ dependencies = [
     "scipy>=1.14.1,<2",
     "sqlglot>=25.18,<31",
     "textalloc>=1.2.1",
-    "toml>=0.10.2,<0.11",
     "tqdm>=4.66.1,<5",
 ]
 description = "Retail analytics in Python: RFM, HML and threshold segmentation, gain/loss, cross-shop, cohort retention, revenue trees and market basket analysis, on pandas or in your database via Ibis"
@@ -97,6 +96,9 @@ default-groups   = [ "dev", "docs", "examples" ]
 required-version = ">=0.10.0,<0.13.0"
 # soupsieve (docs/examples only) has no fixed release for Python <3.11.5; the published requires-python is unaffected.
 environments = [ "python_full_version >= '3.11.5'" ]
+# Matches Dependabot's cooldown, so a manual `uv lock --upgrade` can't pull in a just-published (possibly
+# compromised) release either. Bypass for one package with `--exclude-newer-package <name>=<date>`.
+exclude-newer = "7 days"
 
 [tool.ruff]
 line-length    = 120

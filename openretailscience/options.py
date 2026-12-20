@@ -1,6 +1,7 @@
 """Pandas-like options system (get/set/reset + ``option_context``)."""
 
 import difflib
+import tomllib
 from collections.abc import Generator
 from contextlib import contextmanager
 from numbers import Integral
@@ -8,7 +9,6 @@ from pathlib import Path
 
 import ibis
 import pandas as pd
-import toml
 
 from openretailscience.constants import COLORS
 
@@ -445,8 +445,8 @@ class Options:
         """
         options_instance = cls()
 
-        with open(file_path) as f:
-            toml_data = toml.load(f)
+        with open(file_path, "rb") as f:
+            toml_data = tomllib.load(f)
 
         for section, options in toml_data.items():
             for option_name, option_value in Options.flatten_options(section, options).items():
