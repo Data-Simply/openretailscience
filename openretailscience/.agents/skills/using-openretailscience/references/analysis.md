@@ -24,6 +24,8 @@ from openretailscience.segmentation.segstats import SegTransactionStats, cube, r
   unless `sort_by=True`; columns a grouping set omits hold `rollup_value`; zero-denominator ratios are null).
   Rolled-up rows are labeled `"Total"` by default, which only fits string columns: a rolled-up int or boolean
   segment column raises unless you pass a `rollup_value` of its type. `rollup_value` requires `grouping_sets`.
+  For overall KPIs with no segmentation, pass `segment_col=None` (or `[]`): one row, no segment columns, and
+  `grouping_sets` and `expected_segments` must be left unset.
   With the `data.unknown_customer_value` option set (`references/configuration.md`), plain metrics cover identified
   customers only, and spend/transactions/units (+ their ratios and extra_aggs) gain `_unknown`/`_total` variants;
   customers do not.

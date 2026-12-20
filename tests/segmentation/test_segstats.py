@@ -118,6 +118,26 @@ class TestMetrics:
         )
         pd.testing.assert_frame_equal(segment_stats, pd.DataFrame(expected))
 
+    @pytest.mark.parametrize("segment_col", [None, []], ids=["none", "empty_list"])
+    @pytest.mark.parametrize("sort_by", [False, True])
+    def test_no_segment_col_returns_single_total_row(self, base_df, segment_col, sort_by):
+        """Without segment columns the result is one row of metrics over all transactions."""
+        segment_stats = SegTransactionStats(base_df, segment_col=segment_col, sort_by=sort_by).df
+        expected = pd.DataFrame(
+            {
+                cols.agg.unit_spend: [1000.0],
+                cols.agg.transaction_id: [5],
+                cols.agg.customer_id: [5],
+                cols.agg.unit_qty: [100],
+                cols.calc.spend_per_cust: [200.0],
+                cols.calc.spend_per_trans: [200.0],
+                cols.calc.trans_per_cust: [1.0],
+                cols.calc.price_per_unit: [10.0],
+                cols.calc.units_per_trans: [20.0],
+            },
+        )
+        pd.testing.assert_frame_equal(segment_stats, expected)
+
     def test_multiple_segment_columns(self):
         """Test that the class correctly handles multiple segment columns."""
         df = pd.DataFrame(
@@ -286,11 +306,32 @@ class TestInputValidation:
                 id="missing_segment_col",
             ),
             pytest.param(
-                {"segment_col": []},
+                {"segment_col": None, "grouping_sets": "total"},
                 {},
                 ValueError,
-                "segment_col must not be an empty list",
-                id="empty_segment_col",
+                r"grouping_sets and expected_segments need segment_col columns",
+                id="grouping_sets_without_segment_col",
+            ),
+            pytest.param(
+                {"segment_col": [], "expected_segments": pd.DataFrame({cols.store_id: ["Camden", "York"]})},
+                {},
+                ValueError,
+                r"grouping_sets and expected_segments need segment_col columns",
+                id="expected_segments_without_segment_col",
+            ),
+            pytest.param(
+                {"segment_col": None, "rollup_value": "All stores"},
+                {},
+                ValueError,
+                r"rollup_value labels rolled-up rows, and with grouping_sets=None there are none",
+                id="rollup_value_without_segment_col",
+            ),
+            pytest.param(
+                {"segment_col": pd.Index([cols.store_id])},
+                {},
+                TypeError,
+                r"segment_col must be a string or list of strings\. Got Index\.",
+                id="segment_col_index",
             ),
             # Exhaustive extra_aggs cases live in tests/core/test_validation.py; this pins the constructor wiring.
             pytest.param(
