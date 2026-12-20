@@ -222,6 +222,16 @@ jobs:
         with:
           name: build
           path: dist
+      # dist/ comes from the unprivileged build job: refuse to attest or publish anything but the two expected files.
+      - name: Check dist matches the release version
+        run: |
+          expected="$(printf '%s\n' "openretailscience-$RELEASE_TAG-py3-none-any.whl" "openretailscience-$RELEASE_TAG.tar.gz")"
+          actual="$(LC_ALL=C ls dist)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::dist/ does not hold exactly the $RELEASE_TAG wheel and sdist. Found:"
+            echo "$actual"
+            exit 1
+          fi
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
