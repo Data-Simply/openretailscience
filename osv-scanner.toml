@@ -1,9 +1,17 @@
 # OSV-Scanner vulnerability suppressions.
 #
 # Every entry must carry a `reason`. Entries for advisories that may eventually
-# ship a fix carry an `ignoreUntil` date so the suppression expires and the
+# ship a fix carry an `effectiveUntil` date so the suppression expires and the
 # advisory resurfaces for re-review; entries for permanent false positives omit
 # it. Both the PyPI (PYSEC) and GitHub/CVE identifiers are listed per advisory so
 # the ignore matches whichever id OSV-Scanner surfaces.
-#
-# No active suppressions.
+
+[[IgnoredVulns]]
+effectiveUntil = 2027-01-05T00:00:00Z
+id             = "GHSA-rr9w-vmjp-9cg9"
+reason         = "pillow 13.0.0 (runtime, via matplotlib): an ImageMath integer divide or modulo of INT32_MIN by -1 can crash on a crafted TIFF. No fixed release yet. openretailscience never imports PIL, and the docs scripts that do don't use ImageMath. Remove once a fixed pillow is locked."
+
+[[IgnoredVulns]]
+effectiveUntil = 2027-01-05T00:00:00Z
+id             = "CVE-2026-137940"
+reason         = "pillow 13.0.0 (runtime, via matplotlib): an ImageMath integer divide or modulo of INT32_MIN by -1 can crash on a crafted TIFF. No fixed release yet. openretailscience never imports PIL, and the docs scripts that do don't use ImageMath. Remove once a fixed pillow is locked."
