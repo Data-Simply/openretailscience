@@ -62,7 +62,7 @@ dev = [
     "pytest-cov>=4.1.0,<8",
     "pytest-mock>=3.14.0,<4",
     "pytest>=9.0.3,<10",
-    "ruff==0.17.2",
+    "ruff==0.17.7",
 ]
 docs = [
     "mkdocs-jupyter>=0.24.6,<0.27",
