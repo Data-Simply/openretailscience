@@ -4,14 +4,18 @@ import ibis
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pandas.testing import assert_frame_equal
 
 from openretailscience.experimental.metrics.sales_metrics import SalesMetrics
 from openretailscience.options import ColumnHelper
+from strategies import REGION_COL, transactions
 
 cols = ColumnHelper()
 
 BRAND = "brand_name"
+WEEK = "week"
 ALL_METRIC_COLS = [
     "sales",
     "sales_share_of_category",
@@ -174,6 +178,12 @@ VALUE_CASES = [
         BRAND,
         {BRAND: ["Crunchy Bites", "Fizzy Pop"], "avg_price": [np.nan, 2.0]},
         id="avg_price-zero_quantity_is_nan",
+    ),
+    pytest.param(
+        {cols.unit_spend: [10.0, 8.0], cols.unit_qty: [2.0, np.nan]},
+        None,
+        {"sales": [18.0], "units": [2.0], "avg_price": [9.0]},
+        id="avg_price-is_sales_over_units_when_a_line_has_no_quantity",
     ),
     pytest.param(
         {
@@ -356,18 +366,32 @@ VALUE_CASES = [
         id="surcharge_is_not_a_price_cut",
     ),
     pytest.param(
+        {cols.unit_spend: [1.0, 8.0], cols.unit_discount: [-2.0, 2.0]},
+        None,
+        {"markdown_spend": [2.0], "weighted_avg_pct_price_cut": [0.2]},
+        id="surcharge_above_the_price_is_not_a_price_cut",
+    ),
+    pytest.param(
         {cols.unit_spend: [10.0, 8.0], cols.unit_qty: [2, 1], cols.unit_discount: [np.nan, 2.0]},
         None,
         {"markdown_spend": [2.0], "weighted_avg_base_price": [20.0 / 3]},
         id="nan_discount_is_no_discount",
     ),
     pytest.param(
+        {cols.unit_spend: [10.0, 8.0], cols.unit_qty: [2, np.nan], cols.unit_discount: [0.0, 2.0]},
+        None,
+        # The line with no quantity adds its spend and markdown but no units: (18 + 2) / 2.
+        {"markdown_spend": [2.0], "weighted_avg_base_price": [10.0]},
+        id="line_without_quantity_adds_spend_and_markdown_to_the_base_price",
+    ),
+    pytest.param(
         {cols.unit_spend: [10.0, np.nan, 6.0], cols.unit_qty: [2, 1, 1], cols.unit_discount: [0.0, 2.0, 2.0]},
         None,
         {
             "sales": [16.0],
-            "units": [4],
-            "avg_price": [4.0],
+            # The NULL-spend line's unit is not sold at a known price: 16 / 3.
+            "units": [3],
+            "avg_price": [16.0 / 3],
             "markdown_spend": [2.0],
             "weighted_avg_pct_price_cut": [0.25],
             "weighted_avg_pct_price_reduction": [0.25],
@@ -459,6 +483,14 @@ class TestSalesMetrics:
         result = SalesMetrics(df, group_col=[cols.store_id, BRAND], geography_cols=cols.store_id).df
         result = result.sort_values([cols.store_id, BRAND]).reset_index(drop=True)
         assert result["sales_share_of_category"].tolist() == [0.5, 0.5, 0.0625, 0.9375]
+
+    @given(df=transactions(), geography_cols=st.sampled_from([REGION_COL, WEEK, [REGION_COL, WEEK]]))
+    def test_category_shares_sum_to_one_within_each_geography(self, df, geography_cols):
+        """With a region, a week or both as geography, the brands' shares of category sum to 1 in each of them."""
+        df = df.assign(**{WEEK: df[cols.transaction_date].dt.to_period("W").dt.start_time})
+        geography = [geography_cols] if isinstance(geography_cols, str) else geography_cols
+        result = SalesMetrics(df, group_col=[*geography, BRAND], geography_cols=geography_cols).df
+        np.testing.assert_allclose(result.groupby(geography)["sales_share_of_category"].sum(), 1.0)
 
     def test_base_price_is_sales_plus_markdown_per_unit(self):
         """On complete lines the base price equals (sales + markdown_spend) / units from the class's own columns."""

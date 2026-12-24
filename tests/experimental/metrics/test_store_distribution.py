@@ -229,6 +229,27 @@ class TestSellingStore:
             pd.DataFrame({cols.product_id: [501, 502], STORES_COL: [2, 1]}),
         )
 
+    def test_line_without_spend_does_not_sell(self):
+        """Store 102's only 501 line has a unit but no spend, so store 101 alone sells 501: 100 of 150 ACV."""
+        df = pd.DataFrame(
+            {
+                cols.store_id: [101, 102, 102],
+                cols.product_id: [501, 501, 502],
+                cols.unit_qty: [1, 1, 1],
+                cols.unit_spend: [100.0, None, 50.0],
+            },
+        )
+        result = StoreDistributionMetrics(df, group_col=cols.product_id).df
+        expected = pd.DataFrame(
+            {
+                cols.product_id: [501, 502],
+                STORES_COL: [1, 1],
+                STORES_PCT_COL: [0.5, 0.5],
+                "pct_acv": [100 / 150, 50 / 150],
+            },
+        )
+        assert_frame_equal(_select(result, [cols.product_id], [STORES_COL, STORES_PCT_COL, "pct_acv"]), expected)
+
     @pytest.mark.parametrize("has_quantity", [True, False], ids=["net_quantity", "net_spend"])
     def test_full_return_netting_to_a_float_residue_does_not_sell(self, has_quantity):
         """Store 101 returned both of its 501 lines: 0.1 + 0.2 - 0.1 - 0.2 is 2.8e-17 in floats, not a sale."""

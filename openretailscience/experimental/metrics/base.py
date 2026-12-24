@@ -18,10 +18,11 @@ MONTHS_PER_PERIOD = {"month": 1, "quarter": 3, "year": MONTHS_PER_YEAR}
 
 
 def is_price_cut(spend: ir.NumericValue, discount: ir.NumericValue) -> ir.BooleanValue:
-    """Tests whether a line's discount is at least ``MIN_PRICE_REDUCTION`` of its undiscounted price.
+    """Tests whether a line's discount is at least ``MIN_PRICE_REDUCTION``, and at most all, of its undiscounted price.
 
     Also true for the return of such a line, whose spend and discount are both negative, so summing the discount
-    over these lines nets a return off. NULL when spend or discount is NULL.
+    over these lines nets a return off. A discount beyond the undiscounted price means that price and the spend
+    have opposite signs, which is no price cut. NULL when spend or discount is NULL.
 
     Args:
         spend (ir.NumericValue): The line's spend after discount.
@@ -32,7 +33,7 @@ def is_price_cut(spend: ir.NumericValue, discount: ir.NumericValue) -> ir.Boolea
     """
     # Cast first: on Spark and Snowflake a DECIMAL ratio keeps about 6 decimal places.
     share = discount.cast("float64") / (spend + discount).cast("float64").nullif(0)
-    return share >= MIN_PRICE_REDUCTION - PRICE_REDUCTION_TOLERANCE
+    return (share >= MIN_PRICE_REDUCTION - PRICE_REDUCTION_TOLERANCE) & (share <= 1 + PRICE_REDUCTION_TOLERANCE)
 
 
 def periods_between(start: ir.TemporalValue, end: ir.TemporalValue, period: str) -> ir.IntegerValue:

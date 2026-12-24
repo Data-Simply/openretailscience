@@ -3,6 +3,7 @@
 import pandas as pd
 import pytest
 from hypothesis import given
+from hypothesis import strategies as st
 from pandas.testing import assert_frame_equal, assert_series_equal
 
 from openretailscience.experimental.metrics._distribution import POINTS_SCALE
@@ -21,6 +22,8 @@ FEATURE = "feature"
 RTOL = 1e-9
 STORES_COL = get_option("column.agg.store_id")
 STORES_PCT_COL = ColumnHelper.join_options("column.agg.store_id", "column.suffix.percent")
+# Lines with returns, and lines with a NULL date, store, spend, quantity or discount.
+LINES = st.one_of(transactions(returns=True), transactions(nulls=True))
 
 
 def _by(result: pd.DataFrame, key: str, column: str) -> pd.Series:
@@ -60,7 +63,7 @@ class TestSalesAgree:
 class TestDistributionAgrees:
     """The three distribution classes give the same distribution where their measures coincide."""
 
-    @given(df=transactions(returns=True))
+    @given(df=LINES)
     def test_tdp_of_one_product_is_its_pct_acv_in_points(self, df):
         """Grouped by product, each group holds one item, so its TDP is that product's % ACV in points."""
         tdp = _by(ItemDistributionMetrics(df, group_col=cols.product_id).df, cols.product_id, "tdp")
@@ -78,7 +81,7 @@ class TestDistributionAgrees:
 class TestScopeMatchesFiltering:
     """A row scoped by a category or geography column equals the same measure on the input filtered to that value."""
 
-    @given(df=transactions(returns=True))
+    @given(df=LINES)
     def test_pct_cwd_is_pct_acv_within_the_category(self, df):
         """Inside one category a store's weight is its category spend, so % CWD is % ACV of the filtered input."""
         category = df[CATEGORY_COL].iloc[0]
@@ -87,7 +90,7 @@ class TestScopeMatchesFiltering:
         filtered = StoreDistributionMetrics(df[df[CATEGORY_COL] == category], group_col=BRAND_COL).df
         assert_series_equal(_by(scoped, BRAND_COL, "pct_cwd"), _by(filtered, BRAND_COL, "pct_acv"), rtol=RTOL)
 
-    @given(df=transactions(returns=True))
+    @given(df=LINES)
     def test_geography_cols_match_filtering_to_the_region(self, df):
         """With the region as geography, a region's rows equal the class run on that region's lines alone."""
         region = df[REGION_COL].iloc[0]
@@ -100,7 +103,7 @@ class TestScopeMatchesFiltering:
             rtol=RTOL,
         )
 
-    @given(df=transactions(returns=True))
+    @given(df=LINES)
     def test_share_of_category_within_a_region_matches_filtering(self, df):
         """With the region as geography, a brand's share of category is its share of that region's sales."""
         region = df[REGION_COL].iloc[0]

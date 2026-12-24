@@ -61,15 +61,16 @@ def weighted_cells(
             Defaults to None, for the store's spend over the whole table, or 0 when that is not positive.
 
     Returns:
-        ibis.Table: ``keys`` plus ``SPEND``, ``NET_QUANTITY`` when the table has ``unit_quantity``, ``STORE_ACV``
-            (the store's weight) and, with a category, ``CATEGORY_STORE`` (the store's spend in the cell's category,
-            or 0 when that is not positive). NULL stores and categories are ordinary partition values.
+        ibis.Table: ``keys`` plus ``SPEND``, ``NET_QUANTITY`` (the quantity of the lines with a spend) when the
+            table has ``unit_quantity``, ``STORE_ACV`` (the store's weight) and, with a category, ``CATEGORY_STORE``
+            (the store's spend in the cell's category, or 0 when that is not positive). NULL stores and categories
+            are ordinary partition values.
     """
     # Float from the first sum: a DECIMAL spend would otherwise keep the engine's decimal scale through the ratios.
     aggs = {SPEND: _[unit_spend_col].sum().cast("float64")}
     quantity_col = get_option("column.unit_quantity")
     if quantity_col in table.columns:
-        aggs[NET_QUANTITY] = _[quantity_col].sum()
+        aggs[NET_QUANTITY] = _[quantity_col].sum(where=_[unit_spend_col].notnull())
     if store_acv_col is not None:
         aggs[STORE_ACV] = _[store_acv_col].max().cast("float64")
     cells = table.group_by(keys).aggregate(**aggs)
