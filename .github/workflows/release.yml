@@ -164,6 +164,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: build
+    environment:
+      name: release
     permissions:
       contents: write
       id-token: write
@@ -171,11 +173,13 @@ jobs:
       pull-requests: write
     steps:
       # zizmor: ignore[artipacked] this job pushes the version-bump commit and
-      # tag, so it requires the GITHUB_TOKEN persisted by actions/checkout. It
-      # uploads no artifacts, so the token is not exposed.
+      # tag, so it requires the deploy key persisted by actions/checkout. It
+      # uploads no artifacts, so the key is not exposed.
       - name: Checkout # zizmor: ignore[artipacked]
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The ruleset on main blocks direct pushes, including GITHUB_TOKEN's; only this key bypasses it.
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
           # PR labelling reads the previous release's commit date.
           fetch-depth: 0
       - name: Setup Python
