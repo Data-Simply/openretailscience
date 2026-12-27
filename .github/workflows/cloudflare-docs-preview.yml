@@ -12,6 +12,8 @@ on:
       - "docs/**"
       - "mkdocs.yml"
 
+permissions: {}
+
 jobs:
   deploy-preview:
     runs-on: ubuntu-latest
