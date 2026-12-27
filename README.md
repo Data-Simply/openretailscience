@@ -197,7 +197,7 @@ install_skills()
 
 [Data Simply](https://datasimply.co) maintains OpenRetailScience. It grew out of analytics work for retailers
 including Loblaws, Sainsbury's, Sephora, Coles, Migros, Auchan, Metro, Nectar, IKI, GANNI, Mindful Chef and
-Domino's Pizza. For help with your own retail analytics, [email us](mailto:murray@datasimply.co).
+Domino's Pizza.
 
 ## Contributing
 

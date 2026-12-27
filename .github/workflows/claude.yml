@@ -12,6 +12,8 @@ on:
   pull_request_review:
     types: [submitted]
 
+permissions: {}
+
 jobs:
   authorize:
     if: |
