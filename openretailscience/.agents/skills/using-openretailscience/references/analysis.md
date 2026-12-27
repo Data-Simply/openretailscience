@@ -91,11 +91,27 @@ from openretailscience.analysis.composite_rank import CompositeRank
 from openretailscience.analysis.haversine import haversine_distance
 ```
 
-- `CrossShop(df, group_1_col, group_1_val, group_2_val, ...)` — 2/3-way overlap.
-  `.cross_shop_df` (one row per customer, incl. "No Groups"), `.cross_shop_table_df` (`percent` = fraction of
-  summed `value_col`, spend by default; use `value_col="customer_id", agg_func="nunique"` for customer shares,
-  which names the count column `customer_id_nunique` in both frames);
-  `.plot(vary_size=False, ...)` → Venn.
+- `CrossShop(df, label_col, group_col=None, max_groups=25)` — overlap of the groups in `label_col`. Each row's
+  group is its label; null labels are ignored. Filter the rows to the groups wanted first
+  (`df[df.brand.isin([...])]`), or, when a group is a set of products, label them with
+  `filter_and_label_by_condition(ibis.memtable(df), {...}, label_col=...)` (a row gets only its first matching
+  label, so a product in two sets counts in the first only). More than `max_groups` distinct labels
+  raises (an unfiltered `brand` column or `product_id` would), as do fewer than two. `group_col` defaults to the
+  customer column (null and `data.unknown_customer_value` customers are left out); pass `transaction_id` for
+  baskets. Needs `transaction_id` and `unit_spend`. Lazy: queries run on first read.
+    - `.labels`: the distinct labels, sorted; `group_i` is `labels[i - 1]`. Read it to know which group is which.
+    - `.df` (sorted singles, then pairs, ...) / `.table` (lazy): one row per region with `group_1..group_n` 0/1
+      flags, `group_labels` ("Greenvale, Hillcrest"), `members`, `spend`, `transactions` and `units` (only with
+      `unit_quantity`) over the rows in the groups, each followed by a `_share` of its total. `.table` has only regions
+      with members; with 2-3 groups `.df` has every region (zeros where empty).
+    - `.member_table` (lazy): one row per `group_col` value with its flags and `group_labels`.
+    - Per-customer spend is `df.spend / df.members`. "% of group 1's customers who also buy group 2" is
+      `df.members[df.group_1.eq(1) & df.group_2.eq(1)].sum() / df.members[df.group_1.eq(1)].sum()`.
+    - Transactions add up across regions only when each transaction has one `group_col` value (customers, baskets,
+      stores), not with `group_col="product_id"`.
+    - Plot with `venn.plot(cs.df, labels=cs.labels, value_col="members_share",
+      subset_label_formatter=lambda share: f"{share:.0%}")`; there is no `CrossShop.plot`. Without the formatter,
+      region labels are raw fractions such as 0.2020202.
 - `GainLoss(df, period_col, p1_value, p2_value, compare_col, focus_value, comparison_value, group_col=None,
   value_col=None, agg_func="sum")` — `agg_func` is "sum", "count" or "nunique". To compare against several
   values (e.g. every other brand in the category) or show display names, label a column first with

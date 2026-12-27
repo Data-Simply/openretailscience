@@ -1,58 +1,32 @@
-"""Unified integration tests for Cross Shop Analysis with multiple database backends."""
+"""Integration tests for CrossShop across database backends."""
 
+import pandas as pd
 import pytest
 
 from openretailscience.analysis.cross_shop import CrossShop
+from openretailscience.options import ColumnHelper
+
+cols = ColumnHelper()
 
 
 @pytest.mark.parametrize(
-    "group_3_col",
+    ("label_col", "labels", "group_col"),
     [
-        "category_1_name",
-        None,
+        pytest.param("brand_name", ["Apple", "Samsung", "Nike"], None, id="three_brands_by_customer"),
+        pytest.param(
+            "category_0_name",
+            ["Beauty", "Music", "Electronics", "Movies"],
+            cols.transaction_id,
+            id="four_categories_by_basket",
+        ),
     ],
 )
-def test_cross_shop_integration(transactions_table, group_3_col):
-    """Integration test for CrossShop using parameterized database backends.
+def test_cross_shop_matches_duckdb(transactions_table, duckdb_transactions_table, label_col, labels, group_col):
+    """The backend's regions match DuckDB's on the same transactions."""
+    local = duckdb_transactions_table.filter(duckdb_transactions_table[label_col].isin(labels))
+    expected = CrossShop(local, label_col=label_col, group_col=group_col).df
 
-    This test runs against both BigQuery and PySpark backends automatically
-    via pytest parameterization. The same test logic validates functionality
-    across different database systems.
+    rows = transactions_table.filter(transactions_table[label_col].isin(labels))
+    result = CrossShop(rows, label_col=label_col, group_col=group_col).df
 
-    Args:
-        transactions_table: Parameterized fixture providing either BigQuery
-                          or PySpark transactions table
-        group_3_col: Third grouping column parameter for testing
-    """
-    limited_table = transactions_table.limit(5000)
-    group_1_col = "brand_name"
-    group_2_col = "category_0_name"
-    group_1_vals = limited_table[group_1_col].execute().dropna().unique()
-    group_2_vals = limited_table[group_2_col].execute().dropna().unique()
-
-    group_1_val = group_1_vals[0]
-    group_2_val = group_2_vals[0]
-
-    group_3_val = None
-    if group_3_col is not None:
-        group_3_vals = limited_table[group_3_col].execute().dropna().unique()
-        if len(group_3_vals) == 0:
-            pytest.skip(f"Not enough unique values for {group_3_col}")
-        group_3_val = group_3_vals[0]
-
-    labels = ["Group 1", "Group 2"] if group_3_col is None else ["Group 1", "Group 2", "Group 3"]
-
-    cross_shop = CrossShop(
-        df=transactions_table,
-        group_1_col=group_1_col,
-        group_1_val=group_1_val,
-        group_2_col=group_2_col,
-        group_2_val=group_2_val,
-        group_3_col=group_3_col,
-        group_3_val=group_3_val,
-        labels=labels,
-        value_col="unit_quantity",
-        agg_func="count",
-    )
-
-    assert cross_shop is not None
+    pd.testing.assert_frame_equal(result, expected)

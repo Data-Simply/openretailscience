@@ -159,10 +159,12 @@ Example:
 
 ```python
 import pandas as pd
-from openretailscience.analysis import cross_shop
+from openretailscience.analysis import CrossShop
+from openretailscience.plots import venn
 
 df = pd.DataFrame({
     "customer_id": [1, 2, 3, 4, 5, 5, 6, 9, 7, 7, 8, 9, 5, 8],
+    "transaction_id": [101, 102, 103, 104, 105, 106, 107, 108, 109, 109, 110, 111, 112, 113],
     "category_name": [
         "Electronics", "Clothing", "Home", "Sports", "Clothing", "Electronics", "Electronics",
         "Clothing", "Home", "Electronics", "Clothing", "Electronics", "Home", "Home",
@@ -170,20 +172,22 @@ df = pd.DataFrame({
     "unit_spend": [100, 200, 300, 400, 200, 500, 100, 200, 300, 350, 400, 500, 250, 360],
 })
 
-cs_customers = cross_shop.CrossShop(
-    df,
-    group_1_col="category_name",
-    group_1_val="Electronics",
-    group_2_val="Clothing",
-    group_3_val="Home",
-    labels=["Electronics", "Clothing", "Home"],
-)
+# Keep the rows of the categories to compare; each one becomes a group
+categories = df[df["category_name"].isin(["Electronics", "Clothing", "Home"])]
+cs = CrossShop(categories, label_col="category_name")
 
-cs_customers.plot(
-    title="Customer Spend Overlap Across Categories",
+venn.plot(
+    cs.df,
+    labels=cs.labels,
+    value_col="members_share",
+    title="Customer Overlap Across Categories",
+    subset_label_formatter=lambda share: f"{share:.0%}",
     source_text="Source: OpenRetailScience",
 )
 ```
+
+`cs.labels` is `["Clothing", "Electronics", "Home"]`, the groups in the order of the `group_1`, `group_2` and `group_3`
+flags in `cs.df`. Each row of `cs.df` is one combination of categories, with its customers, spend and transactions.
 
 ### Gain Loss
 

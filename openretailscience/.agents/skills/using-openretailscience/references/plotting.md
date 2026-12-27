@@ -35,9 +35,10 @@ distinctive arguments are listed below; see each function's docstring for the re
 - `histogram.plot(df, value_col=None, group_col=None, clip_range=None, ...)` — histogram.
 - `waterfall.plot(amounts, labels, data_label_format=None, display_net_bar=False, ...)` —
   waterfall; also exposes `waterfall.format_data_labels(...)`.
-- `venn.plot(df, labels, vary_size=False, subset_label_formatter=None, ...)` — 2/3-set
-  Venn (df needs `groups`, a tuple of 0/1 flags in `labels` order, + `percent`, shown unscaled). Usually
-  reached via `CrossShop.plot`.
+- `venn.plot(df, labels, value_col, vary_size=False, subset_label_formatter=None, ...)` — 2/3-set
+  Venn: one row per region with 0/1 flags `group_1..group_n` (`group_i` is `labels[i - 1]`) and `value_col`,
+  shown unscaled (pass `subset_label_formatter=lambda share: f"{share:.0%}"` for shares). Usually
+  `venn.plot(cs.df, labels=cs.labels, value_col="members_share", subset_label_formatter=...)` for a `CrossShop`.
 - `heatmap.plot(df, cbar_label, colormap_style="discrete", y_col=None, ...)` — generic heatmap: `y_col`
   (or the index when None) labels the rows, every other column is a cell column.
 - `cohort.plot(df, cbar_label, percentage=True, y_col="min_period_shopped", ...)` — cohort heatmap (wraps
