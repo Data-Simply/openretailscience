@@ -1,7 +1,7 @@
-"""Venn and Euler diagrams from pre-aggregated subset sizes.
+"""Venn and Euler diagrams from pre-aggregated region sizes, such as ``CrossShop.df``.
 
-Only 2- or 3-set diagrams are supported; input is subset sizes (no aggregation is
-performed). vary_size=True switches from equal circles to area-accurate regions.
+Only 2- or 3-set diagrams are supported; no aggregation is performed. vary_size=True switches
+from equal circles to area-accurate regions.
 """
 
 from collections.abc import Callable
@@ -12,6 +12,7 @@ from matplotlib import pyplot as plt
 from matplotlib.axes import Axes, SubplotBase
 from matplotlib_set_diagrams import EulerDiagram, VennDiagram
 
+from openretailscience.core.validation import ensure_data_has_columns
 from openretailscience.options import PlotStyleHelper
 from openretailscience.plots.styles.colors import get_plot_colors
 from openretailscience.plots.styles.font_utils import get_font_properties
@@ -62,6 +63,7 @@ def _tighten_to_artists(ax: Axes, padding: float = 0.02) -> None:
 def plot(
     df: pd.DataFrame,
     labels: list[str],
+    value_col: str,
     title: str | None = None,
     eyebrow: str | None = None,
     subtitle: str | None = None,
@@ -72,15 +74,16 @@ def plot(
     subset_label_formatter: Callable | None = None,
     **kwargs: Any,  # noqa: ANN401
 ) -> SubplotBase:
-    """Plot a Venn or Euler diagram from the subset sizes in a DataFrame.
+    """Plot a Venn or Euler diagram from one row per region, as in ``CrossShop.df``.
 
-    df needs `groups`, a tuple (not a list) of 0/1 flags where flag i means membership of
-    `labels[i]`, and `percent`, the subset size, shown as given. The all-zero subset is
-    dropped.
+    df has 0/1 flag columns ``group_1`` ... ``group_n``, where ``group_i`` means membership of
+    ``labels[i - 1]``, and ``value_col``, the region's size, shown as given. A row with every
+    flag 0 is not drawn.
 
     Args:
-        df (pd.DataFrame): Frame with `groups` and `percent` columns.
+        df (pd.DataFrame): Frame with the flag columns and ``value_col``.
         labels (list[str]): Labels for the sets (2 or 3).
+        value_col (str): Column holding each region's size, e.g. "members_share".
         title (str, optional): Plot title.
         eyebrow (str, optional): Uppercase label rendered above the title.
         subtitle (str, optional): Supporting copy rendered below the title.
@@ -98,26 +101,32 @@ def plot(
         SubplotBase: The matplotlib axes object.
 
     Raises:
-        ValueError: If the number of sets (len(labels)) is not 2 or 3.
+        ValueError: If the number of sets (len(labels)) is not 2 or 3, a flag column or
+            ``value_col`` is missing, or two rows have the same flags.
 
     Examples:
+        >>> from openretailscience.analysis import CrossShop
         >>> from openretailscience.plots import venn
-        >>> overlap = pd.DataFrame({"groups": [(1, 0), (0, 1), (1, 1)], "percent": [0.35, 0.40, 0.25]})
+        >>> cs = CrossShop(transactions[transactions.category.isin(["Dairy", "Bakery"])], label_col="category")
         >>> ax = venn.plot(
-        ...     df=overlap, labels=["Online", "In store"], subset_label_formatter=lambda share: f"{share:.0%}",
-        ...     eyebrow="Channels", title="Where customers shop", subtitle="Share of customers",
+        ...     cs.df, labels=cs.labels, value_col="members_share", subset_label_formatter=lambda share: f"{share:.0%}",
+        ...     eyebrow="Cross-shopping", title="Most customers buy both", subtitle="Share of customers",
         ... )
     """
     num_sets = len(labels)
     if num_sets not in {MIN_SUPPORTED_SETS, MAX_SUPPORTED_SETS}:
         raise ValueError("Only 2-set or 3-set Venn diagrams are supported")
+    flags = [f"group_{i}" for i in range(1, num_sets + 1)]
+    ensure_data_has_columns(df, [*flags, value_col])
+    if df[flags].duplicated().any():
+        msg = f"df must have one row per region of {flags}; pass one label per group_i flag column."
+        raise ValueError(msg)
 
     default_colors = get_plot_colors(num_sets)
     colors = kwargs.pop("color", default_colors)
 
-    zero_group = (0, 0) if num_sets == MIN_SUPPORTED_SETS else (0, 0, 0)
-    percent_s = df.loc[df["groups"] != zero_group, ["groups", "percent"]].set_index("groups")["percent"]
-    subset_sizes = percent_s.to_dict()
+    regions = df[df[flags].any(axis=1)]
+    subset_sizes = dict(zip(regions[flags].itertuples(index=False, name=None), regions[value_col], strict=True))
 
     subset_labels = {
         k: subset_label_formatter(v) if subset_label_formatter else str(v) for k, v in subset_sizes.items()

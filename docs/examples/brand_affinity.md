@@ -114,8 +114,19 @@ year, so many of Lee's customers bought only Lee, and some of Lee's sales will b
 The table is not symmetric. 26% of Lee's customers buy Levi's, but only 9% of Levi's customers buy Lee, because Levi's
 has far more customers (9,748 against Lee's 3,416). When assessing a brand, read that brand's row.
 
-Each cell covers one other brand. To count exactly how many Lee customers bought neither Wrangler nor Levi's, use
-[cross-shopping analysis](cross_shop.md) with those three brands.
+Each cell covers one other brand. To count the Lee customers who bought neither Levi's nor Wrangler, run a
+[cross-shopping analysis](cross_shop.md) on the rows of those three brands.
+
+```python exec="on" source="above" session="brand_affinity" workdir="docs/examples/data"
+from openretailscience.analysis import CrossShop
+
+cs = CrossShop(jeans[jeans["brand_name"].isin(["Lee", "Levi's", "Wrangler"])], label_col="brand_name")
+cs.df[["group_labels", "members", "spend"]]
+show_table(cs.df[["group_labels", "members", "spend"]])  # markdown-exec: hide
+```
+
+1,945 of Lee's 3,416 customers (57%) bought neither Levi's nor Wrangler this year. They spent £98,280 on Lee, the
+part of Lee's £172,125 sales most at risk when the brand goes.
 
 ## Wrangler, not Levi's, should take Lee's space
 

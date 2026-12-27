@@ -151,12 +151,6 @@ class TestAggFunc:
                 id="ThresholdSegmentation",
             ),
             pytest.param(lambda df, agg_func: HMLSegmentation(df, agg_func=agg_func), id="HMLSegmentation"),
-            pytest.param(
-                lambda df, agg_func: CrossShop(
-                    df, group_1_col="brand", group_1_val="Coke", group_2_val="Pepsi", agg_func=agg_func
-                ),
-                id="CrossShop",
-            ),
         ],
     )
     # cumsum is a real method on Ibis columns, but returns one row per transaction.
@@ -215,7 +209,7 @@ class TestNonDataFrameInput:
         [
             pytest.param(lambda data: CohortAnalysis(data, aggregation_column=cols.customer_id), id="CohortAnalysis"),
             pytest.param(
-                lambda data: CrossShop(data, group_1_col="brand", group_1_val="Coke", group_2_val="Pepsi"),
+                lambda data: CrossShop(data, label_col="brand"),
                 id="CrossShop",
             ),
             pytest.param(lambda data: ProductAssociation(data, value_col="brand"), id="ProductAssociation"),

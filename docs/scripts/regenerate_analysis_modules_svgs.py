@@ -36,7 +36,7 @@ from openretailscience.analysis.customer import (
 )
 from openretailscience.analysis.customer_decision_hierarchy import CustomerDecisionHierarchy
 from openretailscience.analysis.gain_loss import GainLoss
-from openretailscience.plots import area, bar, histogram
+from openretailscience.plots import area, bar, histogram, venn
 from openretailscience.plots.styles.graph_utils import set_axis_percent, set_axis_shorthand
 from openretailscience.segmentation.hml import HMLSegmentation
 from openretailscience.segmentation.threshold import ThresholdSegmentation
@@ -219,26 +219,23 @@ def regenerate_cross_shop() -> None:
         "C+H": ["Clothing", "Home"],
         "E+C+H": ["Electronics", "Clothing", "Home"],
     }
-    rows: list[tuple[int, str, float]] = []
+    rows: list[tuple[int, int, str, float]] = []
     for cid, mode in zip(cust_ids, modes, strict=True):
         for cat in mode_to_cats[mode]:
-            rows.append((cid, cat, float(rng.integers(20, 300))))
-    cs_df = pd.DataFrame(rows, columns=["customer_id", "category_name", "unit_spend"])
+            rows.append((cid, len(rows) + 1, cat, float(rng.integers(20, 300))))
+    cs_df = pd.DataFrame(rows, columns=["customer_id", "transaction_id", "category_name", "unit_spend"])
 
-    cs = CrossShop(
-        cs_df,
-        group_1_col="category_name",
-        group_1_val="Electronics",
-        group_2_val="Clothing",
-        group_3_val="Home",
-        labels=["Electronics", "Clothing", "Home"],
-    )
+    cs = CrossShop(cs_df, label_col="category_name")
     fig, ax = plt.subplots(figsize=(6.4, 4.8))
-    cs.plot(
+    venn.plot(
+        cs.df,
+        labels=cs.labels,
+        value_col="members_share",
         ax=ax,
+        subset_label_formatter=lambda share: f"{share:.0%}",
         eyebrow="CROSS-SHOP",
-        title="One in three shoppers buys across all three categories",
-        subtitle="Customer overlap across Electronics, Clothing, and Home",
+        title="One in five shoppers buys across all three categories",
+        subtitle="Share of customers across Clothing, Electronics and Home",
         source_text="Source: synthetic 800-customer panel",
     )
     _save(fig, "cross_shop")

@@ -85,14 +85,17 @@ def regenerate_cohort() -> None:
 def regenerate_venn() -> None:
     cross_shop = pd.DataFrame(
         {
-            "groups": [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1), (0, 0, 0)],
-            "percent": [18, 14, 10, 12, 8, 9, 7, 22],
+            "group_1": [1, 0, 0, 1, 1, 0, 1],
+            "group_2": [0, 1, 0, 1, 0, 1, 1],
+            "group_3": [0, 0, 1, 0, 1, 1, 1],
+            "percent": [18, 14, 10, 12, 8, 9, 7],
         },
     )
     with option_context("plot.color.multi_color_palette", VENN_PALETTE):
         ax = venn.plot(
             cross_shop,
             labels=["Fresh", "Bakery", "Health & Beauty"],
+            value_col="percent",
             eyebrow="Cross-shop",
             title="Fresh shoppers most often add Bakery",
             subtitle="Share of customers by category combination",

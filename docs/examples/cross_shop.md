@@ -64,30 +64,38 @@ To run the same analysis on a table in your data warehouse rather than a pandas 
 
 ## Just over half of machine buyers never buy pods from the retailer
 
-Keep the two categories in question and pass them to `CrossShop`. Without the filter, customers who bought neither
-category would appear as a fourth group, and each customer's spend would include everything else they bought.
+Keep the rows of the two categories in question and pass them to `CrossShop`, naming the column that holds each
+row's group. Without the filter, every category in the data would become a group of its own.
 
 ```python exec="on" source="above" session="cross_shop" workdir="docs/examples/data"
 from openretailscience.analysis import CrossShop
 
 coffee = df[df["category_name"].isin(["Coffee Machines", "Coffee Pods"])]
-cs = CrossShop(
-    df=coffee,
-    group_1_col="category_name",
-    group_1_val="Coffee Machines",
-    group_2_val="Coffee Pods",
-    labels=["Coffee machines", "Coffee pods"],
-)
+cs = CrossShop(coffee, label_col="category_name")
+cs.labels
+print(f"```\n{cs.labels}\n```")  # markdown-exec: hide
 ```
 
-`cs.cross_shop_df` has one row per customer, showing which of the two categories each customer bought and their
-combined machine and pod spend for the year. Grouping it gives the number of customers in each combination and their
-average spend.
+`cs.labels` lists the groups in the order of the flag columns, so `group_1` is coffee machines and `group_2` is
+coffee pods. `cs.df` has one row per combination of groups, with the number of customers in it and their machine and
+pod spend. Dividing spend by customers gives the average spend of a customer in each combination.
 
 ```python exec="on" source="above" session="cross_shop" workdir="docs/examples/data"
-summary = cs.cross_shop_df.groupby("group_labels")["unit_spend"].agg(customers="count", avg_spend="mean")
+summary = cs.df[["group_labels", "members", "spend"]].assign(spend_per_customer=cs.df["spend"] / cs.df["members"])
 summary
-show_table(summary.round(2).reset_index())  # markdown-exec: hide
+show_table(summary.round(2))  # markdown-exec: hide
+```
+
+Of the 771 machine buyers, 367 also bought pods, so the share of machine buyers who buy pods is the customers with
+both flags over the customers with the machine flag.
+
+```python exec="on" source="above" session="cross_shop" workdir="docs/examples/data"
+regions = cs.df.rename(columns={"group_1": "machines", "group_2": "pods"})
+machine_buyers = regions["machines"] == 1
+both = machine_buyers & (regions["pods"] == 1)
+pod_share = regions.loc[both, "members"].sum() / regions.loc[machine_buyers, "members"].sum()
+pod_share
+print(f"```\n{pod_share:.3f}\n```")  # markdown-exec: hide
 ```
 
 404 of the 771 machine buyers (52%) never bought pods from the retailer. Customers who bought both spent £253.12 on
@@ -96,10 +104,15 @@ customers bought pods but no machine this year.
 
 ## Customers who buy both bring in 45% of machine and pod sales
 
-Every customer in the filtered data bought at least one of the two categories, so the shares add up to 100%.
+Each region of the diagram is a row of `cs.df`. The shares add up to 100% of the machine and pod sales.
 
 ```python exec="on" source="above" session="cross_shop" workdir="docs/examples/data"
-cs.plot(
+from openretailscience.plots import venn
+
+venn.plot(
+    cs.df,
+    labels=cs.labels,
+    value_col="spend_share",
     eyebrow="Coffee customers, 2025",
     title="Customers who buy both bring in 45% of machine and pod sales",
     subtitle="Share of machine and pod sales in each combination",
@@ -111,15 +124,17 @@ show_figure(  # markdown-exec: hide
 )  # markdown-exec: hide
 ```
 
-Customers who buy both are only 28% of the 1,295 customers who bought either category.
+Customers who buy both are only 28% of the 1,295 customers who bought either category, the `members_share` of their
+row.
 
 ## The pod offer list contains 404 customers
 
-Rename the category columns to readable names, then keep the machine buyers who have never bought pods.
+`cs.member_table` has one row per customer with the same flags. Rename the flags to the categories, then keep the
+machine buyers who have never bought pods.
 
 ```python exec="on" source="above" session="cross_shop" workdir="docs/examples/data"
-customers = cs.cross_shop_df.rename(columns={"group_1": "machines", "group_2": "pods"})
-offer_list = customers[(customers["machines"] == 1) & (customers["pods"] == 0)]
+customers = cs.member_table.rename(machines="group_1", pods="group_2")
+offer_list = customers.filter((customers["machines"] == 1) & (customers["pods"] == 0)).execute()
 len(offer_list)
 print(f"```\n{len(offer_list)}\n```")  # markdown-exec: hide
 ```
@@ -137,13 +152,16 @@ only one machine system, so confirm that the range stocks pods for the machines 
 
 The same call answers related questions:
 
-- To add a third category, such as descaler, pass `group_3_val`.
-- To compare brands or stores, set `group_1_col="brand_name"` or `group_1_col="store_id"` and choose the values to
-  compare. Each group can use a different column through `group_2_col` and `group_3_col`.
-- To count customers instead of spend in the table and diagram, pass `value_col="customer_id"` and
-  `agg_func="nunique"`.
-- To look at shopping trips instead of customers, pass `group_col="transaction_id"`, `value_col="transaction_id"`
-  and `agg_func="nunique"`. The result shows how often the categories appear in the same basket.
+- To add a third category, such as descaler, keep its rows too. With up to three groups `cs.df` has a row for every
+  combination, including empty ones, so the diagram can show them.
+- To compare brands or stores, pass `label_col="brand_name"` or `label_col="store_id"` after keeping the rows of the
+  brands or stores to compare.
+- When a group is a set of products rather than the values of one column, such as the pods that fit one machine
+  system, label the rows first with
+  [`filter_and_label_by_condition`](../api/utils/filter_and_label.md) and pass its label column.
+- To count customers rather than spend in the diagram, pass `value_col="members_share"` to `venn.plot`.
+- To look at shopping trips instead of customers, pass `group_col="transaction_id"`. The result shows how often the
+  categories appear in the same basket.
 - To compare more than three brands, use a [cross-brand affinity table](brand_affinity.md), which covers every pair at
   once.
 

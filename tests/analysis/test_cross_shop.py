@@ -1,722 +1,323 @@
 """Tests for the Cross Shop module."""
 
-import re
-
 import pandas as pd
 import pytest
 
 from openretailscience.analysis.cross_shop import CrossShop
 from openretailscience.options import ColumnHelper, option_context
 
-# Test constants
-TWO_GROUPS = 2
-THREE_GROUPS = 3
-FLOATING_POINT_TOLERANCE = 0.001
-PERCENT_ONE_DECIMAL = re.compile(r"^\d+\.\d%$")
+GREENVALE = "Greenvale"
+HILLCREST = "Hillcrest"
+MEADOW_FARM = "Meadow Farm"
+OAKRIDGE = "Oakridge"
+BRANDS = [GREENVALE, HILLCREST, MEADOW_FARM]
 
 cols = ColumnHelper()
 
 
 @pytest.fixture
-def sample_data():
-    """Sample data for testing."""
-    return pd.DataFrame(
-        {
-            cols.customer_id: [1, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 10],
-            "category_1_name": [
-                "Jeans",
-                "Shoes",
-                "Dresses",
-                "Hats",
-                "Shoes",
-                "Jeans",
-                "Jeans",
-                "Shoes",
-                "Dresses",
-                "Jeans",
-                "Shoes",
-                "Jeans",
-            ],
-            cols.unit_spend: [10, 20, 30, 40, 20, 50, 10, 20, 30, 15, 40, 50],
-        },
-    )
-
-
-def test_calc_cross_shop_two_groups(sample_data):
-    """Test the _calc_cross_shop method with two groups."""
-    cross_shop_df = CrossShop._calc_cross_shop(
-        sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-    )
-    ret_df = pd.DataFrame(
-        {
-            cols.customer_id: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-            "group_1": pd.Series([1, 0, 0, 0, 1, 1, 0, 1, 0, 1], dtype="int32"),
-            "group_2": pd.Series([0, 1, 0, 0, 1, 0, 1, 0, 1, 0], dtype="int32"),
-            "groups": [(1, 0), (0, 1), (0, 0), (0, 0), (1, 1), (1, 0), (0, 1), (1, 0), (0, 1), (1, 0)],
-            "group_labels": ["A", "B", "No Groups", "No Groups", "A, B", "A", "B", "A", "B", "A"],
-            cols.unit_spend: [10, 20, 30, 40, 70, 10, 20, 45, 40, 50],
-        },
-    )
-
-    assert cross_shop_df.equals(ret_df)
-
-
-def test_calc_cross_shop_three_groups(sample_data):
-    """Test the _calc_cross_shop method with three groups."""
-    cross_shop_df = CrossShop._calc_cross_shop(
-        sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        group_3_col="category_1_name",
-        group_3_val="Dresses",
-    )
-    ret_df = pd.DataFrame(
-        {
-            cols.customer_id: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-            "group_1": pd.Series([1, 0, 0, 0, 1, 1, 0, 1, 0, 1], dtype="int32"),
-            "group_2": pd.Series([0, 1, 0, 0, 1, 0, 1, 0, 1, 0], dtype="int32"),
-            "group_3": pd.Series([0, 0, 1, 0, 0, 0, 0, 1, 0, 0], dtype="int32"),
-            "groups": [
-                (1, 0, 0),
-                (0, 1, 0),
-                (0, 0, 1),
-                (0, 0, 0),
-                (1, 1, 0),
-                (1, 0, 0),
-                (0, 1, 0),
-                (1, 0, 1),
-                (0, 1, 0),
-                (1, 0, 0),
-            ],
-            "group_labels": ["A", "B", "C", "No Groups", "A, B", "A", "B", "A, C", "B", "A"],
-            cols.unit_spend: [10, 20, 30, 40, 70, 10, 20, 45, 40, 50],
-        },
-    )
-
-    pd.testing.assert_frame_equal(cross_shop_df, ret_df)
-
-
-def test_calc_cross_shop_three_groups_customer_id_nunique(sample_data):
-    """Test the _calc_cross_shop method with three groups and customer_id as the value column."""
-    cross_shop_df = CrossShop._calc_cross_shop(
-        sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        group_3_col="category_1_name",
-        group_3_val="Dresses",
-        value_col=cols.customer_id,
-        agg_func="nunique",
-    )
-    ret_df = pd.DataFrame(
-        {
-            cols.customer_id: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-            "group_1": [1, 0, 0, 0, 1, 1, 0, 1, 0, 1],
-            "group_2": [0, 1, 0, 0, 1, 0, 1, 0, 1, 0],
-            "group_3": [0, 0, 1, 0, 0, 0, 0, 1, 0, 0],
-            "groups": [
-                (1, 0, 0),
-                (0, 1, 0),
-                (0, 0, 1),
-                (0, 0, 0),
-                (1, 1, 0),
-                (1, 0, 0),
-                (0, 1, 0),
-                (1, 0, 1),
-                (0, 1, 0),
-                (1, 0, 0),
-            ],
-            "group_labels": ["A", "B", "C", "No Groups", "A, B", "A", "B", "A, C", "B", "A"],
-            f"{cols.customer_id}_nunique": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-        },
-    )
-    ret_df = ret_df.astype({"group_1": "int32", "group_2": "int32", "group_3": "int32"})
-    assert cross_shop_df.equals(ret_df)
-
-
-def test_calc_cross_shop_table(sample_data):
-    """Test the _calc_cross_shop_table method."""
-    cross_shop_df = CrossShop._calc_cross_shop(
-        sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        group_3_col="category_1_name",
-        group_3_val="Dresses",
-        value_col=cols.unit_spend,
-    )
-    cross_shop_table = CrossShop._calc_cross_shop_table(
-        cross_shop_df,
-        value_col=cols.unit_spend,
-    )
-    ret_df = pd.DataFrame(
-        {
-            "groups": [
-                (0, 0, 0),
-                (0, 0, 1),
-                (0, 1, 0),
-                (1, 0, 0),
-                (1, 0, 1),
-                (1, 1, 0),
-            ],
-            "group_labels": ["No Groups", "C", "B", "A", "A, C", "A, B"],
-            cols.unit_spend: [40, 30, 80, 70, 45, 70],
-            "percent": [0.119402985, 0.089552239, 0.23880597, 0.208955224, 0.134328358, 0.208955224],
-        },
-    )
-
-    # Equals should be using allclose for float columns but it needs
-    ret_df["percent"] = ret_df["percent"].round(6)
-    cross_shop_table["percent"] = cross_shop_table["percent"].round(6)
-
-    assert cross_shop_table.equals(ret_df)
-
-    # Test with labels
-    cross_shop_df_with_labels = CrossShop._calc_cross_shop(
-        sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        group_3_col="category_1_name",
-        group_3_val="Dresses",
-        value_col=cols.unit_spend,
-        labels=["Denim", "Footwear", "Clothing"],
-    )
-    cross_shop_table_with_labels = CrossShop._calc_cross_shop_table(
-        cross_shop_df_with_labels,
-        value_col=cols.unit_spend,
-    )
-
-    assert "group_labels" in cross_shop_table_with_labels.columns
-    assert "groups" in cross_shop_table_with_labels.columns
-
-    expected_group_labels = ["Clothing", "Denim", "Denim, Clothing", "Denim, Footwear", "Footwear", "No Groups"]
-    assert set(cross_shop_table_with_labels["group_labels"]) == set(expected_group_labels)
-    assert cross_shop_table_with_labels["percent"].sum() == pytest.approx(1.0, rel=1e-6)
-
-
-def test_calc_cross_shop_table_customer_id_nunique(sample_data):
-    """Test the _calc_cross_shop_table method with customer_id as the value column."""
-    cross_shop_df = CrossShop._calc_cross_shop(
-        sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        group_3_col="category_1_name",
-        group_3_val="Dresses",
-        value_col=cols.customer_id,
-        agg_func="nunique",
-    )
-    cross_shop_table = CrossShop._calc_cross_shop_table(
-        cross_shop_df,
-        value_col=f"{cols.customer_id}_nunique",
-    )
-    ret_df = pd.DataFrame(
-        {
-            "groups": [(0, 0, 0), (0, 0, 1), (0, 1, 0), (1, 0, 0), (1, 0, 1), (1, 1, 0)],
-            "group_labels": ["No Groups", "C", "B", "A", "A, C", "A, B"],
-            f"{cols.customer_id}_nunique": [1, 1, 3, 3, 1, 1],
-            "percent": [0.1, 0.1, 0.3, 0.3, 0.1, 0.1],
-        },
-    )
-
-    assert cross_shop_table.equals(ret_df)
-
-
-def test_customer_count_value_col_does_not_clash_with_customer_key(sample_data):
-    """Counting customers names the count column apart from the customer_id key column."""
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_val="Shoes",
-        value_col=cols.customer_id,
-        agg_func="nunique",
-    )
-    assert cross_shop.cross_shop_df.columns.tolist() == [
-        cols.customer_id,
-        "group_1",
-        "group_2",
-        "groups",
-        "group_labels",
-        f"{cols.customer_id}_nunique",
+def brand_lines() -> pd.DataFrame:
+    """Transaction lines of eight customers, one with no branded line, and a line with no customer ID."""
+    lines = [
+        # customer, transaction, brand, spend, units
+        (101, 1001, GREENVALE, 8.5, 1),
+        (102, 1002, HILLCREST, 12.0, 2),
+        (103, 1003, MEADOW_FARM, 5.0, 1),
+        (103, 1004, MEADOW_FARM, 3.0, 1),
+        (104, 1005, MEADOW_FARM, 4.0, 2),
+        (105, 1006, GREENVALE, 9.0, 1),
+        (105, 1007, HILLCREST, 14.0, 2),
+        (106, 1008, GREENVALE, 7.0, 2),
+        (106, 1008, MEADOW_FARM, 6.0, 2),
+        (106, 1009, MEADOW_FARM, 6.0, 2),
+        (107, 1010, GREENVALE, 4.5, 1),
+        (107, 1010, HILLCREST, 6.0, 1),
+        (107, 1011, MEADOW_FARM, 6.0, 1),
+        (108, 1012, None, 3.0, 1),
+        (None, 1013, GREENVALE, 2.0, 1),
     ]
-    pd.testing.assert_frame_equal(
-        cross_shop.cross_shop_table_df,
-        pd.DataFrame(
+    df = pd.DataFrame(
+        lines,
+        columns=[cols.customer_id, cols.transaction_id, "brand", cols.unit_spend, cols.unit_qty],
+    )
+    return df.astype({cols.customer_id: "Int64"})
+
+
+def _flags(regions: list[tuple[int, ...]]) -> dict[str, pd.Series]:
+    """Build the group_1 ... group_n flag columns from one tuple of flags per region."""
+    return {f"group_{i + 1}": pd.Series(flags, dtype="int32") for i, flags in enumerate(zip(*regions, strict=True))}
+
+
+def _with_shares(measures: dict[str, list[float]]) -> dict[str, list[float]]:
+    """Follow each measure with its share of the measure's total, in the order the result has them."""
+    columns = {}
+    for name, values in measures.items():
+        columns[name] = values
+        columns[f"{name}_share"] = [value / sum(values) for value in values]
+    return columns
+
+
+class TestCrossShop:
+    """Tests for the CrossShop class."""
+
+    def test_df_has_one_row_per_region_with_measures_and_shares(self, brand_lines):
+        """Each region holds its members, spend, transactions and units, with shares, sorted singles first."""
+        cs = CrossShop(brand_lines, label_col="brand")
+
+        expected = pd.DataFrame(
             {
-                "groups": [(0, 0), (0, 1), (1, 0), (1, 1)],
-                "group_labels": ["No Groups", "B", "A", "A, B"],
-                f"{cols.customer_id}_nunique": [2, 3, 4, 1],
-                "percent": [0.2, 0.3, 0.4, 0.1],
+                **_flags([(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1)]),
+                "group_labels": [
+                    GREENVALE,
+                    HILLCREST,
+                    MEADOW_FARM,
+                    f"{GREENVALE}, {HILLCREST}",
+                    f"{GREENVALE}, {MEADOW_FARM}",
+                    f"{HILLCREST}, {MEADOW_FARM}",
+                    f"{GREENVALE}, {HILLCREST}, {MEADOW_FARM}",
+                ],
+                **_with_shares(
+                    {
+                        "members": [1, 1, 2, 1, 1, 0, 1],
+                        cols.agg.unit_spend: [8.5, 12.0, 12.0, 23.0, 19.0, 0.0, 16.5],
+                        cols.agg.transaction_id: [1, 1, 3, 2, 2, 0, 2],
+                        cols.agg.unit_qty: [1, 2, 4, 3, 6, 0, 3],
+                    },
+                ),
             },
-        ),
-    )
+        )
+        assert cs.labels == BRANDS
+        pd.testing.assert_frame_equal(cs.df, expected)
 
+    def test_table_has_only_regions_with_members(self, brand_lines):
+        """The lazy table leaves out the empty region that df fills with zeros."""
+        cs = CrossShop(brand_lines, label_col="brand")
 
-@pytest.mark.parametrize("labels", [None, ["Jeans", "Shoes"]])
-def test_group_3_col_without_group_3_val_raises(sample_data, labels):
-    """group_3_col without group_3_val is reported as such, not as a label-count mismatch."""
-    with pytest.raises(ValueError, match=r"group_3_col requires group_3_val\. Got group_3_col='category_1_name'"):
-        CrossShop(
-            df=sample_data,
-            group_1_col="category_1_name",
-            group_1_val="Jeans",
-            group_2_val="Shoes",
-            group_3_col="category_1_name",
-            labels=labels,
+        regions = cs.table.execute()
+
+        assert sorted(regions["group_labels"]) == sorted(
+            set(cs.df["group_labels"]) - {f"{HILLCREST}, {MEADOW_FARM}"},
         )
 
+    def test_member_table_flags_each_customer_with_a_labelled_row(self, brand_lines):
+        """Customers with no labelled row, and the line with no customer ID, have no member row."""
+        cs = CrossShop(brand_lines, label_col="brand")
 
-def test_missing_columns_raises(sample_data):
-    """Test that ValueError is raised when required columns are missing in df."""
-    bad_data = sample_data.drop(columns=[cols.unit_spend])
-    with pytest.raises(ValueError, match="Input data is missing required columns"):
-        CrossShop(
-            df=bad_data,
-            group_1_col="category_1_name",
-            group_1_val="Jeans",
-            group_2_col="category_1_name",
-            group_2_val="Shoes",
-        )
-
-
-@pytest.mark.parametrize(
-    ("group_kwargs", "param_name"),
-    [
-        ({"group_1_col": "brand_name"}, "group_1_col"),
-        ({"group_1_col": "category_1_name", "group_2_col": "brand_name"}, "group_2_col"),
-        ({"group_1_col": "category_1_name", "group_3_col": "brand_name", "group_3_val": "Levi's"}, "group_3_col"),
-    ],
-    ids=["group_1_col", "group_2_col", "group_3_col"],
-)
-def test_missing_segment_column_raises_value_error_naming_param(sample_data, group_kwargs, param_name):
-    """A segment column absent from the data is reported against its parameter, as the documented ValueError."""
-    with pytest.raises(ValueError, match=rf"{param_name} references columns not present in the data: \['brand_name'\]"):
-        CrossShop(df=sample_data, group_1_val="Jeans", group_2_val="Shoes", **group_kwargs)
-
-
-def test_labels_length_mismatch(sample_data):
-    """Test that ValueError is raised when labels length does not match group count."""
-    with pytest.raises(ValueError, match=r"labels must have one entry per group\. Got 2 labels for 3 groups\."):
-        CrossShop(
-            df=sample_data,
-            group_1_col="category_1_name",
-            group_1_val="Jeans",
-            group_2_col="category_1_name",
-            group_2_val="Shoes",
-            group_3_col="category_1_name",
-            group_3_val="Dresses",
-            labels=["A", "B"],
-        )
-
-
-def test_plot_default_labels_two_groups_render_as_set_labels(sample_data):
-    """Without explicit labels, two groups render as set labels "A" and "B"."""
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-    )
-    ax = cross_shop.plot()
-    text_values = {t.get_text() for t in ax.texts}
-    assert {"A", "B"}.issubset(text_values)
-
-
-def test_plot_default_labels_three_groups_render_as_set_labels(sample_data):
-    """Without explicit labels, three groups render as set labels "A", "B", "C"."""
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        group_3_col="category_1_name",
-        group_3_val="Dresses",
-    )
-    ax = cross_shop.plot()
-    text_values = {t.get_text() for t in ax.texts}
-    assert {"A", "B", "C"}.issubset(text_values)
-
-
-def test_plot_custom_labels_render_as_set_labels(sample_data):
-    """Custom labels passed at construction render verbatim on the diagram."""
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        labels=["Denim", "Footwear"],
-    )
-    ax = cross_shop.plot()
-    text_values = {t.get_text() for t in ax.texts}
-    assert {"Denim", "Footwear"}.issubset(text_values)
-
-
-def test_plot_renders_custom_title(sample_data):
-    """A title passed to plot() renders as a figure text element."""
-    title = "Cross-shop overlap"
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        labels=["Jeans", "Shoes"],
-    )
-    ax = cross_shop.plot(title=title)
-    title_texts = [t for t in ax.figure.texts if t.get_text() == title]
-    assert len(title_texts) == 1
-
-
-def test_cross_shop_with_non_empty_dataframe():
-    """Test CrossShop initialization with a minimal non-empty DataFrame."""
-    group_count = 2
-    minimal_df = pd.DataFrame(
-        {
-            cols.customer_id: [1, 2],
-            cols.unit_spend: [10, 20],
-            "category": ["Jeans", "Shoes"],
-        },
-    )
-
-    cross_shop = CrossShop(
-        df=minimal_df,
-        group_1_col="category",
-        group_1_val="Jeans",
-        group_2_col="category",
-        group_2_val="Shoes",
-    )
-
-    assert cross_shop.group_count == group_count
-    assert not cross_shop.cross_shop_df.empty
-    assert not cross_shop.cross_shop_table_df.empty
-    assert "group_labels" in cross_shop.cross_shop_df.columns
-    assert "group_labels" in cross_shop.cross_shop_table_df.columns
-
-    # Should have default alphabetical labels when none provided
-    expected_group_labels = ["A", "B"]
-    assert set(cross_shop.cross_shop_table_df["group_labels"]) == set(expected_group_labels)
-
-
-def test_cross_shop_with_custom_value_col_and_agg_func(sample_data):
-    """Test CrossShop initialization with custom value_col and agg_func."""
-    customer_value = 70.0
-    sample_data["custom_value"] = sample_data[cols.unit_spend] * 2
-
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        value_col="custom_value",
-        agg_func="mean",
-    )
-
-    assert "custom_value" in cross_shop.cross_shop_df.columns
-
-    assert cross_shop.cross_shop_df.set_index(cols.customer_id).loc[5, "custom_value"] == customer_value
-
-
-def test_plot_default_formatter_renders_subset_labels_as_percent_with_one_decimal(sample_data):
-    """Without a custom subset_label_formatter, subset percentages render as ``N.N%``."""
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        labels=["Denim", "Footwear"],
-    )
-    ax = cross_shop.plot()
-    set_labels = {"Denim", "Footwear"}
-    subset_labels = [t.get_text() for t in ax.texts if t.get_text() not in set_labels]
-    expected_subset_count = (cross_shop.cross_shop_table_df["groups"] != (0, 0)).sum()
-    assert len(subset_labels) == expected_subset_count
-    assert all(PERCENT_ONE_DECIMAL.match(text) for text in subset_labels)
-
-
-def test_plot_custom_subset_label_formatter_replaces_default(sample_data):
-    """A custom subset_label_formatter overrides the default percentage format."""
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",
-        group_2_val="Shoes",
-        labels=["Denim", "Footwear"],
-    )
-    ax = cross_shop.plot(subset_label_formatter=lambda x: f"CUSTOM-{x:.2f}")
-    set_labels = {"Denim", "Footwear"}
-    subset_labels = [t.get_text() for t in ax.texts if t.get_text() not in set_labels]
-    expected_subset_count = (cross_shop.cross_shop_table_df["groups"] != (0, 0)).sum()
-    assert len(subset_labels) == expected_subset_count
-    assert all(text.startswith("CUSTOM-") for text in subset_labels)
-
-
-def test_with_custom_column_names(sample_data):
-    """Test CrossShop with custom column names to ensure column overrides work correctly."""
-    custom_data = sample_data.rename(
-        columns={
-            "customer_id": "my_customer_identifier",
-            "unit_spend": "total_amount_spent",
-            "category_1_name": "product_category",
-        },
-    )
-
-    with option_context("column.customer_id", "my_customer_identifier", "column.unit_spend", "total_amount_spent"):
-        cross_shop = CrossShop(
-            df=custom_data,
-            group_1_col="product_category",
-            group_1_val="Jeans",
-            group_2_col="product_category",
-            group_2_val="Shoes",
-        )
-        cross_shop_df = cross_shop.cross_shop_df
-        assert isinstance(cross_shop_df, pd.DataFrame)
-        assert not cross_shop_df.empty
-        assert cross_shop_df.columns[0] == "my_customer_identifier"
-        assert "total_amount_spent" in cross_shop_df.columns, "Should handle custom unit_spend column name"
-
-
-@pytest.mark.parametrize(
-    ("test_case", "kwargs", "expected_group_count"),
-    [
-        (
-            "group_2_col_defaults",
+        expected = pd.DataFrame(
             {
-                "group_1_col": "category_1_name",
-                "group_1_val": "Jeans",
-                "group_2_col": None,  # Should default to group_1_col
-                "group_2_val": "Shoes",
+                cols.customer_id: [101, 102, 103, 104, 105, 106, 107],
+                **_flags([(1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, 1), (1, 1, 0), (1, 0, 1), (1, 1, 1)]),
+                "group_labels": [
+                    GREENVALE,
+                    HILLCREST,
+                    MEADOW_FARM,
+                    MEADOW_FARM,
+                    f"{GREENVALE}, {HILLCREST}",
+                    f"{GREENVALE}, {MEADOW_FARM}",
+                    f"{GREENVALE}, {HILLCREST}, {MEADOW_FARM}",
+                ],
             },
-            TWO_GROUPS,
-        ),
-        (
-            "group_3_col_defaults",
-            {
-                "group_1_col": "category_1_name",
-                "group_1_val": "Jeans",
-                "group_2_col": "category_1_name",
-                "group_2_val": "Shoes",
-                "group_3_col": None,  # Should default to group_1_col
-                "group_3_val": "Dresses",
-            },
-            THREE_GROUPS,
-        ),
-    ],
-)
-def test_group_col_defaults_to_group_1_col(sample_data, test_case, kwargs, expected_group_count):
-    """Test that group_2_col and group_3_col default to group_1_col when None is provided."""
-    # This test should fail initially until the feature is implemented
-    cross_shop = CrossShop(df=sample_data, **kwargs)
-
-    # Verify the analysis worked correctly
-    assert cross_shop.group_count == expected_group_count
-    assert len(cross_shop.labels) == expected_group_count
-    assert isinstance(cross_shop.cross_shop_df, pd.DataFrame)
-    assert not cross_shop.cross_shop_df.empty
-
-
-@pytest.mark.parametrize(
-    ("test_name", "custom_col", "use_option_context", "pass_group_col"),
-    [
-        ("explicit_group_col", "user_id", False, True),
-        ("option_context_default", "account_id", True, False),
-    ],
-)
-def test_custom_group_col_handling(sample_data, test_name, custom_col, use_option_context, pass_group_col):
-    """Test custom customer column handling through explicit parameter or option context."""
-    # Create test data with custom customer identifier
-    custom_data = sample_data.rename(columns={cols.customer_id: custom_col})
-
-    # Build kwargs for CrossShop
-    kwargs = {
-        "df": custom_data,
-        "group_1_col": "category_1_name",
-        "group_1_val": "Jeans",
-        "group_2_col": "category_1_name",
-        "group_2_val": "Shoes",
-    }
-
-    if pass_group_col:
-        kwargs["group_col"] = custom_col  # Explicit parameter
-
-    # This test should fail initially until the feature is implemented
-    if use_option_context:
-        with option_context("column.customer_id", custom_col):
-            cross_shop = CrossShop(**kwargs)
-    else:
-        cross_shop = CrossShop(**kwargs)
-
-    # Verify the analysis worked correctly
-    assert cross_shop.group_count == TWO_GROUPS
-    assert len(cross_shop.labels) == TWO_GROUPS
-    assert isinstance(cross_shop.cross_shop_df, pd.DataFrame)
-    assert not cross_shop.cross_shop_df.empty
-    # Verify it used the custom customer column
-    assert cross_shop.cross_shop_df.columns[0] == custom_col
-
-
-def test_backward_compatibility_explicit_params(sample_data):
-    """Test that existing code with explicit parameters continues to work exactly as before."""
-    # This test should pass both before and after implementation
-    # It ensures that existing explicit parameter usage is not broken
-    cross_shop = CrossShop(
-        df=sample_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        group_2_col="category_1_name",  # Explicitly specified
-        group_2_val="Shoes",
-        group_3_col="category_1_name",  # Explicitly specified
-        group_3_val="Dresses",
-        labels=["Jeans", "Shoes", "Dresses"],
-        value_col=cols.unit_spend,
-        agg_func="sum",
-    )
-
-    # Verify the analysis worked correctly
-    assert cross_shop.group_count == THREE_GROUPS
-    assert cross_shop.labels == ["Jeans", "Shoes", "Dresses"]
-    assert isinstance(cross_shop.cross_shop_df, pd.DataFrame)
-    assert not cross_shop.cross_shop_df.empty
-    assert isinstance(cross_shop.cross_shop_table_df, pd.DataFrame)
-    assert not cross_shop.cross_shop_table_df.empty
-
-
-@pytest.mark.parametrize(
-    ("test_scenario", "groups", "expected_count", "expected_segments"),
-    [
-        (
-            "two_group_simplified",
-            {
-                "group_1_col": "category_1_name",
-                "group_1_val": "Jeans",
-                # group_2_col omitted - should use group_1_col
-                "group_2_val": "Shoes",
-            },
-            TWO_GROUPS,
-            ["(0, 0)", "(0, 1)", "(1, 0)", "(1, 1)"],  # Possible segment combinations
-        ),
-        (
-            "three_group_simplified",
-            {
-                "group_1_col": "category_1_name",
-                "group_1_val": "Jeans",
-                # group_2_col omitted - should use group_1_col
-                "group_2_val": "Shoes",
-                # group_3_col omitted - should use group_1_col
-                "group_3_val": "Dresses",
-            },
-            THREE_GROUPS,
-            [
-                "(0, 0, 0)",
-                "(0, 0, 1)",
-                "(0, 1, 0)",
-                "(0, 1, 1)",
-                "(1, 0, 0)",
-                "(1, 0, 1)",
-                "(1, 1, 0)",
-                "(1, 1, 1)",
-            ],  # All possible combinations
-        ),
-    ],
-)
-def test_simplified_interface_integration(sample_data, test_scenario, groups, expected_count, expected_segments):
-    """Integration test for simplified interface with real data scenarios."""
-    # This test should fail initially until the feature is implemented
-    cross_shop = CrossShop(df=sample_data, **groups)
-
-    # Verify the analysis worked correctly
-    assert cross_shop.group_count == expected_count
-    assert len(cross_shop.labels) == expected_count
-
-    # Check that the DataFrame has the expected structure
-    assert isinstance(cross_shop.cross_shop_df, pd.DataFrame)
-    assert not cross_shop.cross_shop_df.empty
-    assert "groups" in cross_shop.cross_shop_df.columns
-    assert "group_labels" in cross_shop.cross_shop_df.columns
-
-    # Verify that observed segments are valid combinations from the documented universe.
-    # expected_segments lists every possible bitstring combination; the fixture data only
-    # exercises a subset, so equality would be incorrect.
-    unique_groups = cross_shop.cross_shop_df["groups"].unique()
-    assert {str(group) for group in unique_groups} <= set(expected_segments)
-
-    # Check the aggregated table
-    assert isinstance(cross_shop.cross_shop_table_df, pd.DataFrame)
-    assert not cross_shop.cross_shop_table_df.empty
-    assert "percent" in cross_shop.cross_shop_table_df.columns
-
-    # Verify percentages sum to 100%
-    total_percent = cross_shop.cross_shop_table_df["percent"].sum()
-    assert abs(total_percent - 1.0) < FLOATING_POINT_TOLERANCE  # Allow for small floating point errors
-
-
-def test_custom_customer_columns_integration(sample_data):
-    """Integration test for custom customer columns with various scenarios."""
-    # Test scenario 1: Explicit group_col with simplified interface
-    custom_data = sample_data.rename(columns={cols.customer_id: "shopper_id"})
-
-    # This test should fail initially until the feature is implemented
-    cross_shop = CrossShop(
-        df=custom_data,
-        group_1_col="category_1_name",
-        group_1_val="Jeans",
-        # group_2_col omitted - should use group_1_col
-        group_2_val="Shoes",
-        group_col="shopper_id",  # Explicit customer column
-    )
-
-    # Verify it worked with custom column
-    assert cross_shop.cross_shop_df.columns[0] == "shopper_id"
-    assert cross_shop.group_count == TWO_GROUPS
-
-    # Test scenario 2: Option context with simplified interface
-    custom_data2 = sample_data.rename(columns={cols.customer_id: "member_id"})
-
-    with option_context("column.customer_id", "member_id"):
-        cross_shop2 = CrossShop(
-            df=custom_data2,
-            group_1_col="category_1_name",
-            group_1_val="Jeans",
-            # Both group_2_col and group_col omitted
-            group_2_val="Shoes",
-            # group_3_col omitted
-            group_3_val="Dresses",
         )
+        members = cs.member_table.order_by(cols.customer_id).execute()
+        pd.testing.assert_frame_equal(members, expected)
 
-        # Verify it used option context for customer column
-        assert cross_shop2.cross_shop_df.columns[0] == "member_id"
-        assert cross_shop2.group_count == THREE_GROUPS
+    def test_more_than_three_groups_returns_only_regions_with_members(self, brand_lines):
+        """With four groups, the regions nobody is in are left out rather than filled with zeros."""
+        lines = brand_lines.fillna({"brand": OAKRIDGE})
+        cs = CrossShop(lines, label_col="brand")
 
-    # Test scenario 3: Explicit group_col overrides option context
-    custom_data3 = sample_data.copy()
-    custom_data3["buyer_id"] = custom_data3[cols.customer_id]
-
-    with option_context("column.customer_id", "wrong_column"):
-        cross_shop3 = CrossShop(
-            df=custom_data3,
-            group_1_col="category_1_name",
-            group_1_val="Jeans",
-            group_2_val="Shoes",  # group_2_col defaults to group_1_col
-            group_col="buyer_id",  # Should override option context
+        expected = pd.DataFrame(
+            {
+                "group_labels": [
+                    GREENVALE,
+                    HILLCREST,
+                    MEADOW_FARM,
+                    OAKRIDGE,
+                    f"{GREENVALE}, {HILLCREST}",
+                    f"{GREENVALE}, {MEADOW_FARM}",
+                    f"{GREENVALE}, {HILLCREST}, {MEADOW_FARM}",
+                ],
+                "members": [1, 1, 2, 1, 1, 1, 1],
+            },
         )
+        assert cs.labels == [*BRANDS, OAKRIDGE]
+        pd.testing.assert_frame_equal(cs.df[["group_labels", "members"]], expected)
 
-        # Verify explicit parameter overrides option context
-        assert cross_shop3.cross_shop_df.columns[0] == "buyer_id"
-        assert cross_shop3.group_count == TWO_GROUPS
+    def test_numeric_labels_sort_by_value_and_join_as_text(self, brand_lines):
+        """Integer labels are numbered in numeric order, and group_labels joins them as text."""
+        store_by_brand = {GREENVALE: 12, HILLCREST: 3, MEADOW_FARM: 7}
+        lines = brand_lines.dropna(subset="brand").assign(**{cols.store_id: lambda d: d["brand"].map(store_by_brand)})
+        cs = CrossShop(lines, label_col=cols.store_id)
+
+        assert cs.labels == [3, 7, 12]
+        assert cs.df["group_labels"].tolist() == ["3", "7", "12", "3, 7", "3, 12", "7, 12", "3, 7, 12"]
+
+    def test_units_are_left_out_when_the_data_has_no_unit_quantity(self, brand_lines):
+        """Without unit_quantity, the result has members, spend and transactions only."""
+        cs = CrossShop(brand_lines.drop(columns=cols.unit_qty), label_col="brand")
+
+        assert cs.df.columns.tolist() == [
+            "group_1",
+            "group_2",
+            "group_3",
+            "group_labels",
+            "members",
+            "members_share",
+            cols.agg.unit_spend,
+            f"{cols.agg.unit_spend}_share",
+            cols.agg.transaction_id,
+            f"{cols.agg.transaction_id}_share",
+        ]
+
+    def test_unknown_units_stay_null_while_empty_regions_get_zero(self, brand_lines):
+        """A region whose unit quantities are all null keeps null units; only regions with no members are zeroed."""
+        units = brand_lines[cols.unit_qty].where(brand_lines["brand"] != HILLCREST)
+        lines = brand_lines.assign(**{cols.unit_qty: units})
+        cs = CrossShop(lines, label_col="brand")
+
+        expected = pd.Series([1, None, 4, 1, 6, 0, 2], dtype="float64", name=cols.agg.unit_qty)
+        pd.testing.assert_series_equal(cs.df[cols.agg.unit_qty], expected)
+
+    def test_measure_names_follow_the_agg_options(self, brand_lines):
+        """Spend is named from the column.agg.unit_spend option."""
+        with option_context("column.agg.unit_spend", "sales"):
+            cs = CrossShop(brand_lines, label_col="brand")
+            spend = cs.df[["sales", "sales_share"]]
+
+        assert spend["sales"].sum() == pytest.approx(91.0)
+        assert spend["sales_share"].sum() == pytest.approx(1.0)
+
+    @pytest.mark.parametrize(
+        ("group_col", "unknown_customer_value", "expected_members"),
+        [
+            pytest.param(None, None, [1, 2, 2, 1, 1, 0, 1], id="unknown_value_off_counts_minus_one"),
+            pytest.param(None, -1, [1, 1, 2, 1, 1, 0, 1], id="unknown_value_customer_left_out"),
+            pytest.param(cols.transaction_id, -1, [3, 3, 5, 1, 1, 0, 0], id="baskets_keep_guest_baskets"),
+        ],
+    )
+    def test_members_leave_out_unknown_customers_only_when_overlapping_customers(
+        self,
+        brand_lines,
+        group_col,
+        unknown_customer_value,
+        expected_members,
+    ):
+        """Null and unknown-customer rows are left out of customer overlap, but their baskets still count."""
+        guest = pd.DataFrame(
+            {
+                cols.customer_id: pd.array([-1], dtype="Int64"),
+                cols.transaction_id: [1014],
+                "brand": [HILLCREST],
+                cols.unit_spend: [5.0],
+                cols.unit_qty: [1],
+            },
+        )
+        lines = pd.concat([brand_lines, guest], ignore_index=True)
+
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            cs = CrossShop(lines, label_col="brand", group_col=group_col)
+            members = cs.df["members"].tolist()
+
+        assert members == expected_members
+
+    @pytest.mark.parametrize(
+        ("brands", "max_groups", "match"),
+        [
+            pytest.param([GREENVALE], 25, "at least two groups", id="one_group"),
+            pytest.param(BRANDS, 2, "more than max_groups=2 groups", id="over_max_groups"),
+        ],
+    )
+    def test_group_count_is_checked_on_first_use(self, brand_lines, brands, max_groups, match):
+        """Construction runs no query; the number of groups is checked when the result is first read."""
+        cs = CrossShop(brand_lines[brand_lines["brand"].isin(brands)], label_col="brand", max_groups=max_groups)
+
+        with pytest.raises(ValueError, match=match):
+            _ = cs.df
+
+    @pytest.mark.parametrize(
+        ("brands", "max_groups", "expected_group_labels"),
+        [
+            pytest.param(
+                [GREENVALE, HILLCREST],
+                2,
+                [GREENVALE, HILLCREST, f"{GREENVALE}, {HILLCREST}"],
+                id="two_groups_at_max_groups",
+            ),
+            pytest.param(
+                BRANDS,
+                10**12,
+                [
+                    GREENVALE,
+                    HILLCREST,
+                    MEADOW_FARM,
+                    f"{GREENVALE}, {HILLCREST}",
+                    f"{GREENVALE}, {MEADOW_FARM}",
+                    f"{HILLCREST}, {MEADOW_FARM}",
+                    f"{GREENVALE}, {HILLCREST}, {MEADOW_FARM}",
+                ],
+                id="max_groups_far_above_label_count",
+            ),
+        ],
+    )
+    def test_group_count_within_limits_is_allowed(self, brand_lines, brands, max_groups, expected_group_labels):
+        """Two groups, a label count equal to max_groups, and a very large max_groups all give every region."""
+        cs = CrossShop(brand_lines[brand_lines["brand"].isin(brands)], label_col="brand", max_groups=max_groups)
+
+        assert cs.labels == brands
+        assert cs.df["group_labels"].tolist() == expected_group_labels
+
+    @pytest.mark.parametrize(
+        ("kwargs", "drop", "error", "match"),
+        [
+            pytest.param({"label_col": "category"}, [], ValueError, "label_col references columns", id="missing_label"),
+            pytest.param({"label_col": ["brand"]}, [], TypeError, "label_col must be a string", id="label_col_list"),
+            pytest.param(
+                {"label_col": "brand", "group_col": [cols.customer_id]},
+                [],
+                TypeError,
+                "group_col must be a string",
+                id="group_col_list",
+            ),
+            pytest.param(
+                {"label_col": "brand"},
+                [cols.transaction_id],
+                ValueError,
+                cols.transaction_id,
+                id="missing_transaction_id",
+            ),
+            pytest.param(
+                {"label_col": "brand", "group_col": cols.store_id},
+                [],
+                ValueError,
+                "group_col references columns",
+                id="missing_group_col",
+            ),
+            pytest.param(
+                {"label_col": "brand", "group_col": "brand"},
+                [],
+                ValueError,
+                "label_col and group_col must be different",
+                id="label_is_group",
+            ),
+            pytest.param(
+                {"label_col": "brand", "max_groups": 1},
+                [],
+                ValueError,
+                "max_groups must be at least 2",
+                id="max_groups_one",
+            ),
+            pytest.param({"label_col": "brand", "max_groups": 2.5}, [], TypeError, "max_groups", id="max_groups_float"),
+        ],
+    )
+    def test_invalid_arguments_raise(self, brand_lines, kwargs, drop, error, match):
+        """A missing or non-string column, a label column that is also the group column, or a bad max_groups raises."""
+        with pytest.raises(error, match=match):
+            CrossShop(brand_lines.drop(columns=drop), **kwargs)
+
+    @pytest.mark.parametrize("name", ["group_2", "group_labels", cols.agg.unit_spend])
+    def test_group_col_named_like_a_member_table_column_raises(self, brand_lines, name):
+        """A group_col that shares a name with a flag, group_labels or a measure raises."""
+        lines = brand_lines.rename(columns={cols.customer_id: name})
+
+        with pytest.raises(ValueError, match=f"group_col '{name}' clashes"):
+            CrossShop(lines, label_col="brand", group_col=name)

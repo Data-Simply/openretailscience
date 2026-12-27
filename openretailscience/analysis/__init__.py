@@ -3,7 +3,7 @@
 - why revenue changed between two periods (customers, visits, spend per visit) → `RevenueTree`
   (`calc_tree_kpis` is its KPI math as a function)
 - customers gained, lost and switched between brands or stores across two periods → `GainLoss`
-- customer overlap between 2-3 segments (Venn) → `CrossShop`
+- how many customers (or baskets) buy from each combination of brands or categories (Venn) → `CrossShop`
 - how over- or under-represented each group (e.g. age band) is among a brand's buyers → `IndexAnalysis`
 - retention of customers by first-purchase cohort → `CohortAnalysis`
 - products bought together (market-basket rules) → `ProductAssociation`
