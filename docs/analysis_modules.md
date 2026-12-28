@@ -251,9 +251,9 @@ gain_loss.plot(
 
 <div class="clear" markdown>
 
-![Customer Decision Hierarchy](
-    assets/images/analysis_modules/customer_decision_hierarchy.svg
-){ align=right loading=lazy width="464" height="328"}
+![Customer Decision Hierarchy][customer_decision_hierarchy]{ align=right loading=lazy width="464" height="328"}
+
+[customer_decision_hierarchy]: assets/images/analysis_modules/customer_decision_hierarchy.svg
 
 Customer Decision Hierarchy (CDH) analysis reveals how customers perceive products as substitutes or complements,
 enabling data-driven range planning decisions. By analyzing actual switching behavior rather than relying on
@@ -357,9 +357,9 @@ rev_tree = revenue_tree.RevenueTree(
 
 <div class="clear" markdown>
 
-![HML Segmentation Distribution](
-    assets/images/analysis_modules/hml_segmentation.svg
-){ align=right loading=lazy width="448" height="328"}
+![HML Segmentation Distribution][hml_segmentation]{ align=right loading=lazy width="448" height="328"}
+
+[hml_segmentation]: assets/images/analysis_modules/hml_segmentation.svg
 
 Heavy, Medium, Light (HML) is a segmentation that places customers into groups based on their percentile of spend or the
 number of products they bought. Heavy customers are the top 20% of customers, medium are the next 30%, and light are the
@@ -400,9 +400,9 @@ bar.plot(
 
 <div class="clear" markdown>
 
-![Threshold Segmentation Distribution](
-    assets/images/analysis_modules/threshold_segmentation.svg
-){align=right loading=lazy width="448" height="328"}
+![Threshold Segmentation Distribution][threshold_segmentation]{align=right loading=lazy width="448" height="328"}
+
+[threshold_segmentation]: assets/images/analysis_modules/threshold_segmentation.svg
 
 Threshold Segmentation offers a flexible approach to customer grouping based on custom-defined percentile thresholds.
 Unlike the fixed 20/30/50 split in HML segmentation, Threshold Segmentation allows you to specify your own thresholds
@@ -594,9 +594,9 @@ rfm_results = rfm_segmenter.df
 
 <div class="clear" markdown>
 
-![Purchases Per Customer](
-    assets/images/analysis_modules/purchases_per_customer.svg
-){align=right loading=lazy width="461" height="328"}
+![Purchases Per Customer][purchases_per_customer]{align=right loading=lazy width="461" height="328"}
+
+[purchases_per_customer]: assets/images/analysis_modules/purchases_per_customer.svg
 
 The Purchases Per Customer module analyzes and visualizes the distribution of transaction frequency across your customer
 base. This module helps you understand customer purchasing patterns by percentile and is useful for determining values
@@ -626,9 +626,9 @@ ax.axvline(x=ppc.purchases_percentile(0.8), color="black", linestyle="--", lw=2)
 
 <div class="clear" markdown>
 
-![Days Between Purchases](
-    assets/images/analysis_modules/days_between_purchases.svg
-){align=right loading=lazy width="466" height="328"}
+![Days Between Purchases][days_between_purchases]{align=right loading=lazy width="466" height="328"}
+
+[days_between_purchases]: assets/images/analysis_modules/days_between_purchases.svg
 
 The Days Between Purchases module analyzes the time intervals between customer transactions, providing valuable insights
 into purchasing frequency and shopping patterns. This analysis helps you understand:
@@ -666,7 +666,9 @@ ax.axvline(x=dbp.purchases_percentile(0.5), color="black", linestyle="--", lw=2)
 
 <div class="clear" markdown>
 
-![Transaction Churn](assets/images/analysis_modules/transaction_churn.svg){align=right loading=lazy width="475" height="328"}
+![Transaction Churn][transaction_churn]{align=right loading=lazy width="475" height="328"}
+
+[transaction_churn]: assets/images/analysis_modules/transaction_churn.svg
 
 The Transaction Churn module analyzes how customer churn rates vary based on the number of purchases customers have
 made. This helps reveal critical retention thresholds in the customer lifecycle when setting a churn window

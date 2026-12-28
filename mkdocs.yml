@@ -8,15 +8,9 @@ repo_name: Data-Simply/openretailscience
 
 # Build tooling and agent instructions, not documentation pages — keep out of the rendered site.
 exclude_docs: |
-  hooks/
   overrides/
   scripts/
   CLAUDE.md
-
-hooks:
-  - docs/hooks/page_descriptions.py
-  - docs/hooks/notebook_assets.py
-  - docs/hooks/llms_txt.py
 
 nav:
   - Home: index.md
@@ -25,7 +19,7 @@ nav:
       - Connecting to Your Data: getting_started/connecting_to_data.md
       - Data Structures: getting_started/data_structures.md
       - Options & Configuration: getting_started/options_guide.md
-      - Plot Styling Guide: getting_started/styling_guide.ipynb
+      - Plot Styling Guide: getting_started/styling_guide.md
       - Agent Skills: getting_started/agent_skills.md
   - Analysis Modules:
       - analysis_modules.md
@@ -34,31 +28,31 @@ nav:
       - Customer Lifetime Value: experimental/clv.md
   - Plot Gallery:
       - Overview: gallery/index.md
-      - Area Plot: gallery/plots/area.ipynb
-      - Bar Plot: gallery/plots/bar.ipynb
-      - Broken Timeline Plot: gallery/plots/broken_timeline.ipynb
-      - Callout Line Plot: gallery/plots/callout_line.ipynb
-      - Cohort Plot: gallery/plots/cohort.ipynb
-      - Customer Decision Hierarchy: gallery/plots/customer_decision_hierarchy.ipynb
-      - Heatmap Plot: gallery/plots/heatmap.ipynb
-      - Histogram Plot: gallery/plots/histogram.ipynb
-      - Line Plot: gallery/plots/line.ipynb
-      - Period on Period Plot: gallery/plots/period_on_period.ipynb
-      - Revenue Tree: gallery/plots/revenue_tree.ipynb
-      - Time Plot: gallery/plots/time.ipynb
-      - Venn Diagram: gallery/plots/venn.ipynb
-      - Waterfall Plot: gallery/plots/waterfall.ipynb
-      - Index Plot: gallery/plots/index_plot.ipynb
-      - Scatter Plot: gallery/plots/scatter.ipynb
-      - Price Plot: gallery/plots/price.ipynb
+      - Area Plot: gallery/plots/area.md
+      - Bar Plot: gallery/plots/bar.md
+      - Broken Timeline Plot: gallery/plots/broken_timeline.md
+      - Callout Line Plot: gallery/plots/callout_line.md
+      - Cohort Plot: gallery/plots/cohort.md
+      - Customer Decision Hierarchy: gallery/plots/customer_decision_hierarchy.md
+      - Heatmap Plot: gallery/plots/heatmap.md
+      - Histogram Plot: gallery/plots/histogram.md
+      - Line Plot: gallery/plots/line.md
+      - Period on Period Plot: gallery/plots/period_on_period.md
+      - Revenue Tree: gallery/plots/revenue_tree.md
+      - Time Plot: gallery/plots/time.md
+      - Venn Diagram: gallery/plots/venn.md
+      - Waterfall Plot: gallery/plots/waterfall.md
+      - Index Plot: gallery/plots/index_plot.md
+      - Scatter Plot: gallery/plots/scatter.md
+      - Price Plot: gallery/plots/price.md
   - Examples:
-      - Customer Retention: examples/retention.ipynb
-      - Gain Loss Analysis: examples/gain_loss.ipynb
+      - Customer Retention: examples/retention.md
+      - Gain Loss Analysis: examples/gain_loss.md
       - Cross-Shopping Analysis: examples/cross_shop.md
       - Cross-Brand Affinity Table: examples/brand_affinity.md
-      - Segmentation: examples/segmentation.ipynb
-      - Product Association: examples/product_association.ipynb
-      - Revenue Tree: examples/revenue_tree.ipynb
+      - Segmentation: examples/segmentation.md
+      - Product Association: examples/product_association.md
+      - Revenue Tree: examples/revenue_tree.md
   - Reference:
       - Options: api/options.md
       - Analysis:
@@ -110,6 +104,7 @@ nav:
 
 theme:
   name: material
+  variant: classic
   custom_dir: docs/overrides
   features:
     - content.code.annotation
@@ -137,18 +132,33 @@ plugins:
   - search
   - privacy:
       assets_exclude:
-        - unpkg.com/mermaid@*
-        - unpkg.com/mathjax@*
+        # Zensical's script names these for features the site doesn't use; fetching them pulls in ad scripts.
+        - unpkg.com/*
+        - cdn.plyr.io/*
   - mkdocstrings
   - autorefs
   - markdown-exec
-  - mkdocs-jupyter:
-      execute: false
-      remove_tag_config:
-        remove_cell_tags:
-          - remove_cell
-        remove_input_tags:
-          - hide_input
+  - llmstxt:
+      markdown_description: >-
+        OpenRetailScience (formerly PyRetailScience) runs on pandas or directly in DuckDB, BigQuery, Snowflake,
+        Databricks, PySpark, SQL Server or Oracle through Ibis. Install with `pip install openretailscience`. Analyses
+        take a transaction table with standard columns (customer_id, transaction_id, transaction_date, unit_spend, ...)
+        whose names can be remapped through options. AI agents writing code with the package should start with its
+        [agent skill](https://github.com/Data-Simply/openretailscience/blob/main/openretailscience/.agents/skills/using-openretailscience/SKILL.md),
+        an API guide with references and runnable examples.
+      sections:
+        Getting Started:
+          - getting_started/*.md
+        Analysis Modules:
+          - analysis_modules.md
+        Experimental:
+          - experimental/*.md
+        Plot Gallery:
+          - gallery/*.md
+        Examples:
+          - examples/*.md
+        Reference:
+          - api/*.md
 
 markdown_extensions:
   - admonition

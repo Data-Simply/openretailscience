@@ -1276,19 +1276,10 @@ body {
 }
 
 /* ========================================= */
-/* Contrast fixes for theme and notebook     */
+/* Contrast fixes for the theme              */
 /* ========================================= */
 .md-copyright {
   color: var(--md-footer-fg-color--light);
-}
-
-/* mkdocs-jupyter's CSS sets these on .jupyter-wrapper and loads after this sheet, so the selector needs the extra
-   class to win. */
-.md-content .jupyter-wrapper {
-  --jp-mirror-editor-number-color: #007000;
-  --jp-mirror-editor-comment-color: #367070;
-  --jp-mirror-editor-operator-color: #9a1ae6;
-  --jp-cell-prompt-not-active-opacity: 1;
 }
 
 .md-typeset img[align="right"] {

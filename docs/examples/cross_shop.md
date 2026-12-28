@@ -21,23 +21,7 @@ Cross-shopping analysis, which counts how many customers buy from two or three c
 answers all three.
 
 ```python exec="on" session="cross_shop" workdir="docs/examples/data"
-import base64
-from io import BytesIO
-
-import matplotlib.pyplot as plt
-
-
-def show_table(df):
-    dates = df.select_dtypes("datetime").columns
-    print(df.assign(**{col: df[col].dt.date for col in dates}).to_markdown(index=False))
-
-
-def show_figure(alt):
-    # The docs build's notebook_assets hook moves the data URI into a linked file.
-    buffer = BytesIO()
-    plt.gcf().savefig(buffer, format="png", dpi=110)
-    plt.close("all")
-    print(f'<img alt="{alt}" src="data:image/png;base64,{base64.b64encode(buffer.getvalue()).decode()}">')
+--8<-- "docs/scripts/page_helpers.py"
 ```
 
 ## Your transaction data
@@ -165,5 +149,5 @@ The same call answers related questions:
 - To compare more than three brands, use a [cross-brand affinity table](brand_affinity.md), which covers every pair at
   once.
 
-See also [Product Association](product_association.ipynb) and the
+See also [Product Association](product_association.md) and the
 [`CrossShop` API reference](../api/analysis/cross_shop.md).
