@@ -79,7 +79,8 @@ class TestBuildDocs:
         tags = IMG_TAG.findall(html)
         sources = [re.search(r'src="\.\./\.\./([^"]+)"', tag).group(1) for tag in tags]
         assert [Path("site", src).read_bytes() for src in sources] == [first, second]
-        assert ['width="640" height="480"' in tags[0], 'width="600" height="300"' in tags[1]] == [True, True]
+        assert 'width="640" height="480"' in tags[0]
+        assert 'width="600" height="300"' in tags[1]
         assert ['loading="lazy"' in tag for tag in tags] == [False, True]
         assert "data:image/png" not in html
 

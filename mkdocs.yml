@@ -132,7 +132,8 @@ plugins:
   - search
   - privacy:
       assets_exclude:
-        # Zensical's script names these for features the site doesn't use; fetching them pulls in ad scripts.
+        # Left to load at runtime: javascripts/mathjax.js needs MathJax from unpkg. Zensical's own script names other
+        # files on both hosts, for features the site doesn't use, and fetching those pulls in ad scripts.
         - unpkg.com/*
         - cdn.plyr.io/*
   - mkdocstrings
