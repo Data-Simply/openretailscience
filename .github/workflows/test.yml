@@ -86,7 +86,7 @@ jobs:
         run: uv sync --locked
       - name: Build docs
         # On every PR, not only docs ones: docstrings render into the API reference, and the deploy builds after release.
-        run: uv run mkdocs build --strict
+        run: uv run python docs/scripts/build_docs.py
 
   # Note: This job also exists in release.yml as a final quality gate before publishing.
   # While it may seem redundant, it serves as a safety check in case of misconfiguration.

@@ -4,6 +4,17 @@ Maintenance scripts for regenerating committed documentation assets. These are
 intentionally **not** referenced from the public docs — they are tools for
 maintainers, not library users.
 
+## build_docs.py
+
+Builds the site into `site/` with Zensical. CI and the deploy run this, because `zensical build --strict` passes when a
+page's code block raises:
+
+```sh
+uv run python docs/scripts/build_docs.py
+```
+
+To preview while writing, use `uv run zensical serve`.
+
 ## regenerate_analysis_modules_svgs.py
 
 Regenerates every SVG used on `docs/analysis_modules.md`. Run after touching

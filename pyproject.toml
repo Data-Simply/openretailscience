@@ -65,13 +65,11 @@ dev = [
     "ruff==0.17.7",
 ]
 docs = [
-    "mkdocs-jupyter>=0.24.6,<0.27",
-    "mkdocs-material>=9.5.4,<10",
-    "mkdocs>=1.5.3,<2",
+    "markdown-exec>=1.13,<2",
     "mkdocstrings>=0.26,<1.1",
     "mkdocstrings-python>=1.11,<3",
-    "markdown-exec>=1.13,<2",
     "tabulate>=0.9,<1",
+    "zensical>=0.1.7,<0.2",
 ]
 examples = [ "jupyterlab>=4.2.5,<5", "tqdm>=4.66.1,<5" ]
 integration = [
@@ -182,9 +180,9 @@ addopts = [
     "--ignore=tests/integration",
     "--import-mode=importlib",
 ]
-# The docs build hooks aren't a package; this lets tests/docs_hooks import them by module name. tests is here so
+# The docs scripts aren't a package; this lets tests/docs_scripts import them by module name. tests is here so
 # any test module can import the shared Hypothesis strategies in tests/strategies.py.
-pythonpath = [ "docs/hooks", "tests" ]
+pythonpath = [ "docs/scripts", "tests" ]
 
 [tool.coverage.run]
 branch = true
@@ -196,13 +194,10 @@ show_missing  = true
 skip_covered  = true
 
 [tool.ruff.lint.per-file-ignores]
-"*.ipynb"                         = [ "T201" ]
-"__init__.py"                     = [ "D104", "F401", "F403", "F405" ]
-"docs/gallery/**/*.ipynb"         = [ "ERA001", "PLR2004" ]
-"docs/getting_started/**/*.ipynb" = [ "ANN", "D103", "PLR2004" ]
-"docs/hooks/*"                    = [ "ARG001", "INP001" ]
-"docs/scripts/*"                  = [ "D103", "INP001", "PERF401", "PLR2004", "RUF001", "T201" ]
-"tests/*"                         = [ "ANN", "ARG", "INP001", "S101", "SLF001" ]
+"*.ipynb"        = [ "T201" ]
+"__init__.py"    = [ "D104", "F401", "F403", "F405" ]
+"docs/scripts/*" = [ "D103", "INP001", "PERF401", "PLR2004", "RUF001", "T201" ]
+"tests/*"        = [ "ANN", "ARG", "INP001", "S101", "SLF001" ]
 
 [tool.ruff.lint.pylint]
 max-args       = 15

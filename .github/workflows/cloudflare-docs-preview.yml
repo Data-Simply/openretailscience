@@ -42,7 +42,7 @@ jobs:
         run: uv sync --locked
 
       - name: Build docs
-        run: uv run mkdocs build --strict
+        run: uv run python docs/scripts/build_docs.py
 
       - name: Verify build output
         run: |

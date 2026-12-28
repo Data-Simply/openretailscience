@@ -32,8 +32,8 @@ Always run Python through `uv run` so the project's environment is used.
 - Tests: `uv run pytest` (skips `tests/integration`, which needs backend drivers and services; see its README). For
   one test, use `uv run pytest -k "test_name"` unless you already know its full node path; don't guess it.
 - Lint and format: `uv run ruff check --fix` and `uv run ruff format`
-- Docs: `uv run mkdocs build --strict` runs every `markdown-exec` block; `.ipynb` pages render their saved outputs
-  and are not executed
+- Docs: `uv run python docs/scripts/build_docs.py` builds the site and runs every `markdown-exec` block. Check with
+  this, not `zensical build --strict`, which passes when a block raises
 
 ## Git and PRs
 

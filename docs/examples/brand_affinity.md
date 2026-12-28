@@ -17,23 +17,7 @@ by buying a brand that remains. The analysis needs to answer two questions:
 A cross-brand affinity table, which shows how many customers each pair of brands shares, answers both.
 
 ```python exec="on" session="brand_affinity" workdir="docs/examples/data"
-import base64
-from io import BytesIO
-
-import matplotlib.pyplot as plt
-
-
-def show_table(df):
-    dates = df.select_dtypes("datetime").columns
-    print(df.assign(**{col: df[col].dt.date for col in dates}).to_markdown(index=False))
-
-
-def show_figure(alt):
-    # The docs build's notebook_assets hook moves the data URI into a linked file.
-    buffer = BytesIO()
-    plt.gcf().savefig(buffer, format="png", dpi=110)
-    plt.close("all")
-    print(f'<img alt="{alt}" src="data:image/png;base64,{base64.b64encode(buffer.getvalue()).decode()}">')
+--8<-- "docs/scripts/page_helpers.py"
 ```
 
 ## Your transaction data
@@ -182,6 +166,6 @@ The same approach applies to related questions:
 - To look at shopping trips instead of customers, pass `group_col="transaction_id"` to count brands bought in the same
   basket.
 
-See also [Cross-Shopping Analysis](cross_shop.md), [Product Association](product_association.ipynb),
-[Customer Decision Hierarchy](../gallery/plots/customer_decision_hierarchy.ipynb) and the
+See also [Cross-Shopping Analysis](cross_shop.md), [Product Association](product_association.md),
+[Customer Decision Hierarchy](../gallery/plots/customer_decision_hierarchy.md) and the
 [`ProductAssociation` API reference](../api/analysis/product_association.md).

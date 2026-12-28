@@ -21,23 +21,7 @@ Cross-shopping analysis, which counts how many customers buy from two or three c
 answers all three.
 
 ```python exec="on" session="cross_shop" workdir="docs/examples/data"
-import base64
-from io import BytesIO
-
-import matplotlib.pyplot as plt
-
-
-def show_table(df):
-    dates = df.select_dtypes("datetime").columns
-    print(df.assign(**{col: df[col].dt.date for col in dates}).to_markdown(index=False))
-
-
-def show_figure(alt):
-    # The docs build's notebook_assets hook moves the data URI into a linked file.
-    buffer = BytesIO()
-    plt.gcf().savefig(buffer, format="png", dpi=110)
-    plt.close("all")
-    print(f'<img alt="{alt}" src="data:image/png;base64,{base64.b64encode(buffer.getvalue()).decode()}">')
+--8<-- "docs/scripts/page_helpers.py"
 ```
 
 ## Your transaction data
@@ -73,7 +57,7 @@ from openretailscience.analysis import CrossShop
 coffee = df[df["category_name"].isin(["Coffee Machines", "Coffee Pods"])]
 cs = CrossShop(coffee, label_col="category_name")
 cs.labels
-print(f"```\n{cs.labels}\n```")  # markdown-exec: hide
+show_value(cs.labels)  # markdown-exec: hide
 ```
 
 `cs.labels` lists the groups in the order of the flag columns, so `group_1` is coffee machines and `group_2` is
@@ -95,7 +79,7 @@ machine_buyers = regions["machines"] == 1
 both = machine_buyers & (regions["pods"] == 1)
 pod_share = regions.loc[both, "members"].sum() / regions.loc[machine_buyers, "members"].sum()
 pod_share
-print(f"```\n{pod_share:.3f}\n```")  # markdown-exec: hide
+show_value(f"{pod_share:.3f}")  # markdown-exec: hide
 ```
 
 404 of the 771 machine buyers (52%) never bought pods from the retailer. Customers who bought both spent £253.12 on
@@ -136,7 +120,7 @@ machine buyers who have never bought pods.
 customers = cs.member_table.rename(machines="group_1", pods="group_2")
 offer_list = customers.filter((customers["machines"] == 1) & (customers["pods"] == 0)).execute()
 len(offer_list)
-print(f"```\n{len(offer_list)}\n```")  # markdown-exec: hide
+show_value(len(offer_list))  # markdown-exec: hide
 ```
 
 Two checks should come before the offer. Customers who bought their machine in the last weeks of the year have had
@@ -165,5 +149,5 @@ The same call answers related questions:
 - To compare more than three brands, use a [cross-brand affinity table](brand_affinity.md), which covers every pair at
   once.
 
-See also [Product Association](product_association.ipynb) and the
+See also [Product Association](product_association.md) and the
 [`CrossShop` API reference](../api/analysis/cross_shop.md).
