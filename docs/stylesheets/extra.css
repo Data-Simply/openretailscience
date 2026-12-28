@@ -1276,6 +1276,19 @@ body {
 }
 
 /* ========================================= */
+/* Example page results                      */
+/* ========================================= */
+
+/* Plain text close under its code block, as a notebook shows a result. The side padding and font size are the
+   theme's own for code blocks, so the two line up. */
+.md-typeset .ds-output {
+  overflow-x: auto;
+  margin-top: -0.5em;
+  padding: 0 1.1764705882em;
+  font-size: 0.85em;
+}
+
+/* ========================================= */
 /* Contrast fixes for the theme              */
 /* ========================================= */
 .md-copyright {

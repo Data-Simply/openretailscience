@@ -30,10 +30,10 @@
 
 - Pages are Markdown with `markdown-exec` blocks, executed on every build; a failing block fails
   `docs/scripts/build_docs.py`. Prose numbers are typed by hand, so re-check them after changing the data or the code.
-- Each page starts with a hidden setup block that includes `docs/scripts/page_helpers.py`, which defines `show_table`
-  and `show_figure`. Visible code ends with the expression a notebook would display; a line marked
-  `# markdown-exec: hide` prints it, through those helpers for tables and charts. Round only in the hidden line, never
-  in the visible code.
+- Each page starts with a hidden setup block that includes `docs/scripts/page_helpers.py`, which defines `show_table`,
+  `show_value` and `show_figure`. Visible code ends with the expression a notebook would display; a line marked
+  `# markdown-exec: hide` prints it through one of those helpers. Round only in the hidden line, never in the visible
+  code.
 - Blocks run with `workdir="docs/examples/data"` so the visible code reads data by bare filename. Never write files
   from a block: they land in that directory.
 - Data comes from the seeded `docs/scripts/generate_example_data.py`, written small (sorted, delta-encoded IDs). Synthetic

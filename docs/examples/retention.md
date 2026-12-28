@@ -58,7 +58,7 @@ from openretailscience.analysis import DaysBetweenPurchases
 gaps = DaysBetweenPurchases(df=orders)
 lapse_days = round(gaps.purchases_percentile(0.9))
 lapse_days
-print(f"```\n{lapse_days}\n```")  # markdown-exec: hide
+show_value(lapse_days)  # markdown-exec: hide
 ```
 
 ```python exec="on" source="above" session="retention" workdir="docs/examples/data"
@@ -140,7 +140,7 @@ customers = orders.groupby("customer_id")["transaction_date"].agg(orders="nuniqu
 cutoff = orders["transaction_date"].max() - pd.Timedelta(days=lapse_days)
 winback_list = customers[(customers["orders"] == 1) & (customers["last_order"] < cutoff)]
 len(winback_list)
-print(f"```\n{len(winback_list)}\n```")  # markdown-exec: hide
+show_value(len(winback_list))  # markdown-exec: hide
 ```
 
 The list goes back to customers who ordered in January. Sort it by `last_order`, newest first, to contact the most
@@ -150,7 +150,7 @@ These customers are 59% of all lost customers, more than those lost after every 
 
 ```python exec="on" source="above" session="retention" workdir="docs/examples/data"
 churn["churned"].iloc[0] / churn["churned"].sum()
-print(f"```\n{churn['churned'].iloc[0] / churn['churned'].sum():.2f}\n```")  # markdown-exec: hide
+show_value(f"{churn['churned'].iloc[0] / churn['churned'].sum():.2f}")  # markdown-exec: hide
 ```
 
 !!! success "Recommendation"

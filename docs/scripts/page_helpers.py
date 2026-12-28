@@ -1,6 +1,7 @@
 """Display helpers that each page's hidden setup block includes with ``--8<--``."""
 
 import base64
+import html
 from io import BytesIO
 
 import matplotlib as mpl
@@ -15,6 +16,11 @@ def show_table(df: pd.DataFrame) -> None:
     """Print a DataFrame as a Markdown table, without the midnight times on date columns."""
     dates = df.select_dtypes("datetime").columns
     print(df.assign(**{col: df[col].dt.date for col in dates}).to_markdown(index=False))
+
+
+def show_value(value: str | float | list[str]) -> None:
+    """Print a single result as plain output, so it doesn't look like another code block."""
+    print(f'<pre class="ds-output">{html.escape(str(value))}</pre>')
 
 
 def show_figure(alt: str) -> None:

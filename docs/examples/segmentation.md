@@ -119,7 +119,7 @@ difference comes from.
 ```python exec="on" source="above" session="segmentation" workdir="docs/examples/data"
 ratios = drivers.loc["Heavy"] / drivers.loc["Medium"]
 ratios[["spend_per_customer", "transactions_per_customer", "spend_per_transaction"]]
-print(f"```\n{ratios.drop('customers').round(2).to_string()}\n```")  # markdown-exec: hide
+show_table(ratios.drop("customers").round(2).rename_axis("column").reset_index(name="value"))  # markdown-exec: hide
 ```
 
 Heavy customers visit 1.87 times as often as Medium customers but spend only 1.23 times as much per visit. Multiplied
@@ -136,7 +136,7 @@ joining dates, remove those customers before running the segmentation.
 ```python exec="on" source="above" session="segmentation" workdir="docs/examples/data"
 offer_list = segments[segments["segment_name"] == "Medium"]
 len(offer_list)
-print(f"```\n{len(offer_list)}\n```")  # markdown-exec: hide
+show_value(len(offer_list))  # markdown-exec: hide
 ```
 
 Medium customers spend £27.34 per visit, so one extra visit from each of the 600 would add about £16,400 of sales. That
