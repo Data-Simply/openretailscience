@@ -16,18 +16,17 @@ beverages = {
     "water": ["Spring Water", "Sparkling Water"],
 }
 
-# Each customer makes 3-8 purchases
-customer_ids = np.arange(1, 101)
+customer_ids = np.arange(1, 1001)
 n_transactions = rng.integers(3, 9, size=customer_ids.size)
 
 # Customers typically stick to one category but may try others
 primary_category = np.select(
-    [customer_ids <= 40, customer_ids <= 60, customer_ids <= 80],
+    [customer_ids <= 400, customer_ids <= 600, customer_ids <= 800],
     ["sodas", "juices", "diet_sodas"],
     default="water",
 )
 secondary_category = np.select(
-    [customer_ids <= 40, customer_ids <= 60, customer_ids <= 80],
+    [customer_ids <= 400, customer_ids <= 600, customer_ids <= 800],
     ["diet_sodas", "water", "sodas"],
     default="juices",
 )
@@ -37,7 +36,6 @@ transaction_id_col = np.arange(1, customer_id_col.size + 1)
 primary_col = np.repeat(primary_category, n_transactions)
 secondary_col = np.repeat(secondary_category, n_transactions)
 
-# Pick from primary category 70% of time
 use_primary = rng.random(customer_id_col.size) < 0.7
 category_col = np.where(use_primary, primary_col, secondary_col)
 
@@ -60,7 +58,7 @@ cdh.plot(title="Product Hierarchy", orientation="left", x_label="Distance", y_la
 yogurt_flavors = ["Strawberry", "Vanilla", "Blueberry", "Peach"]
 yogurt_types = np.array(["Regular", "Greek", "Kids"])
 
-n_yogurt_customers = 80
+n_yogurt_customers = 800
 n_txn = rng.integers(4, 10, size=n_yogurt_customers)
 yogurt_customer_id_col = np.repeat(np.arange(1, n_yogurt_customers + 1), n_txn)
 yogurt_transaction_id_col = np.arange(1, yogurt_customer_id_col.size + 1)
@@ -92,17 +90,23 @@ yogurt_extra_df = pd.DataFrame({
     "product": other_type_col[extra_mask] + " " + other_flavor_col[extra_mask],
 })
 yogurt_df = pd.concat([yogurt_df, yogurt_extra_df], ignore_index=True)
-cdh_yogurt = CustomerDecisionHierarchy(
-    df=yogurt_df, product_col="product", exclude_same_transaction_products=True, random_state=42
-)
+cdh_yogurt = CustomerDecisionHierarchy(df=yogurt_df, product_col="product")
+
+# What do shoppers stay loyal to? The label that scores highest. Labels are often read from the product name.
+names = pd.Series(yogurt_df["product"].unique(), index=yogurt_df["product"].unique())
+loyalty_to_type = cdh_yogurt.partition_strength(names.str.split().str[0])
+loyalty_to_flavor = cdh_yogurt.partition_strength(names.str.split().str[1])
 
 # Example 5: Comparing With and Without Transaction Exclusion
-# Uses yogurt_df, not beverage_df: only yogurt_df has multi-item transactions, so
-# exclude_same_transaction_products actually changes the result here (no-op on single-item beverage_df).
+# Only yogurt_df has multi-item transactions, so exclude_same_transaction_products changes nothing on beverage_df.
 cdh_no_exclusion = CustomerDecisionHierarchy(
-    df=yogurt_df, product_col="product", exclude_same_transaction_products=False, random_state=42
+    df=yogurt_df, product_col="product", exclude_same_transaction_products=False
 )
 
-# Example 6: Access Distance Matrix for Custom Analysis
-distance_matrix = cdh.distances
-products = cdh.pairs_df["product"].cat.categories
+# Example 6: Closest Substitutes and Groups
+# Products with few buyers can sit at distance 0 by chance, so leave them out
+closest_substitutes = cdh.substitutes.query("buyers_2 >= 50").drop_duplicates("product_1")
+groups = cdh.df[["product", "buyers", "group"]]
+number_of_groups = groups["group"].nunique()
+coke_group = groups.loc[groups["product"] == "Coke", "group"].item()
+interchangeable_with_coke = groups.loc[groups["group"] == coke_group, "product"]

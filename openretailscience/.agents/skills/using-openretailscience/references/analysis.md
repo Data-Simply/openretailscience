@@ -162,10 +162,21 @@ from openretailscience.analysis.haversine import haversine_distance
   with its own `_contrib` columns; `draw_tree` splits Revenue into Unidentified and Identified Revenue.
   `calc_tree_kpis` does the same when both frames also have the `_unknown` and `_total` transactions, spend[,
   units] columns.
-- `CustomerDecisionHierarchy(df, product_col, method="yules_q", ...)` —
-  `.pairs_df`, `.distances` ([0, 1], ordered by `pairs_df[product_col].cat.categories`; 0 = every buyer of
-  one also buys the other, 1 = never the same buyer, or no customer bought neither; by default near =
-  substitutes); `.plot(...)` → dendrogram.
+- `CustomerDecisionHierarchy(df, product_col, exclude_same_transaction_products=True, *, min_buyers=50)` — substitutes
+  within one category (filter to it first). Products the same customers buy on separate trips are close; a customer
+  who bought two products in one basket is left out of that pair only.
+  `.substitutes`: one row per ordered pair, closest first within each `{product_col}_1` (`{product_col}_1`,
+  `{product_col}_2`, `buyers_1`, `buyers_2`, `distance` in [0, 1] with 0.5 = no association, `co_buyers`,
+  `expected_co_buyers` from popularity alone). It includes products below `min_buyers`, and one buyer can put such a
+  product at distance 0, so the closest substitute for each product is
+  `.substitutes.query("buyers_2 >= 50").drop_duplicates(f"{product_col}_1")`. Check its `co_buyers`: far below
+  `expected_co_buyers` at a small distance means likely complements, nearly always bought in one basket. The groups
+  use the same distances, so such a pair can share a group.
+  `.df`: one row per product with `buyers`, `group` (its cluster of substitutes; missing below `min_buyers` buyers) and
+  the nested `group_level_1..n`, the last equal to `group`. `.df["group"].nunique()` is the number of groups.
+  `.partition_strength(label)`: how far shoppers stay within one value of a Series indexed by product (brand, size, a
+  format read from the name): 1 = never cross, 0 = as popularity predicts, below 0 = cross more; the highest-scoring
+  label is what shoppers hold to most. `.plot(...)` → dendrogram.
 - `PurchasesPerCustomer(df)` — `.df` (`customer_id`, `purchase_count`); `.purchases_percentile(0.5)`,
   `.find_purchase_percentile(n, comparison="less_than_equal_to")`.
 - `DaysBetweenPurchases(df)` — `.df` (`customer_id`, `avg_days_between_purchases`);
