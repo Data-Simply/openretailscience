@@ -8,13 +8,13 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "duckdb>=1.1.0,<1.6",
+    "duckdb>=1.1.0,<2.1",
     "ibis-framework[duckdb]>=10.0.0,<13",
     "matplotlib-set-diagrams>=0.0.2,<0.3.0",
     "matplotlib>=3.9.1,<4",
     "numpy>=1.26.3,<3",
-    "pandas>=2.2.3,<3",
-    "pyarrow>=18.0.0,<26",
+    "pandas>=2.2.3,<4",
+    "pyarrow>=18.0.0,<28",
     "scipy>=1.14.1,<2",
     "sqlglot>=25.18,<31",
     "textalloc>=1.2.1",
