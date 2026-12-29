@@ -106,15 +106,14 @@ class SalesMetrics:
         has_qty = qty_col in table.columns
         has_discount = discount_col in table.columns
 
-        # Money sums are cast to float64: on Spark and Snowflake a DECIMAL ratio keeps about 6 decimal places.
+        # Money is divided as float64: on Spark and Snowflake a DECIMAL ratio keeps about 6 decimal places.
         spend = table[spend_col]
-        sales = spend.sum().cast("float64")
-        aggs = {"sales": sales}
+        aggs = {"sales": spend.sum()}
         if has_qty:
             qty = table[qty_col]
             units = qty.sum(where=spend.notnull())  # noqa: PD004 (ibis API)
             aggs["units"] = units
-            aggs["avg_price"] = sales / units.nullif(0)
+            aggs["avg_price"] = spend.sum().cast("float64") / units.nullif(0)
         if has_discount:
             discount = table[discount_col].fill_null(0)
             price_cut = is_price_cut(spend, discount)
@@ -129,9 +128,11 @@ class SalesMetrics:
             aggs["weighted_avg_base_price"] = (spend + markdown).sum().cast("float64") / units.nullif(0)
 
         grouped = table.group_by(group_cols) if len(group_cols) > 0 else table
-        totals = decimals_to_float(grouped.aggregate(**aggs), keys=group_cols)
+        totals = grouped.aggregate(**aggs)
         scope_sales = totals.sales.sum().over(group_by=geography)
-        totals = totals.mutate(sales_share_of_category=totals.sales / scope_sales.nullif(0))
+        sales = totals.sales.cast("float64")
+        totals = totals.mutate(sales=sales, sales_share_of_category=sales / scope_sales.nullif(0))
+        totals = decimals_to_float(totals, keys=group_cols)
         self.table = totals.select(*group_cols, *[col for col in OUTPUT_COLS if col in totals.columns])
 
     @functools.cached_property
