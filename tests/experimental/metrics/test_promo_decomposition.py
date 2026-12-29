@@ -475,7 +475,7 @@ class TestPromoDecomposition:
             group_col=CATEGORY,
         ).df
         expected = pd.DataFrame(
-            {CONDITION: pd.Series([], dtype="object"), CATEGORY: pd.Series([], dtype="object")}
+            {CONDITION: pd.Series([], dtype="str"), CATEGORY: pd.Series([], dtype="str")}
             | {col: pd.Series([], dtype="float64") for col in METRIC_COLS}
         )
         assert_frame_equal(result, expected)

@@ -313,6 +313,17 @@ class TestMetrics:
         medians = result.filter(like="units_per_line").iloc[0].tolist()
         assert medians == [5.5] * (1 if unknown_customer_value is None else 3)
 
+    def test_accepts_a_sql_query_table(self, base_df):
+        """A `con.sql()` query without a schema, whose columns ibis has to ask the database for, works as input."""
+        con = ibis.duckdb.connect()
+        con.create_table("transactions", base_df)
+        result_df = SegTransactionStats(con.sql("SELECT * FROM transactions"), segment_col="segment_name").df
+        expected_df = SegTransactionStats(base_df, segment_col="segment_name").df
+        pd.testing.assert_frame_equal(
+            result_df.sort_values("segment_name", ignore_index=True),
+            expected_df.sort_values("segment_name", ignore_index=True),
+        )
+
 
 class TestInputValidation:
     """Constructor errors for missing, mistyped or invalid inputs."""

@@ -205,8 +205,9 @@ def plot(
     ax.set_yticks(np.arange(df.shape[0]))
 
     # Handle long labels with rotation and proper alignment
-    x_labels = df.columns.astype(str).to_list()
-    y_labels = df.index.astype(str).to_list()
+    # pandas 3's astype(str) leaves missing labels as NaN, which has no length to measure.
+    x_labels = df.columns.astype(str).fillna("nan").to_list()
+    y_labels = df.index.astype(str).fillna("nan").to_list()
 
     # Determine if we need rotation based on label length
     max_x_label_length = max(map(len, x_labels))

@@ -20,17 +20,7 @@ sample_transactions = pd.DataFrame(
 )
 
 
-# Example 1: DuckDB from an in-memory pandas DataFrame (fully runnable)
-def example_duckdb_in_memory():
-    """Register a pandas DataFrame as an Ibis/DuckDB table and inspect it."""
-    con = ibis.duckdb.connect()
-    transactions = con.create_table("transactions", sample_transactions)
-    transactions.count().execute()  # row count
-    transactions.columns  # result columns
-    return con, transactions
-
-
-# Example 2: DuckDB reading a local Parquet/CSV file
+# Example 1: DuckDB reading a local Parquet/CSV file
 def example_duckdb_local_file(parquet_path="data/transactions.parquet"):
     """Connect DuckDB to a local Parquet (or CSV) file without loading it into memory."""
     con = ibis.duckdb.connect()
@@ -39,7 +29,7 @@ def example_duckdb_local_file(parquet_path="data/transactions.parquet"):
     return con, transactions
 
 
-# Example 3: Google BigQuery
+# Example 2: Google BigQuery
 def example_bigquery():
     """Connect to a BigQuery dataset and grab a table."""
     con = ibis.bigquery.connect(project_id="retail-analytics", dataset_id="sales_data")
@@ -47,7 +37,7 @@ def example_bigquery():
     return con, transactions
 
 
-# Example 4: Snowflake (credentials read from the environment)
+# Example 3: Snowflake (credentials read from the environment)
 def example_snowflake():
     """Connect to Snowflake, reading the password from an environment variable."""
     import os
@@ -63,7 +53,7 @@ def example_snowflake():
     return con, transactions
 
 
-# Example 5: Databricks / PySpark
+# Example 4: Databricks / PySpark
 def example_databricks_external():
     """Connect to Databricks SQL warehouse from outside the workspace."""
     import os
@@ -87,7 +77,7 @@ def example_pyspark():
     return con.table("transactions")
 
 
-# Example 6: Microsoft SQL Server / Microsoft Fabric / Oracle
+# Example 5: Microsoft SQL Server / Microsoft Fabric / Oracle
 def example_sql_server():
     """Connect to SQL Server via the ODBC driver."""
     import os
@@ -128,11 +118,10 @@ def example_oracle():
     return con.table("transactions")
 
 
-# Example 7: The connect -> filter -> analyze workflow (fully runnable)
+# Example 6: The connect -> filter -> analyze workflow (fully runnable)
 def example_connect_filter_analyze():
     """Connect, filter in the database, then hand the table to an analysis module."""
-    con = ibis.duckdb.connect()
-    transactions = con.create_table("transactions", sample_transactions)
+    transactions = ibis.memtable(sample_transactions)  # stands in for con.table("transactions")
 
     # Filter runs in the database (lazy)
     q1_electronics = transactions.filter(
@@ -150,7 +139,7 @@ def example_connect_filter_analyze():
     return stats
 
 
-# Example 8: Use a pandas DataFrame directly (small-data path)
+# Example 7: Use a pandas DataFrame directly (small-data path)
 def example_pandas_path():
     """Every module also accepts a plain pandas DataFrame for small extracts."""
     from openretailscience.segmentation.rfm import RFMSegmentation
@@ -161,7 +150,6 @@ def example_pandas_path():
 
 if __name__ == "__main__":
     # Runnable, no-credentials examples:
-    example_duckdb_in_memory()
     example_connect_filter_analyze()
     example_pandas_path()
     # Remaining functions need live credentials and the matching ibis-framework[<backend>] extra.

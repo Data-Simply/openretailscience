@@ -645,7 +645,7 @@ class TestNullsOverlapsAndZeroDenominators:
         result = WeeklyDistributionMetrics(df, group_col=["brand_name", CATEGORY_COL], category_col=CATEGORY_COL).df
         expected = pd.DataFrame(
             {
-                "brand_name": pd.Series(expected_brands, dtype="object"),
+                "brand_name": pd.Series(expected_brands, dtype="str"),
                 "weeks_in_dist": pd.Series(expected_weeks, dtype="int64"),
                 **{col: pd.Series([NAN] * len(expected_brands), dtype="float64") for col in WEEKLY_COLS[1:]},
             },

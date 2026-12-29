@@ -42,9 +42,10 @@ class TestCohortAnalysis:
     @pytest.fixture
     def expected_results_df(self) -> pd.DataFrame:
         """Expected cohort result DataFrame for comparison."""
+        # From dates, as CohortAnalysis does: pandas 3 gives a date_range a finer datetime unit.
         expected_df = pd.DataFrame(
             {
-                "min_period_shopped": pd.date_range("2023-01-01", periods=5, freq="MS"),
+                "min_period_shopped": pd.to_datetime(pd.date_range("2023-01-01", periods=5, freq="MS").date),
                 0: [2.0, 1.0, 0.0, 0.0, 2.0],
                 1: [1.0, 1.0, 0.0, 0.0, 1.0],
                 2: [2.0, 1.0, 0.0, 0.0, np.nan],
@@ -96,7 +97,11 @@ class TestCohortAnalysis:
         ).df
 
         expected_df = pd.DataFrame(
-            {"min_period_shopped": pd.date_range("2023-01-02", periods=2, freq="7D"), 0: [1.0, 1.0], 1: [1.0, np.nan]},
+            {
+                "min_period_shopped": pd.to_datetime(pd.date_range("2023-01-02", periods=2, freq="7D").date),
+                0: [1.0, 1.0],
+                1: [1.0, np.nan],
+            },
         )
         expected_df.columns.name = "period_since"
 
@@ -170,7 +175,7 @@ class TestCohortAnalysis:
 
         expected_df = pd.DataFrame(
             {
-                "min_period_shopped": pd.date_range("2023-01-01", periods=5, freq="MS"),
+                "min_period_shopped": pd.to_datetime(pd.date_range("2023-01-01", periods=5, freq="MS").date),
                 0: [1.0, 1.0, 0.0, 0.0, 1.0],
                 1: [0.5, 1.0, 0.0, 0.0, 0.5],
                 2: [1.0, 1.0, 0.0, 0.0, np.nan],
@@ -211,7 +216,7 @@ class TestCohortAnalysis:
 
         expected_df = pd.DataFrame(
             {
-                "min_period_shopped": pd.date_range("2023-01-01", periods=2, freq="MS"),
+                "min_period_shopped": pd.to_datetime(pd.date_range("2023-01-01", periods=2, freq="MS").date),
                 0: [1.0, 0.0],
                 1: [0.17, 0.0],
                 2: [0.0, np.nan],

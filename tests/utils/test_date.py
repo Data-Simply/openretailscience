@@ -896,8 +896,8 @@ class TestFilterAndLabelByEventPeriods:
                 },
                 ValueError,
                 (
-                    rf"Rows to fix \(at most \d+ shown\): {{'opening_id': None, '{cols.store_id}': 102, 'rows': 1, "
-                    r"'null_event_dates': 0}$"
+                    rf"Rows to fix \(at most \d+ shown\): {{'opening_id': (None|nan), '{cols.store_id}': 102, "
+                    r"'rows': 1, 'null_event_dates': 0}$"
                 ),
             ),
             (
