@@ -7,6 +7,7 @@ Keep the copy and colours in step with the homepage hero. Run from the repo root
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -28,6 +29,9 @@ DARK, DARK_GREEN = np.array([10, 10, 10]), np.array([5, 17, 10])
 # (centre x, centre y, radius, rgb, peak alpha), as fractions of the canvas, from the homepage hero's radial glows.
 GLOWS = [(0.76, 0.48, 0.42, (22, 163, 74), 0.30), (0.10, 0.95, 0.35, (34, 197, 94), 0.10)]
 TRACKING_EM = -0.03
+# Top of a text line to its baseline. The bundled fonts declare a shorter ascent (see font_utils.py), so Pillow's
+# default top anchor would draw the text too high.
+ASCENT_EM = 1.05
 WORDMARK_HEIGHT = 76
 
 HEADLINE = ["Months to deploy.", "Black box results.", "Someone else's cloud."]
@@ -49,14 +53,19 @@ def _background() -> Image.Image:
     return Image.fromarray(rgb.astype(np.uint8)).convert("RGBA")
 
 
+def _baseline(top: float, font: ImageFont.FreeTypeFont) -> float:
+    return top + math.ceil(ASCENT_EM * font.size)
+
+
 def _draw_tracked(
     draw: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, font: ImageFont.FreeTypeFont, fill: tuple
 ) -> None:
     """Draw text with the homepage's negative letter spacing, keeping the font's kerning between characters."""
-    x, y = xy
+    x, top = xy
+    y = _baseline(top, font)
     tracking = TRACKING_EM * font.size
     for i, char in enumerate(text):
-        draw.text((x, y), char, font=font, fill=fill)
+        draw.text((x, y), char, font=font, fill=fill, anchor="ls")
         x += font.getlength(text[: i + 1]) - font.getlength(text[:i]) + tracking
 
 
@@ -88,7 +97,8 @@ def main(out_path: Path = OUT_PATH) -> None:
     mark = mark.resize((int(mark.width * WORDMARK_HEIGHT / mark.height), WORDMARK_HEIGHT), Image.LANCZOS)
     canvas.alpha_composite(mark, (MARGIN_X, y))
     name_top = y + (WORDMARK_HEIGHT - name_font.size) // 2 - 8
-    draw.text((MARGIN_X + mark.width + 20, name_top), "OpenRetailScience", font=name_font, fill=WHITE)
+    name_xy = (MARGIN_X + mark.width + 20, _baseline(name_top, name_font))
+    draw.text(name_xy, "OpenRetailScience", font=name_font, fill=WHITE, anchor="ls")
     y += WORDMARK_HEIGHT + 64
     for line in HEADLINE:
         _draw_tracked(draw, (MARGIN_X, y), line, headline_font, WHITE)
@@ -97,7 +107,7 @@ def main(out_path: Path = OUT_PATH) -> None:
     _draw_tracked(draw, (MARGIN_X, y), ANSWER, headline_font, GREEN_400)
     y += line_height + 70
     for line in BODY_LINES:
-        draw.text((MARGIN_X, y), line, font=body_font, fill=BODY)
+        draw.text((MARGIN_X, _baseline(y, body_font)), line, font=body_font, fill=BODY, anchor="ls")
         y += 58
 
     canvas.convert("RGB").save(out_path, optimize=True)

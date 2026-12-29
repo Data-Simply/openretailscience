@@ -39,11 +39,7 @@ _LINE_ZORDER, _LEADER_ZORDER, _TEXT_ZORDER = 2, 3, 4  # markers share the leader
 _X_MARGIN = 0.03
 
 # Layout distances, in points so they scale with the fonts rather than the figure.
-_ANCHOR_GAP_PT = 5.0  # the line at a callout's point to the start of its leader
-# A vertical leader's gap is measured from the line this far either side of its point, so a jagged
-# line does not close it, but moves the leader's start no further than the reach from the point.
-_LEADER_NEAR_PT = 1.5
-_ANCHOR_GAP_REACH_PT = 6.0
+_ANCHOR_GAP_PT = 5.0  # a callout's point to the start of its leader
 _TEXT_GAP_PT = 4.0  # end of a leader to the text it points from
 _TITLE_TEXT_GAP_PT = 2.0
 _LINE_CLEARANCE_PT = 6.0  # text to the data line
@@ -192,11 +188,8 @@ def _vertical_candidates(
     near_low, near_high = envelope.span(anchor_x - _SIDE_GAP_PT * px / 2, anchor_x + _SIDE_GAP_PT * px / 2)
     side_gap = _SIDE_GAP_PT * px
     found = []
-    beside_low, beside_high = envelope.span(anchor_x - _LEADER_NEAR_PT * px, anchor_x + _LEADER_NEAR_PT * px)
     for direction in (1.0, -1.0):
-        line_edge = beside_high if direction > 0 else beside_low
-        base_y = anchor_y + direction * np.clip(direction * (line_edge - anchor_y), 0.0, _ANCHOR_GAP_REACH_PT * px)
-        leader_start = base_y + direction * _ANCHOR_GAP_PT * px
+        leader_start = anchor_y + direction * _ANCHOR_GAP_PT * px
         for align, text_x0 in (
             (_CENTER, anchor_x - width / 2),
             (_LEFT, anchor_x + side_gap),
@@ -206,10 +199,10 @@ def _vertical_candidates(
                 continue
             line_low, line_high = envelope.span(text_x0 - clearance, text_x0 + width + clearance)
             if align == _CENTER:
-                leader_end = base_y + direction * lengths
+                leader_end = anchor_y + direction * lengths
                 text_near = leader_end + direction * _TEXT_GAP_PT * px
             else:
-                text_near = base_y + direction * lengths
+                text_near = anchor_y + direction * lengths
                 leader_end = text_near + direction * height
             text_far = text_near + direction * height
             text_y0 = np.minimum(text_near, text_far)
