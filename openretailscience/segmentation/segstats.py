@@ -5,14 +5,15 @@ The sibling segmentation classes (`RFMSegmentation`, `HMLSegmentation`, `NLRSegm
 `ThresholdSegmentation`) produce the segment labels this class aggregates.
 """
 
+from __future__ import annotations
+
 import functools
 import warnings
 from itertools import chain, combinations
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import ibis
 import ibis.expr.operations as ops
-import pandas as pd
 from ibis.backends.sql import compilers as sql_compilers
 from ibis.common.exceptions import IbisTypeError
 from sqlglot import exp
@@ -26,6 +27,9 @@ from openretailscience.core.validation import (
     unknown_customer_flag,
 )
 from openretailscience.options import ColumnHelper, get_option
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 __all__ = ["SegTransactionStats", "cube", "rollup"]
 

@@ -5,13 +5,17 @@ competitor opened"), use ``line.plot``. For an actual datetime x-axis use ``plot
 resamples and aggregates; this module does not aggregate, so pass one row per x value per line.
 """
 
-from typing import Any, Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 
 from openretailscience.plots.styles.colors import get_named_color, get_plot_colors
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes, SubplotBase
 
 
 def _validate_and_prepare_input(

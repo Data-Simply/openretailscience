@@ -4,14 +4,18 @@ x = category, y = price bands, bubble area proportional to the share of each gro
 products in a band. One row per product with a numeric price column (pandas only).
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 import matplotlib.pyplot as plt
 import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 
 from openretailscience.plots.styles.colors import get_plot_colors
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes, SubplotBase
 
 
 def _validate_inputs(

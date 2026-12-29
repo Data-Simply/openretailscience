@@ -4,12 +4,15 @@ Input is a pre-aggregated matrix (rows = cohorts, columns = periods since start)
 ``CohortAnalysis.df``; no aggregation is performed.
 """
 
-from typing import Literal
+from __future__ import annotations
 
-import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
+from typing import TYPE_CHECKING, Literal
 
 from openretailscience.plots import heatmap
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from matplotlib.axes import Axes, SubplotBase
 
 
 def plot(

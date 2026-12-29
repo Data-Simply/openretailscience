@@ -1,6 +1,9 @@
 """Integration tests for the experimental metric classes across database backends."""
 
-import ibis
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import pandas as pd
 import pytest
 
@@ -11,6 +14,9 @@ from openretailscience.experimental.metrics.sales_metrics import SalesMetrics
 from openretailscience.experimental.metrics.store_distribution import StoreDistributionMetrics
 from openretailscience.experimental.metrics.weekly_distribution import WeeklyDistributionMetrics
 from openretailscience.options import ColumnHelper
+
+if TYPE_CHECKING:
+    import ibis
 
 cols = ColumnHelper()
 

@@ -1,12 +1,17 @@
 """Display helpers that each page's hidden setup block includes with ``--8<--``."""
 
+from __future__ import annotations
+
 import base64
 import html
 from io import BytesIO
+from typing import TYPE_CHECKING
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
-import pandas as pd
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 # A visible plt.show() would otherwise open a window and block the build on a machine with a display.
 mpl.use("Agg")

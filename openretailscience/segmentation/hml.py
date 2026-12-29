@@ -3,12 +3,15 @@
 A `ThresholdSegmentation` subclass. Use `ThresholdSegmentation` for custom cut points and segment names.
 """
 
-from typing import Literal
+from __future__ import annotations
 
-import ibis
-import pandas as pd
+from typing import TYPE_CHECKING, Literal
 
 from openretailscience.segmentation.threshold import ThresholdSegmentation
+
+if TYPE_CHECKING:
+    import ibis
+    import pandas as pd
 
 
 class HMLSegmentation(ThresholdSegmentation):

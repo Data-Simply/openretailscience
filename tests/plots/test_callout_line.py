@@ -1,19 +1,19 @@
 """Tests for the plots.callout_line module."""
 
+from __future__ import annotations
+
 import warnings
 from collections import Counter
 from itertools import combinations
+from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
-from matplotlib.axes import Axes
 from matplotlib.dates import date2num
-from matplotlib.lines import Line2D
 from matplotlib.path import Path
-from matplotlib.text import Text
 from matplotlib.transforms import Bbox
 
 from openretailscience.options import PlotStyleHelper
@@ -35,6 +35,11 @@ from openretailscience.plots.callout_line import (
     _vertical_candidates,
 )
 from openretailscience.plots.styles.font_utils import get_font_properties
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.lines import Line2D
+    from matplotlib.text import Text
 
 X_COL = "week_start"
 VALUE_COL = "revenue"

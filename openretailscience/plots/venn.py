@@ -4,12 +4,11 @@ Only 2- or 3-set diagrams are supported; no aggregation is performed. vary_size=
 from equal circles to area-accurate regions.
 """
 
-from collections.abc import Callable
-from typing import Any
+from __future__ import annotations
 
-import pandas as pd
+from typing import TYPE_CHECKING, Any
+
 from matplotlib import pyplot as plt
-from matplotlib.axes import Axes, SubplotBase
 from matplotlib_set_diagrams import EulerDiagram, VennDiagram
 
 from openretailscience.core.validation import ensure_data_has_columns
@@ -17,6 +16,12 @@ from openretailscience.options import PlotStyleHelper
 from openretailscience.plots.styles.colors import get_plot_colors
 from openretailscience.plots.styles.font_utils import get_font_properties
 from openretailscience.plots.styles.styling_helpers import apply_chart_chrome
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import pandas as pd
+    from matplotlib.axes import Axes, SubplotBase
 
 MAX_SUPPORTED_SETS = 3
 MIN_SUPPORTED_SETS = 2

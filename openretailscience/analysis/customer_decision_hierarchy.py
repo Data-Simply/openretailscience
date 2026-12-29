@@ -5,12 +5,12 @@ For market-basket co-occurrence rules between products, use
 :mod:`openretailscience.analysis.product_association` instead.
 """
 
-from typing import Any, Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 from scipy.cluster.hierarchy import dendrogram, linkage
 from scipy.sparse import csr_matrix
 from scipy.spatial.distance import squareform
@@ -18,6 +18,10 @@ from scipy.spatial.distance import squareform
 from openretailscience.core.validation import ensure_data_has_columns, ensure_dataframe, ensure_value_choice
 from openretailscience.options import ColumnHelper, get_option
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from matplotlib.axes import Axes, SubplotBase
 
 
 class CustomerDecisionHierarchy:

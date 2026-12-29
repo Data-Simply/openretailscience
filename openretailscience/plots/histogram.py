@@ -5,14 +5,18 @@ values to the edge bins; matplotlib's native ``range`` kwarg drops them instead.
 plotted as a single histogram; ``group_col`` cannot be used with one.
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 
 import openretailscience.plots.styles.graph_utils as gu
 from openretailscience.plots.styles.colors import get_plot_colors
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes, SubplotBase
 
 CLIP_RANGE_LENGTH = 2
 

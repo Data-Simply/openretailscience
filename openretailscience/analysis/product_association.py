@@ -4,11 +4,13 @@ Rules are computed lazily in the Ibis engine: ``table`` is the lazy Ibis table a
 ``df`` materializes it.
 """
 
+from __future__ import annotations
+
 import functools
+from typing import TYPE_CHECKING
 
 import ibis
 import numpy as np
-import pandas as pd
 from ibis import _
 
 from openretailscience.core.validation import (
@@ -19,6 +21,9 @@ from openretailscience.core.validation import (
     ensure_unit_interval,
 )
 from openretailscience.options import get_option
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class ProductAssociation:

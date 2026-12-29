@@ -1,6 +1,9 @@
 """Properties that tie the experimental metric classes to each other, on generated transactions."""
 
-import pandas as pd
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -15,6 +18,9 @@ from openretailscience.experimental.metrics.store_distribution import StoreDistr
 from openretailscience.experimental.metrics.weekly_distribution import WeeklyDistributionMetrics
 from openretailscience.options import ColumnHelper, get_option
 from strategies import BRAND_COL, CATEGORY_COL, REGION_COL, transactions
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 cols = ColumnHelper()
 
