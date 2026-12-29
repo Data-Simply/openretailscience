@@ -8,8 +8,8 @@ description: >-
 # Customer Decision Hierarchy Gallery
 
 The customer decision hierarchy renders a dendrogram of product substitutability, derived from co-purchase patterns.
-Products that share customer bases cluster on the same branch: those are the SKUs customers treat as interchangeable
-variations of the same need. Products on separate branches fill genuinely different needs.
+Products the same customers buy on separate trips cluster on the same branch: those are the SKUs customers treat as
+interchangeable variations of the same need. Products on separate branches fill genuinely different needs.
 
 Customer decision hierarchies excel at:
 
@@ -54,7 +54,7 @@ PRODUCTS = [
 GREEK, REGULAR, KIDS = 0, 1, 2
 product_line = np.repeat([GREEK, REGULAR, KIDS], 3)  # line index of each of the nine SKUs
 
-CUSTOMERS_PER_LINE = 25
+CUSTOMERS_PER_LINE = 300
 BUYS_FULL_LINE = 0.6  # otherwise the shopper skips one of their line's three SKUs
 CROSS_ADULT = 0.34  # per-SKU chance an adult shopper also buys the other adult line
 CROSS_KIDS = 0.12  # per-SKU chance of crossing between an adult line and Kids
@@ -109,6 +109,25 @@ plt.show()
 show_figure("Greek and Regular cross-shop; Kids stays a distinct need.")  # markdown-exec: hide
 ```
 
+## Substitutes, Groups and What Shoppers Stay Loyal To
+
+The numbers behind the chart. `substitutes` has every pair of products, closest first, so its first row for each product
+is the closest substitute, once products with too few buyers to judge are filtered out. `df` has the group each product
+falls in, with one `group_level_n` column per split. `partition_strength` scores any label you give the products, from 0
+(shoppers cross it as often as popularity predicts) to 1 (they never cross it). Below 0, they cross it more than that.
+
+---
+
+```python exec="on" source="above" result="text" session="customer_decision_hierarchy"
+closest = cdh.substitutes.query("buyers_2 >= 50").drop_duplicates("product_name_1")
+print(closest[["product_name_1", "product_name_2", "distance"]].round(2))
+print(cdh.df)
+
+names = pd.Series(PRODUCTS, index=PRODUCTS)
+print(f"Yogurt line: {cdh.partition_strength(names.str.split().str[0]):.2f}")
+print(f"Flavor or format: {cdh.partition_strength(names.str.split(n=1).str[1]):.2f}")
+```
+
 ## Horizontal Orientation
 
 Pass `orientation="right"` for a horizontal layout. Leaves sit on the left, distance grows rightward. This is the most
@@ -142,7 +161,7 @@ cdh.plot(
     eyebrow="Yogurt assortment",
     title="Adult yogurts blur together while Kids forms its own branch",
     subtitle="Kids SKUs join the tree only after the two adult lines merge",
-    source_text="Source: synthetic yogurt panel (n=75 shoppers)",
+    source_text="Source: synthetic yogurt panel (n=900 shoppers)",
 )
 plt.show()
 show_figure("Adult yogurts blur together while Kids forms its own branch.")  # markdown-exec: hide

@@ -268,10 +268,10 @@ identify true substitutability.
 
 **How It Works:**
 
-- Products rarely bought by the same customer → likely substitutes
-- Products often bought by the same customer → complements or variety-seeking
-- Uses Yule's Q coefficient to measure substitutability strength
-- Creates hierarchical clusters showing substitution relationships
+- Products the same customers buy on separate trips → likely substitutes
+- Two products a customer buys in the same basket → that customer is left out when comparing those two
+- Yule's Q measures how close each pair is
+- Products are split into nested groups while shoppers' choices depart from what popularity alone predicts
 
 **Real-World Applications:**
 
@@ -288,7 +288,16 @@ Example:
 ```python
 from openretailscience.analysis.customer_decision_hierarchy import CustomerDecisionHierarchy
 
-cdh = CustomerDecisionHierarchy(df)
+cdh = CustomerDecisionHierarchy(df, product_col="product_name")
+
+# Products with few buyers can look close by chance, so leave them out
+closest_substitutes = cdh.substitutes.query("buyers_2 >= 50").drop_duplicates("product_name_1")
+groups_of_substitutes = cdh.df[["product_name", "buyers", "group"]]
+
+brands = df.drop_duplicates("product_name").set_index("product_name")["brand"]
+# 1 = never cross brands, 0 = brand makes no difference, below 0 = cross more
+brand_loyalty = cdh.partition_strength(brands)
+
 ax = cdh.plot(
     orientation="right",
     source_text="Source: Transactions 2024",

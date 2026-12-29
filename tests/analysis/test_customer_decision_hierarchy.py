@@ -1,19 +1,22 @@
 """Tests for the customer_decision_hierarchy module."""
 
-import uuid
+from unittest.mock import Mock
 
 import ibis
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.cluster.hierarchy import linkage
-from scipy.spatial.distance import squareform
 
-import openretailscience.analysis.customer_decision_hierarchy as rp
+from openretailscience.analysis import customer_decision_hierarchy
+from openretailscience.analysis.customer_decision_hierarchy import CustomerDecisionHierarchy
 from openretailscience.options import ColumnHelper, option_context
 
 cols = ColumnHelper()
+
+POWDERS = ["Tide Powder", "Surf Powder", "Cheer Powder", "Gain Powder", "Oxydol Powder"]
+LIQUIDS = ["Tide Liquid", "Wisk Liquid", "Era Liquid", "All Liquid", "Surf Liquid"]
+FORMAT = pd.Series({**dict.fromkeys(POWDERS, "Powder"), **dict.fromkeys(LIQUIDS, "Liquid")})
 
 
 @pytest.fixture(autouse=True)
@@ -23,221 +26,305 @@ def cleanup_figures():
     plt.close("all")
 
 
-class TestCustomerDecisionHierarchy:
-    """Tests for the CustomerDecisionHierarchy class."""
+@pytest.fixture
+def detergent_trips() -> pd.DataFrame:
+    """Five shoppers; the first buys Tide with Wisk once, then Surf, then Tide on its own."""
+    return pd.DataFrame(
+        [
+            (101, 9001, "Tide"),
+            (101, 9001, "Wisk"),
+            (101, 9002, "Surf"),
+            (101, 9003, "Tide"),
+            (102, 9004, "Tide"),
+            (102, 9005, "Wisk"),
+            (103, 9006, "Surf"),
+            (103, 9007, "Surf"),
+            (104, 9008, "Tide"),
+            (105, 9009, "Wisk"),
+        ],
+        columns=[cols.customer_id, cols.transaction_id, "product"],
+    )
+
+
+@pytest.fixture
+def format_loyal_trips() -> pd.DataFrame:
+    """Shoppers who buy one product a trip and mostly stay with powder or with liquid."""
+    rng = np.random.default_rng(11)
+    n_customers, own_format, other_format = 3_000, 0.45, 0.05
+    prefers_powder = rng.random(n_customers) < 0.5  # noqa: PLR2004 (half of the shoppers)
+    is_powder = (FORMAT == "Powder").to_numpy()
+    bought = rng.random((n_customers, len(FORMAT))) < np.where(
+        prefers_powder[:, None] == is_powder[None, :], own_format, other_format
+    )
+    customer, product = np.nonzero(bought)
+    return pd.DataFrame(
+        {
+            cols.customer_id: 1_000 + customer,
+            cols.transaction_id: 50_000 + np.arange(customer.size),
+            "product": FORMAT.index.to_numpy()[product],
+        }
+    )
+
+
+@pytest.fixture
+def popularity_only_chance() -> np.ndarray:
+    """Chance that each of 4,000 shoppers (rows) buys each of 40 products, from popularity alone."""
+    rng = np.random.default_rng(3)
+    popularity = rng.lognormal(0, 1, 40)
+    amount_bought = rng.gamma(1.0, 1.0, 4_000)
+    return 1 - np.exp(-np.outer(amount_bought, 2.5 * popularity / popularity.sum()))
+
+
+class TestSubstitutes:
+    """Tests for CustomerDecisionHierarchy.substitutes."""
 
     @pytest.mark.parametrize(
-        ("bought_product_1", "bought_product_2", "expected_q"),
+        ("exclude_same_transaction_products", "tide_wisk_co_buyers", "tide_wisk_distance"),
         [
-            pytest.param(
-                np.array([1, 0, 1, 0, 1], dtype=bool),
-                np.array([1, 0, 1, 0, 1], dtype=bool),
-                1.0,
-                id="identical_arrays_return_one",
-            ),
-            pytest.param(
-                np.array([1, 0, 1, 0, 1], dtype=bool),
-                np.array([0, 1, 0, 1, 0], dtype=bool),
-                -1.0,
-                id="opposite_arrays_return_minus_one",
-            ),
-            pytest.param(
-                np.array([], dtype=bool),
-                np.array([], dtype=bool),
-                0.0,
-                id="empty_arrays_return_zero",
-            ),
+            # Tide-Wisk: a=1 (shopper 102), b=1 (Tide only), c=1 (Wisk only), d=1 (neither): Q = 0
+            pytest.param(True, 1, 0.5, id="excluded"),
+            # Shopper 101 counts too, so a=2: Q = (2*1 - 1*1) / (2*1 + 1*1) = 1/3
+            pytest.param(False, 2, 1 / 3, id="kept"),
         ],
     )
-    def test_calculate_yules_q_returns_expected_value(self, bought_product_1, bought_product_2, expected_q):
-        """Test that Yule's Q returns the expected value for identical, opposite, and empty arrays."""
-        assert rp.CustomerDecisionHierarchy._calculate_yules_q(bought_product_1, bought_product_2) == expected_q
+    def test_same_basket_drops_only_that_pair(
+        self, detergent_trips, exclude_same_transaction_products, tide_wisk_co_buyers, tide_wisk_distance
+    ):
+        """Buying Tide with Wisk drops the shopper from that pair only; both still pair with Surf."""
+        result = CustomerDecisionHierarchy(
+            detergent_trips,
+            product_col="product",
+            exclude_same_transaction_products=exclude_same_transaction_products,
+            min_buyers=1,
+        ).substitutes
+
+        # Surf with either: a=1, b=1, c=2, d=1, so Q = (1*1 - 1*2) / (1*1 + 1*2) = -1/3 and distance = 2/3
+        expected = pd.DataFrame(
+            [
+                ("Surf", "Tide", 2, 3, 2 / 3, 1),
+                ("Surf", "Wisk", 2, 3, 2 / 3, 1),
+                ("Tide", "Wisk", 3, 3, tide_wisk_distance, tide_wisk_co_buyers),
+                ("Tide", "Surf", 3, 2, 2 / 3, 1),
+                ("Wisk", "Tide", 3, 3, tide_wisk_distance, tide_wisk_co_buyers),
+                ("Wisk", "Surf", 3, 2, 2 / 3, 1),
+            ],
+            columns=["product_1", "product_2", "buyers_1", "buyers_2", "distance", "co_buyers"],
+        )
+        pd.testing.assert_frame_equal(result.drop(columns="expected_co_buyers"), expected)
+
+    def test_pair_only_ever_bought_together_has_no_association(self, detergent_trips):
+        """With every shared buyer left out there is nothing to measure, so the distance is 0.5 and not NaN."""
+        softener = pd.DataFrame(
+            {cols.customer_id: [104, 104], cols.transaction_id: [9008, 9010], "product": ["Downy", "Downy"]}
+        )
+
+        result = CustomerDecisionHierarchy(
+            pd.concat([detergent_trips, softener]), product_col="product", min_buyers=1
+        ).substitutes.set_index(["product_1", "product_2"])
+
+        assert result.loc[("Downy", "Tide"), ["co_buyers", "distance"]].tolist() == [0, 0.5]
+
+    def test_expected_co_buyers_keep_each_products_total(self, format_loyal_trips):
+        """Popularity alone moves co-buyers between pairs, and leaves each product's total as it was."""
+        pairs = CustomerDecisionHierarchy(format_loyal_trips, product_col="product").substitutes
+
+        totals = pairs.groupby("product_1")[["co_buyers", "expected_co_buyers"]].sum()
+
+        np.testing.assert_allclose(totals["expected_co_buyers"], totals["co_buyers"], rtol=1e-6)
+
+
+class TestGroups:
+    """Tests for the groups in CustomerDecisionHierarchy.df."""
+
+    def test_groups_follow_what_shoppers_stay_loyal_to(self, format_loyal_trips):
+        """Shoppers who stay within a format give one group per format, split at the first level."""
+        result = CustomerDecisionHierarchy(format_loyal_trips, product_col="product").df
+
+        assert result.columns.tolist() == ["product", "buyers", "group", "group_level_1"]
+        assert result.groupby("group")["product"].agg(set).tolist() in (
+            [set(POWDERS), set(LIQUIDS)],
+            [set(LIQUIDS), set(POWDERS)],
+        )
+        assert result["group"].tolist() == result["group_level_1"].tolist()
+
+    def test_deeper_levels_nest_and_end_at_group(self):
+        """Loyalty to a brand within a format gives a second level, each group inside one first-level group."""
+        rng = np.random.default_rng(5)
+        n_customers = 20_000
+        product_format, product_brand = np.repeat([0, 1], 10), np.repeat([0, 1, 2, 3], 5)
+        home_brand = rng.integers(0, 4, n_customers)
+        chance = np.select(
+            [home_brand[:, None] == product_brand, home_brand[:, None] // 2 == product_format], [0.5, 0.15], 0.02
+        )
+        customer, product = np.nonzero(rng.random(chance.shape) < chance)
+        trips = pd.DataFrame(
+            {cols.customer_id: customer, cols.transaction_id: np.arange(customer.size), "product": product}
+        )
+
+        result = CustomerDecisionHierarchy(trips, product_col="product").df.sort_values("product")
+
+        assert pd.crosstab(result["group_level_1"], product_format).gt(0).sum(axis=1).tolist() == [1, 1]
+        assert pd.crosstab(result["group_level_2"], product_brand).gt(0).sum(axis=1).tolist() == [1, 1, 1, 1]
+        assert result["group"].tolist() == result["group_level_2"].tolist()
+
+    def test_no_groups_when_only_popularity_differs(self, popularity_only_chance):
+        """Shoppers who differ only in how much they buy leave every product in one group."""
+        rng = np.random.default_rng(3)
+        n_customers = 100_000
+        shoppers = popularity_only_chance[rng.integers(0, len(popularity_only_chance), n_customers)]
+        customer, product = np.nonzero(rng.random(shoppers.shape) < shoppers)
+        trips = pd.DataFrame(
+            {cols.customer_id: customer, cols.transaction_id: np.arange(customer.size), "product": product}
+        )
+
+        result = CustomerDecisionHierarchy(trips, product_col="product").df
+
+        assert result["group"].tolist() == [1] * popularity_only_chance.shape[1]
+        assert result["group_level_1"].tolist() == [1] * popularity_only_chance.shape[1]
+
+    def test_no_groups_at_fifty_million_customers(self, popularity_only_chance):
+        """At 50 million shoppers a trivial departure from popularity is significant, but isn't a group."""
+        both = popularity_only_chance.T @ popularity_only_chance / len(popularity_only_chance) * 50_000_000
+        co_buyers = np.triu(np.random.default_rng(3).poisson(both), k=1)
+
+        assert not CustomerDecisionHierarchy._has_groups(co_buyers + co_buyers.T)
+
+    def test_shoppers_who_buy_a_brands_whole_range_group_by_brand(self):
+        """A branch whose co-buyers fit popularity exactly is one group; its near-zero chi-square mustn't overflow."""
+        shades = np.array([f"{brand} Shade {n:02d}" for brand in ("Essie", "OPI") for n in range(30)])
+        n_customers = 100
+        customer, shade = np.divmod(np.arange(n_customers * 30), 30)
+        trips = pd.DataFrame(
+            {
+                cols.customer_id: customer,
+                cols.transaction_id: np.arange(customer.size),
+                "product": shades[shade + 30 * (customer % 2)],
+            }
+        )
+
+        result = CustomerDecisionHierarchy(trips, product_col="product").df
+
+        assert result.groupby("group")["product"].agg(set).tolist() == [set(shades[:30]), set(shades[30:])]
+
+    def test_products_with_no_co_buyers_do_not_hide_the_groups(self, format_loyal_trips):
+        """Products whose buyers never buy anything else say nothing about the others, so the formats still split."""
+        trips = format_loyal_trips[format_loyal_trips[cols.customer_id] < 1_300]  # noqa: PLR2004 (300 shoppers)
+        n_samples, buyers_each = 20, 50
+        samples = pd.DataFrame(
+            {
+                cols.customer_id: 10_000 + np.arange(n_samples * buyers_each),
+                cols.transaction_id: 100_000 + np.arange(n_samples * buyers_each),
+                "product": np.repeat([f"Trial Sachet {n:02d}" for n in range(n_samples)], buyers_each),
+            }
+        )
+
+        result = CustomerDecisionHierarchy(pd.concat([trips, samples]), product_col="product").df
+
+        groups = result.groupby("group")["product"].agg(set).tolist()
+        assert set(POWDERS) in groups
+        assert set(LIQUIDS) in groups
+
+    def test_product_below_min_buyers_has_no_group_but_keeps_its_substitutes(self, format_loyal_trips):
+        """A new line with too few buyers to place is left out of the groups, not out of the results."""
+        existing_buyers = format_loyal_trips[cols.customer_id].unique()[:20]
+        launch = pd.DataFrame(
+            {cols.customer_id: existing_buyers, cols.transaction_id: np.arange(20), "product": "Persil Liquid"}
+        )
+
+        cdh = CustomerDecisionHierarchy(pd.concat([format_loyal_trips, launch]), product_col="product", min_buyers=21)
+
+        assert cdh.df.loc[cdh.df["group"].isna(), "product"].tolist() == ["Persil Liquid"]
+        assert (cdh.substitutes["product_1"] == "Persil Liquid").sum() == len(FORMAT)
+
+
+class TestPartitionStrength:
+    """Tests for CustomerDecisionHierarchy.partition_strength."""
+
+    def test_what_shoppers_stay_loyal_to_scores_above_an_unrelated_label(self, format_loyal_trips):
+        """Shoppers stay within a format and cross freely between pack sizes, and the scores say so."""
+        cdh = CustomerDecisionHierarchy(format_loyal_trips, product_col="product")
+        pack_size = pd.Series(["Small", "Large"] * 5, index=FORMAT.index)
+
+        assert cdh.partition_strength(FORMAT) > 0.5  # noqa: PLR2004 (most of the way to never crossing)
+        assert cdh.partition_strength(pack_size) == pytest.approx(0, abs=0.12)
+
+    def test_never_crossing_scores_one(self):
+        """Shoppers who only ever buy within a label's value score exactly 1."""
+        baskets = [("Tide Powder", "Surf Powder"), ("Wisk Liquid", "Era Liquid")] * 3
+        trips = pd.DataFrame(
+            [
+                (customer, 10 * customer + n, name)
+                for customer, names in enumerate(baskets)
+                for n, name in enumerate(names)
+            ],
+            columns=[cols.customer_id, cols.transaction_id, "product"],
+        )
+
+        cdh = CustomerDecisionHierarchy(trips, product_col="product", min_buyers=1)
+
+        assert cdh.partition_strength(FORMAT) == pytest.approx(1)
 
     @pytest.mark.parametrize(
-        ("bought_product_1", "bought_product_2", "match"),
+        ("label", "error", "match"),
         [
-            (
-                np.array([1, 0, 1, 0, 1], dtype=bool),
-                np.array([1, 0, 1, 0], dtype=bool),
-                "must be the same length. Got 5 and 4.",
+            pytest.param(FORMAT.drop("Era Liquid"), ValueError, r"no value for \['Era Liquid'\]", id="missing_product"),
+            pytest.param(pd.Series("Detergent", index=FORMAT.index), ValueError, "at least two", id="one_value"),
+            pytest.param(
+                pd.concat([FORMAT, FORMAT.head(1)]),
+                ValueError,
+                r"more than once: \['Tide Powder'\]",
+                id="repeated_product",
             ),
-            (
-                np.array([1, 0, 1, 0], dtype=int),
-                np.array([1, 0, 1, 0], dtype=bool),
-                "must be boolean arrays. Got int64 and bool.",
-            ),
+            pytest.param(FORMAT.to_dict(), TypeError, "pandas Series", id="not_a_series"),
         ],
-        ids=["different_length", "non_boolean"],
     )
-    def test_calculate_yules_q_rejects_mismatched_vectors(self, bought_product_1, bought_product_2, match):
-        """Purchase vectors of different lengths or a non-boolean dtype raise ValueError stating what was given."""
-        with pytest.raises(ValueError, match=match):
-            rp.CustomerDecisionHierarchy._calculate_yules_q(bought_product_1, bought_product_2)
+    def test_rejects_label_it_cannot_score(self, format_loyal_trips, label, error, match):
+        """A label that skips a product or never varies raises, naming the problem."""
+        cdh = CustomerDecisionHierarchy(format_loyal_trips, product_col="product")
+        with pytest.raises(error, match=match):
+            cdh.partition_strength(label)
+
+
+class TestInput:
+    """Tests for the data CustomerDecisionHierarchy accepts."""
 
     @pytest.mark.parametrize(
-        ("bought_product_1", "bought_product_2"),
+        "convert",
         [
+            pytest.param(ibis.memtable, id="ibis_table"),
+            pytest.param(lambda df: df.astype({cols.customer_id: "category", "product": "category"}), id="categorical"),
+            pytest.param(lambda df: pd.concat([df, df]), id="repeated_lines"),
             pytest.param(
-                np.array([True, True, True]),
-                np.array([True, True, True]),
-                id="all_customers_buy_both",
+                lambda df: pd.concat([df, df.assign(**{cols.customer_id: None})]).astype({cols.customer_id: "Int64"}),
+                id="null_customers",
             ),
-            pytest.param(
-                np.array([True, True, True]),
-                np.array([False, False, False]),
-                id="no_overlap_no_neither",
-            ),
+            pytest.param(lambda df: pd.concat([df, df.assign(product=None)]), id="null_products"),
+            pytest.param(lambda df: df.assign(supplier_code=[1001, "A17"] * 5), id="mixed_type_unused_column"),
         ],
     )
-    def test_calculate_yules_q_zero_denominator_returns_zero(self, bought_product_1, bought_product_2):
-        """Test that Yule's Q returns 0.0 when the denominator is zero."""
-        result = rp.CustomerDecisionHierarchy._calculate_yules_q(bought_product_1, bought_product_2)
+    def test_same_purchases_give_same_result(self, detergent_trips, convert):
+        """How the purchases arrive, and lines with no customer or product, don't change the counts."""
+        expected = CustomerDecisionHierarchy(detergent_trips, product_col="product", min_buyers=1)
 
-        assert result == 0.0
+        result = CustomerDecisionHierarchy(convert(detergent_trips), product_col="product", min_buyers=1)
 
-    def test_get_yules_q_distances(self):
-        """Test that the function returns the correct Yules Q distances."""
-        bought_product_1 = np.array([1, 0, 1, 0, 0, 1, 1, 0, 1], dtype=bool)
-        bought_product_2 = np.array([0, 1, 0, 1, 0, 0, 1, 1, 1], dtype=bool)
-        expected_q = -0.6363636363636364
-
-        assert rp.CustomerDecisionHierarchy._calculate_yules_q(bought_product_1, bought_product_2) == expected_q
-
-    def test_init_invalid_dataframe(self):
-        """Test that the function raises a ValueError when the dataframe is invalid."""
-        df = pd.DataFrame(
-            {
-                cols.customer_id: [1, 2, 3],
-                cols.transaction_id: [1, 2, 3],
-                "product_name": ["Coke", "Pepsi", "Sprite"],
-            },
-        )
-        exclude_same_transaction_products = True
-
-        with pytest.raises(ValueError):
-            rp.CustomerDecisionHierarchy(df, "invalid_product_col", exclude_same_transaction_products)
-
-    def test_init_invalid_method_names_param_and_value(self):
-        """An unsupported distance method is rejected naming method and the value passed."""
-        df = pd.DataFrame(
-            {
-                cols.customer_id: [101, 102, 103],
-                cols.transaction_id: [9001, 9002, 9003],
-                "product_name": ["Coke", "Pepsi", "Sprite"],
-            },
-        )
-        with pytest.raises(ValueError, match=r"method must be one of \['yules_q'\]. Got 'jaccard'."):
-            rp.CustomerDecisionHierarchy(df, "product_name", method="jaccard")
-
-    def test_init_exclude_same_transaction_products_true(self):
-        """Test that the function returns the correct pairs dataframe when exclude_same_transaction_products is True."""
-        df = pd.DataFrame(
-            {
-                cols.customer_id: [1, 1, 1, 2, 2, 2, 3, 3],
-                cols.transaction_id: [1, 1, 2, 3, 3, 4, 5, 6],
-                "product_name": ["Coke", "Pepsi", "Sprite", "Fanta", "Tonic", "Tonic", "Tonic", "Tonic"],
-            },
-        )
-        exclude_same_transaction_products = True
-
-        pairs_df = rp.CustomerDecisionHierarchy._get_pairs(
-            df,
-            exclude_same_transaction_products,
-            product_col="product_name",
-        )
-
-        expected_pairs_df = pd.DataFrame(
-            {cols.customer_id: [1, 3], "product_name": ["Sprite", "Tonic"]},
-        ).astype("category")
-
-        assert pairs_df.equals(expected_pairs_df)
-
-    def test_init_exclude_same_transaction_products_false(self):
-        """Test correct pairs dataframe when exclude_same_transaction_products is False."""
-        df = pd.DataFrame(
-            {
-                cols.customer_id: [1, 1, 1, 2, 2, 2, 3, 3],
-                cols.transaction_id: [1, 1, 2, 3, 3, 4, 5, 6],
-                "product_name": ["Coke", "Pepsi", "Sprite", "Fanta", "Tonic", "Tonic", "Tonic", "Tonic"],
-            },
-        )
-        exclude_same_transaction_products = False
-
-        pairs_df = rp.CustomerDecisionHierarchy._get_pairs(
-            df,
-            exclude_same_transaction_products,
-            product_col="product_name",
-        )
-
-        expected_pairs_df = pd.DataFrame(
-            {
-                cols.customer_id: [1, 1, 1, 2, 2, 3],
-                "product_name": ["Coke", "Pepsi", "Sprite", "Fanta", "Tonic", "Tonic"],
-            },
-        ).astype("category")
-
-        assert pairs_df.equals(expected_pairs_df)
-
-    def test_categorical_input_drops_excluded_products_and_customers(self):
-        """Categorical columns give the same pairs and distances as plain ones, so excluded values don't linger."""
-        # Coke, Pepsi and Fanta are only bought in multi-item baskets; customer 2 is left with no pairs at all
-        df = pd.DataFrame(
-            {
-                cols.customer_id: [1, 1, 1, 2, 2, 2, 3, 3, 4],
-                cols.transaction_id: [1, 1, 2, 3, 3, 4, 5, 6, 7],
-                "product_name": ["Coke", "Pepsi", "Sprite", "Fanta", "Tonic", "Tonic", "Tonic", "Tonic", "Sprite"],
-            },
-        )
-        expected = rp.CustomerDecisionHierarchy(df, product_col="product_name")
-
-        result = rp.CustomerDecisionHierarchy(
-            df.astype({cols.customer_id: "category", "product_name": "category"}), product_col="product_name"
-        )
-
-        pd.testing.assert_frame_equal(result.pairs_df, expected.pairs_df)
-        np.testing.assert_array_equal(result.distances, expected.distances)
-
-    def test_with_custom_column_names(self):
-        """Test CustomerDecisionHierarchy with custom column names to ensure column overrides work correctly."""
-        # fmt: off
-        custom_test_df = pd.DataFrame(
-            {
-                "cust_identifier": [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8],
-                "txn_identifier": [101, 102, 201, 202, 301, 302, 401, 402, 501, 502, 601, 602, 701, 702, 801, 802],
-                "product_name": [
-                    "Coke", "Pepsi", "Coke", "Sprite", "Pepsi", "Sprite",
-                    "Coke", "Fanta", "Pepsi", "Fanta", "Sprite", "Fanta",
-                    "Coke", "Pepsi", "Sprite", "Fanta",
-                ],
-            },
-        )
-        # fmt: on
-
-        with option_context("column.customer_id", "cust_identifier", "column.transaction_id", "txn_identifier"):
-            hierarchy = rp.CustomerDecisionHierarchy(
-                df=custom_test_df,
-                product_col="product_name",
-                method="yules_q",
-            )
-
-            assert "cust_identifier" in hierarchy.pairs_df.columns, "Should handle custom customer_id column name"
-            assert "product_name" in hierarchy.pairs_df.columns, "Should handle product column"
+        pd.testing.assert_frame_equal(result.substitutes, expected.substitutes)
+        pd.testing.assert_frame_equal(result.df, expected.df)
 
     @pytest.mark.parametrize("exclude_same_transaction_products", [True, False])
     def test_guests_are_left_out(self, guest_sales, exclude_same_transaction_products):
         """Guest sales aren't one customer who bought everything, which would make every product a substitute."""
-        with_guests, identified = guest_sales
-
         result, expected = (
-            rp.CustomerDecisionHierarchy(
+            CustomerDecisionHierarchy(
                 df,
                 product_col="product_name",
                 exclude_same_transaction_products=exclude_same_transaction_products,
-            ).distances
-            for df in (with_guests, identified)
+                min_buyers=1,
+            ).substitutes
+            for df in guest_sales
         )
 
-        np.testing.assert_array_equal(result, expected)
+        pd.testing.assert_frame_equal(result, expected)
 
     @pytest.mark.parametrize(("customer_ids", "unknown_customer_value"), [(["C1001", "-1"], -1), ([1001, -1], "-1")])
     def test_unknown_customer_value_of_another_type_raises(self, customer_ids, unknown_customer_value):
@@ -250,23 +337,108 @@ class TestCustomerDecisionHierarchy:
             option_context("data.unknown_customer_value", unknown_customer_value),
             pytest.raises(TypeError, match=r"^data\.unknown_customer_value .* can't be compared with column"),
         ):
-            rp.CustomerDecisionHierarchy(df, product_col="product_name")
+            CustomerDecisionHierarchy(df, product_col="product_name")
 
-    def test_uuid_customer_ids_with_null_guests(self):
-        """Marking null IDs as guests needs no comparison, so it works on ID types Ibis can't read."""
-        customer_ids = [uuid.UUID(int=1001), uuid.UUID(int=1002)]
-        df = pd.DataFrame(
-            {
-                cols.customer_id: [*customer_ids, None],
-                cols.transaction_id: [1, 2, 3],
-                "product_name": ["Milk", "Bread", "Milk"],
-            }
+    def test_uses_configured_column_names(self, detergent_trips):
+        """Customer and transaction columns are found under the names set in the options."""
+        expected = CustomerDecisionHierarchy(detergent_trips, product_col="product", min_buyers=1).substitutes
+        renamed = detergent_trips.rename(columns={cols.customer_id: "card_no", cols.transaction_id: "receipt_no"})
+
+        with option_context("column.customer_id", "card_no", "column.transaction_id", "receipt_no"):
+            result = CustomerDecisionHierarchy(renamed, product_col="product", min_buyers=1).substitutes
+
+        pd.testing.assert_frame_equal(result, expected)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "error", "match"),
+        [
+            pytest.param({"product_col": "sku"}, ValueError, "sku", id="missing_column"),
+            pytest.param({"method": "jaccard"}, ValueError, r"\['yules_q'\]. Got 'jaccard'", id="unknown_method"),
+            pytest.param({"min_buyers": 0}, ValueError, "min_buyers must be at least 1. Got 0", id="min_buyers_zero"),
+            pytest.param({"min_buyers": 2.5}, TypeError, "min_buyers", id="min_buyers_fraction"),
+            pytest.param(
+                {"min_buyers": 4}, ValueError, "Only 0 of 3 products have at least 4 buyers", id="too_few_products"
+            ),
+        ],
+    )
+    def test_rejects_invalid_arguments(self, detergent_trips, kwargs, error, match):
+        """Arguments that can't be used raise an error naming the argument and its value."""
+        with pytest.raises(error, match=match):
+            CustomerDecisionHierarchy(detergent_trips, **{"product_col": "product", **kwargs})
+
+    def test_rejects_positional_min_buyers(self, detergent_trips):
+        """A seed passed by position, where random_state used to be, raises instead of becoming min_buyers."""
+        with pytest.raises(TypeError, match="positional arguments"):
+            CustomerDecisionHierarchy(detergent_trips, "product", True, "yules_q", 2)
+
+    def test_missing_column_error_lists_every_column_in_the_data(self, detergent_trips):
+        """The error shows the product column's real name, not only the columns the analysis found."""
+        trips = detergent_trips.rename(columns={"product": "product_name"})
+        with pytest.raises(ValueError, match=r"missing required columns: \['sku'\].*'product_name'\]"):
+            CustomerDecisionHierarchy(trips, product_col="sku")
+
+    @pytest.mark.parametrize("product_col", ["buyers", "group", "group_level_1"])
+    def test_rejects_product_column_named_like_a_result(self, detergent_trips, product_col):
+        """A product column that would clash with a result column raises instead of losing the product names."""
+        trips = detergent_trips.rename(columns={"product": product_col})
+        with pytest.raises(ValueError, match=f"product_col can't be '{product_col}'"):
+            CustomerDecisionHierarchy(trips, product_col=product_col, min_buyers=1)
+
+    def test_rejects_spellings_the_database_treats_as_one_product(self, format_loyal_trips):
+        """A case-insensitive column can come back as "Tide Powder" in one query and "TIDE POWDER" in the next."""
+        product = format_loyal_trips["product"]
+        even_trip = format_loyal_trips[cols.transaction_id] % 2 == 0
+        trips = format_loyal_trips.assign(product=product.where(even_trip, product.str.upper()))
+        connection = ibis.duckdb.connect()
+        connection.create_table("trips", trips)
+        connection.raw_sql("ALTER TABLE trips ALTER product TYPE VARCHAR COLLATE NOCASE")
+        with pytest.raises(ValueError, match="differ between queries"):
+            CustomerDecisionHierarchy(connection.table("trips"), product_col="product")
+
+    def test_rejects_lines_that_change_between_queries(self, detergent_trips, monkeypatch):
+        """Shoppers loaded after the buyers are counted would give more co-buyers than buyers, and distances above 1."""
+        connection = ibis.duckdb.connect()
+        trips = connection.create_table("trips", detergent_trips)
+        loaded = pd.concat(
+            detergent_trips.assign(**{cols.customer_id: detergent_trips[cols.customer_id] + 1_000 * n})
+            for n in range(1, 6)
         )
+        execute = connection.execute
+        monkeypatch.setattr(
+            connection,
+            "execute",
+            lambda expr, **kwargs: (execute(expr, **kwargs), connection.insert("trips", loaded))[0],
+        )
+        with pytest.raises(ValueError, match="rows changed between queries"):
+            CustomerDecisionHierarchy(trips, product_col="product", min_buyers=1)
 
-        with option_context("data.unknown_customer_value", ibis.null()):
-            hierarchy = rp.CustomerDecisionHierarchy(df, product_col="product_name")
+    def test_rejects_more_products_than_it_can_compare(self, detergent_trips, monkeypatch):
+        """Too many products stops before the pair query, which is the expensive one."""
+        monkeypatch.setattr(customer_decision_hierarchy, "MAX_PRODUCTS", 2)
+        connection = ibis.duckdb.connect()
+        trips = connection.create_table("trips", detergent_trips)
+        run_query = Mock(wraps=connection.execute)
+        monkeypatch.setattr(connection, "execute", run_query)
 
-        assert hierarchy.pairs_df[cols.customer_id].tolist() == customer_ids
+        with pytest.raises(ValueError, match="'product' has more than the 2 products"):
+            CustomerDecisionHierarchy(trips, product_col="product", min_buyers=1)
+
+        run_query.assert_called_once()
+
+    def test_fetches_no_more_products_than_the_check_needs(self, detergent_trips, monkeypatch):
+        """A column with millions of values, such as a receipt number, isn't pulled into memory to be rejected."""
+        monkeypatch.setattr(customer_decision_hierarchy, "MAX_PRODUCTS", 1)
+        lines = ibis.memtable(detergent_trips.set_axis(["customer", "basket", "product"], axis=1))
+
+        buyers, _ = CustomerDecisionHierarchy._count_buyers(lines)
+
+        assert len(buyers) == 2  # noqa: PLR2004 (one over the limit)
+
+    def test_rejects_purchases_with_no_pair_to_compare(self, detergent_trips):
+        """If nobody bought two products on separate trips there is nothing to measure."""
+        one_product_each = detergent_trips.drop_duplicates(cols.customer_id)
+        with pytest.raises(ValueError, match="No customer bought two different products"):
+            CustomerDecisionHierarchy(one_product_each, product_col="product", min_buyers=1)
 
 
 class TestPlot:
@@ -289,8 +461,8 @@ class TestPlot:
     )
 
     @staticmethod
-    def _build_cdh(product_names: tuple[str, ...]) -> rp.CustomerDecisionHierarchy:
-        """Build a CDH with the deterministic 14-row purchase pattern over five products."""
+    def _build_cdh(product_names: tuple[str, ...]) -> CustomerDecisionHierarchy:
+        """Build a CDH from eight shoppers' single-product trips."""
         purchase_pattern = [
             (1, 1, product_names[0]),
             (1, 2, product_names[1]),
@@ -311,26 +483,20 @@ class TestPlot:
             purchase_pattern,
             columns=[cols.customer_id, cols.transaction_id, "product_name"],
         )
-        return rp.CustomerDecisionHierarchy(df=df, product_col="product_name")
+        return CustomerDecisionHierarchy(df=df, product_col="product_name", min_buyers=1)
 
     @pytest.fixture
     def long_label_cdh(self):
-        """A CDH whose products have long names that would be clipped if chrome ran first."""
+        """A CDH whose product names need rotating to fit."""
         return self._build_cdh(self.LONG_PRODUCT_NAMES)
 
     @pytest.fixture
     def short_label_cdh(self):
-        """A CDH whose product names are short enough to fit horizontally at a generous figsize."""
+        """A CDH whose product names fit horizontally."""
         return self._build_cdh(self.SHORT_PRODUCT_NAMES)
 
     def test_chrome_layout_reserves_room_for_rotated_tick_labels(self, long_label_cdh):
-        """Chrome must run after the dendrogram so its tight_layout sees the rotated x-tick labels.
-
-        Regression: standard_graph_styles was previously called before dendrogram, so the
-        chrome's tight_layout reserved no room for the rotated 45-degree product-name labels.
-        With long category labels and orientation="top", they extended below the figure and
-        were clipped.
-        """
+        """Chrome must run after the dendrogram so its tight_layout sees the rotated x-tick labels."""
         fig, ax = plt.subplots(figsize=(10, 5))
         long_label_cdh.plot(title="Substitutability", ax=ax, orientation="top")
         fig.canvas.draw()
@@ -345,13 +511,7 @@ class TestPlot:
         )
 
     def test_short_labels_render_horizontally_via_auto_rotate(self, short_label_cdh):
-        """Short product names should be left horizontal by _auto_rotate_categorical_x_ticks.
-
-        With a manual ``plt.setp(rotation=45)`` before ``standard_graph_styles``, every
-        dendrogram tilts to 45° regardless of available width, because the auto-rotate
-        helper short-circuits when the current rotation is not 0 or 90. Letting the
-        helper own rotation produces 0° here since five short names fit at this figsize.
-        """
+        """Short names stay horizontal; setting a rotation before standard_graph_styles would stop it choosing one."""
         fig, ax = plt.subplots(figsize=(12, 5))
         short_label_cdh.plot(title="Substitutability", ax=ax, orientation="top")
         fig.canvas.draw()
@@ -360,28 +520,13 @@ class TestPlot:
             f"expected horizontal labels for short product names at generous figsize, got {rotations}"
         )
 
-    def test_distances_form_valid_distance_matrix(self, short_label_cdh):
-        """The distance matrix must have a zero diagonal and values in [0, 1].
+    def test_top_join_is_drawn_at_the_average_distance_between_its_sides(self, format_loyal_trips):
+        """Powders and liquids join at the mean distance of the pairs between them, not the closest or furthest."""
+        cdh = CustomerDecisionHierarchy(format_loyal_trips, product_col="product")
+        pairs = cdh.substitutes
+        between = pairs["product_1"].map(FORMAT) != pairs["product_2"].map(FORMAT)
 
-        Regression: ``_get_yules_q_distances`` previously rescaled with ``(matrix + 1) / 2``,
-        which is the formula for converting raw Yule's Q from [-1, 1] to a [0, 1] similarity.
-        Applied to the already-converted ``1 - Q`` distances, it shifted the diagonal to 0.5
-        and compressed off-diagonals into [0.5, 1.5] — not a metric distance matrix.
-        """
-        distances = short_label_cdh.distances
-        assert np.array_equal(np.diag(distances), np.zeros(distances.shape[0])), (
-            f"distance matrix must have zero diagonal; got {np.diag(distances)}"
-        )
-        assert distances.min() >= 0.0, f"distance values must be non-negative; got min {distances.min()}"
-        assert distances.max() <= 1.0, f"distance values must be at most 1.0; got max {distances.max()}"
+        ax = cdh.plot()
 
-    def test_plot_treats_distances_as_precomputed_not_observations(self, short_label_cdh):
-        """``plot`` must pass distances to ``linkage`` in condensed form.
-
-        Otherwise scipy treats the NxN distance matrix as an observation matrix and
-        recomputes Euclidean distances between rows, collapsing similar products to
-        zero and pinning unrelated ones to large values.
-        """
-        expected_linkage = linkage(squareform(short_label_cdh.distances, checks=False), method="ward")
-        actual_linkage = short_label_cdh._compute_linkage_matrix()
-        np.testing.assert_allclose(actual_linkage, expected_linkage)
+        top_join = max(path.vertices[:, 1].max() for lines in ax.collections for path in lines.get_paths())
+        assert top_join == pytest.approx(pairs.loc[between, "distance"].mean())

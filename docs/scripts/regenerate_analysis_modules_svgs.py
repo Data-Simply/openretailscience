@@ -304,10 +304,10 @@ def regenerate_customer_decision_hierarchy() -> None:
         ["Sour Cream Chips", "BBQ Chips", "Salted Chips"],
         ["Salted Pretzels", "Honey Mustard Pretzels"],
     ]
-    n_per_cluster = 60
+    n_per_cluster = 150
     # Within-cluster brackets and between-cluster joins are both balanced by giving most
     # shoppers a primary cluster *and* an occasional dip into an adjacent one. Without the
-    # adjacency dips, brackets pin to 0 and joins fly out to 1.5+, leaving the chart as
+    # adjacency dips, brackets pin to 0 and joins sit at 1, leaving the chart as
     # short stubs joined by long blue rails.
     adjacency = {
         0: [1],  # chocolate → crackers
@@ -349,7 +349,7 @@ def regenerate_customer_decision_hierarchy() -> None:
         eyebrow="SNACK ASSORTMENT",
         title="Shoppers cluster around four snack archetypes",
         subtitle="Substitutability distance across 11 SKUs; closer joins mean tighter cross-purchase",
-        source_text="Source: synthetic snack panel, ~240 shoppers",
+        source_text="Source: synthetic snack panel, ~600 shoppers",
     )
     _save(fig, "customer_decision_hierarchy")
 

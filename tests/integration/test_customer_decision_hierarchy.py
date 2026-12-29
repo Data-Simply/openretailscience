@@ -1,42 +1,26 @@
-"""Unified integration tests for Customer Decision Hierarchy Analysis with multiple database backends."""
+"""Integration tests for CustomerDecisionHierarchy across database backends."""
 
+import pandas as pd
 import pytest
 
 from openretailscience.analysis.customer_decision_hierarchy import CustomerDecisionHierarchy
 
 
-@pytest.mark.parametrize(
-    ("method", "exclude_same_transaction"),
-    [
-        ("yules_q", False),
-        ("yules_q", None),
-    ],
-)
-def test_customer_decision_hierarchy_integration(
-    transactions_table,
-    method,
-    exclude_same_transaction,
+@pytest.mark.parametrize("exclude_same_transaction_products", [True, False])
+def test_customer_decision_hierarchy_matches_duckdb(
+    transactions_table, duckdb_transactions_table, exclude_same_transaction_products
 ):
-    """Integration test for CustomerDecisionHierarchy using parameterized database backends.
-
-    This test runs against both BigQuery and PySpark backends automatically
-    via pytest parameterization. The same test logic validates functionality
-    across different database systems.
-
-    Args:
-        transactions_table: Parameterized fixture providing either BigQuery
-                          or PySpark transactions table
-        method: Method parameter for analysis
-        exclude_same_transaction: Whether to exclude same transaction products
-    """
-    limited_table = transactions_table.limit(5000)
-    transactions_df = limited_table.execute()
-
-    customer_decision_hierarchy = CustomerDecisionHierarchy(
-        df=transactions_df,
-        product_col="product_name",
-        exclude_same_transaction_products=exclude_same_transaction,
-        method=method,
+    """The backend's pair counts and groups match DuckDB's on the same transactions."""
+    expected, result = (
+        CustomerDecisionHierarchy(
+            # The data has "ASUS" and "Asus", which SQL Server's default collation treats as one brand
+            table.mutate(brand_name=table["brand_name"].upper()),
+            product_col="brand_name",
+            exclude_same_transaction_products=exclude_same_transaction_products,
+            min_buyers=5,
+        )
+        for table in (duckdb_transactions_table, transactions_table)
     )
 
-    assert customer_decision_hierarchy is not None
+    pd.testing.assert_frame_equal(result.substitutes, expected.substitutes)
+    pd.testing.assert_frame_equal(result.df, expected.df)
