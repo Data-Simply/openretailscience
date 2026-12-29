@@ -11,6 +11,9 @@ Call help() on a class or function, such as `help(openretailscience.segmentation
 parameters, output and an example.
 """
 
+from typing import TYPE_CHECKING, NoReturn
+
+from openretailscience.core.exports import missing_name_error
 from openretailscience.segmentation.hml import HMLSegmentation as HMLSegmentation
 from openretailscience.segmentation.nlr import NLRSegmentation as NLRSegmentation
 from openretailscience.segmentation.rfm import RFMSegmentation as RFMSegmentation
@@ -29,6 +32,11 @@ _EXPORTS = (
     "cube",
     "rollup",
 )
+
+if not TYPE_CHECKING:  # type checkers accept any import from a module with a `__getattr__`, misspelt or not
+
+    def __getattr__(name: str) -> NoReturn:
+        raise missing_name_error(__name__, name)
 
 
 def __dir__() -> list[str]:
