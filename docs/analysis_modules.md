@@ -936,6 +936,9 @@ Group by `opening_id` as well as `period_name`, and don't add up spend across op
 opening whose windows it falls in. Overlapping events aren't detected: first drop rows whose store, treated or
 control, has another real event inside that row's windows, even one that isn't in `events`.
 
+With `require_every_window=True`, a store is kept or dropped separately for each opening. Check that each opening
+still has its treated store, because one can be left with only controls.
+
 ### Filter and Label by Event to Date
 
 <div class="clear" markdown>

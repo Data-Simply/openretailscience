@@ -518,7 +518,8 @@ def filter_and_label_by_event_periods(
         period_col (str): Name of the label column to add. Defaults to ``"period_name"``.
         require_every_window (bool): Whether to keep only keys with a transaction in every window, such as
             customers who bought both before and after their event. With ``event_id_col``, a key is kept or
-            dropped separately for each event. Defaults to False.
+            dropped separately for each event, so an event can lose its treated store and keep its controls.
+            Defaults to False.
         event_id_col (str | None): Column in ``events`` that identifies each event, such as ``"opening_id"``.
             Added to the result. Defaults to None, one event per key.
 
