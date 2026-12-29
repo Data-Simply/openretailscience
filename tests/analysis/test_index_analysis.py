@@ -406,3 +406,21 @@ class TestIndexAnalysis:
             },
         )
         pd.testing.assert_frame_equal(result, expected)
+
+    def test_guests_are_not_counted_as_a_customer(self, guest_sales):
+        """Guest sales don't add one customer to every group."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            IndexAnalysis(
+                df,
+                value_col=cols.customer_id,
+                group_col="product_name",
+                index_col=cols.store_id,
+                value_to_index=101,
+                agg_func="nunique",
+            ).df
+            for df in (with_guests, identified)
+        )
+
+        pd.testing.assert_frame_equal(result, expected)

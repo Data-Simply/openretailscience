@@ -15,9 +15,9 @@ from openretailscience.core.validation import (
     ensure_excludes_customer_col,
     ensure_ibis_table,
     ensure_value_choice,
-    unknown_customer_flag,
+    identified_customer_flag,
 )
-from openretailscience.options import ColumnHelper, get_option
+from openretailscience.options import ColumnHelper
 from openretailscience.plots import bar
 from openretailscience.plots.styles.colors import COLORS
 
@@ -168,17 +168,11 @@ class GainLoss:
             "comparison_value": (comparison_value, compare_col),
         }
 
-        unknown_customer_value = get_option("data.unknown_customer_value")
-        identified = (
-            table[cols.customer_id].notnull()  # noqa: PD004 (ibis API)
-            if unknown_customer_value is None
-            else ~unknown_customer_flag(table, unknown_customer_value)
-        )
         # ==, not isin: isin leaves a value it can't compare (an int on a text column) to fail in the backend
         rows = table.filter(
             (table[period_col] == p1_value) | (table[period_col] == p2_value),
             (table[compare_col] == focus_value) | (table[compare_col] == comparison_value),
-            identified,
+            identified_customer_flag(table),
         )
         # Complements, not equality tests: values that select the same rows (e.g. "2025-01-01" and that date) leave
         # p2 or comparison with no rows, so df raises instead of counting the rows in both

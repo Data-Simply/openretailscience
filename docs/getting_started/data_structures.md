@@ -236,7 +236,11 @@ expectations are worth checking before you run an analysis.
 A null in a grouping or identifier column becomes its own group rather than being dropped, which sometimes is not what
 you want. Decide on null handling deliberately:
 
-- Filter or impute nulls in `customer_id`, `transaction_date`, and any `segment_col` before analysis.
+- Filter or impute nulls in `transaction_date` and any `segment_col` before analysis.
+- Analyses that work per customer leave out rows with a null `customer_id`, but `SegTransactionStats` and `RevenueTree`
+  still count their spend, which overstates spend per customer. Set the
+  [`data.unknown_customer_value`](options_guide.md) option to `ibis.null()` to report those sales separately, or to the
+  placeholder ID, such as `-1`, if one marks guest sales.
 - A null in a measure column (`unit_spend`) propagates through sums; clean these at the source.
 - A negative `unit_spend` row is a return or refund. It is valid data, but decide deliberately whether to include or
   exclude returns, since most spend metrics assume positive transactions.

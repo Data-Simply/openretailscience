@@ -5,7 +5,7 @@ from typing import Literal
 import ibis
 from ibis import _
 
-from openretailscience.core.validation import ensure_value_choice
+from openretailscience.core.validation import ensure_value_choice, identified_customer_flag
 from openretailscience.options import get_option
 
 
@@ -29,7 +29,8 @@ def label_by_condition(
         table (ibis.Table): The ibis table to label.
         condition (ibis.expr.types.BooleanColumn): Boolean expression evaluated per row.
         label_col (str | None): Column to group by. If None, uses the ``column.customer_id``
-            option.
+            option. Grouped by customer, rows with a null customer ID, or the ``data.unknown_customer_value``
+            ID when that option is set, are left out.
         return_col (str): Name of the added label column.
         labeling_strategy (Literal["binary", "extended"]): Labeling strategy.
         contains_label (str | ibis.Value): Label for contains.
@@ -41,6 +42,8 @@ def label_by_condition(
 
     Raises:
         ValueError: If ``labeling_strategy`` is not "binary" or "extended" (case-insensitive).
+        TypeError: If the table is grouped by customer and the ``data.unknown_customer_value`` option can't be
+            compared with customer_id.
 
     Examples:
         >>> from openretailscience.utils import label_by_condition
@@ -57,7 +60,10 @@ def label_by_condition(
     if label_col is None:
         label_col = get_option("column.customer_id")
 
-    table = table.mutate(label_condition=condition.ifelse(1, 0)).group_by(label_col)
+    table = table.mutate(label_condition=condition.ifelse(1, 0))
+    if label_col == get_option("column.customer_id"):
+        table = table.filter(identified_customer_flag(table))
+    table = table.group_by(label_col)
 
     if labeling_strategy == "binary":
         return table.aggregate(

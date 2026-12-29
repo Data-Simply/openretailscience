@@ -17,9 +17,9 @@ from openretailscience.core.validation import (
     ensure_data_has_columns,
     ensure_ibis_table,
     ensure_integer,
-    unknown_customer_flag,
+    identified_customer_flag,
 )
-from openretailscience.options import ColumnHelper, get_option
+from openretailscience.options import ColumnHelper
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -125,10 +125,9 @@ class CrossShop:
             msg = f"max_groups must be at least {MIN_GROUPS}, got {max_groups}."
             raise ValueError(msg)
 
-        known = table[group_col].notnull()  # noqa: PD004 (ibis API)
-        unknown_customer_value = get_option("data.unknown_customer_value")
-        if group_col == cols.customer_id and unknown_customer_value is not None:
-            known = ~unknown_customer_flag(table, unknown_customer_value)
+        known = (
+            identified_customer_flag(table) if group_col == cols.customer_id else table[group_col].notnull()  # noqa: PD004 (ibis API)
+        )
         rows = table.filter(table[label_col].notnull(), known)  # noqa: PD004 (ibis API)
 
         self._measures = {

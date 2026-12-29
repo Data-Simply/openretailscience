@@ -5,16 +5,19 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
+import ibis
+
 from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_columns,
     ensure_ibis_table,
     ensure_value_choice,
+    identified_customer_flag,
 )
+from openretailscience.options import get_option
 
 if TYPE_CHECKING:
-    import ibis
     import pandas as pd
 
 BASELINE_INDEX = 100
@@ -39,7 +42,8 @@ class IndexAnalysis:
     a non-null group is in the subset.
 
     Rows with a null ``group_col`` or ``subgroup_col`` are left out of both totals, as if filtered out first; to
-    count them, fill the nulls with a label such as "Unknown" before passing the data.
+    count them, fill the nulls with a label such as "Unknown" before passing the data. When ``value_col`` is the
+    customer column, the ``data.unknown_customer_value`` ID counts as null.
 
     Examples:
         >>> from openretailscience.analysis import IndexAnalysis
@@ -78,7 +82,8 @@ class IndexAnalysis:
                 e.g. ``region``. Defaults to None.
 
         Raises:
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table.
+            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, or ``value_col`` is the customer column
+                and the ``data.unknown_customer_value`` option can't be compared with it.
             ValueError: If a column is missing, ``subgroup_col`` is ``group_col``, or ``agg_func`` is not one
                 of the valid options or has no numeric result for ``value_col`` (e.g. "sum" of a text column).
             ibis.common.exceptions.IbisTypeError: If ``value_to_index`` can't be compared with ``index_col``
@@ -100,6 +105,9 @@ class IndexAnalysis:
         self._value_to_index = value_to_index
 
         table = table.filter(*[table[col].notnull() for col in self._group_cols])  # noqa: PD004 (ibis API)
+        if value_col == get_option("column.customer_id"):
+            # Nulled, not filtered out: a group that only guests bought keeps its row, at 0
+            table = table.mutate(**{value_col: identified_customer_flag(table).ifelse(table[value_col], ibis.null())})
         aggregate = getattr(table[value_col], agg_func)
         in_subset = table[index_col] == value_to_index
         values = table.group_by(self._group_cols).aggregate(

@@ -260,8 +260,9 @@ Standard suffixes for period comparisons and calculations:
 
 - `data.unknown_customer_value` → `None` (off). The customer ID that marks rows with no identified customer, such as
   `-1`, or `ibis.null()` (or `pd.NA`) when null IDs mark them; write `"<NULL>"` in TOML. When set,
-  analyses that support it count customers from identified rows only and report unknown-customer sales in `_unknown`
-  and `_total` columns. `GainLoss` leaves unknown-customer rows out, since it decomposes spend per customer.
+  `SegTransactionStats` and `RevenueTree` count customers from identified rows only and report unknown-customer sales
+  in `_unknown` and `_total` columns. Analyses that work per customer, such as `HMLSegmentation`, `RFMSegmentation` and
+  `GainLoss`, leave those rows out, and always leave out null IDs.
 
 ## Advanced Reference
 

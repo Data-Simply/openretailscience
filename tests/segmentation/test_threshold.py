@@ -210,6 +210,21 @@ class TestThresholdSegmentation:
         )
         pd.testing.assert_frame_equal(result, expected)
 
+    @pytest.mark.parametrize("group_col", [None, cols.store_id])
+    def test_guests_are_left_out(self, guest_sales, group_col):
+        """Guest sales aren't one big spender, and don't move the cuts for identified customers."""
+        with_guests, identified = guest_sales
+
+        def segments(df: pd.DataFrame) -> pd.DataFrame:
+            seg = ThresholdSegmentation(
+                df, thresholds=[0.5, 0.8, 1.0], segments=["Light", "Medium", "Heavy"], group_col=group_col
+            )
+            return seg.df.sort_values(
+                [cols.customer_id, *([] if group_col is None else [group_col])], ignore_index=True
+            )
+
+        pd.testing.assert_frame_equal(segments(with_guests), segments(identified))
+
 
 class TestThresholdSegmentationGroupCol:
     """Tests for ThresholdSegmentation group_col functionality."""

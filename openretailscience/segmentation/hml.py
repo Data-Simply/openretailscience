@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 class HMLSegmentation(ThresholdSegmentation):
     """Segments customers into Heavy, Medium, Light and Zero spenders based on the total spend.
 
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
+
     Examples:
         >>> from openretailscience.segmentation import HMLSegmentation
         >>> hml = HMLSegmentation(df=transactions)
