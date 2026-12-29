@@ -3,16 +3,19 @@ on:
   pull_request:
     # synchronize: a required check must report on every head commit.
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+  merge_group:
 permissions:
   contents: read
   pull-requests: read
 # Dependabot labels a PR just after opening it; cancel the superseded run so its failure doesn't linger.
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number }}
+  group: pr-checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
   release-notes:
     name: Release Notes Labels
+    # Already passed on the PR; a queue run has no title or labels to read, and a skipped job satisfies the check.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

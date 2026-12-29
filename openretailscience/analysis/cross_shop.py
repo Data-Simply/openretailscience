@@ -11,14 +11,15 @@ from typing import TYPE_CHECKING
 import ibis
 import pandas as pd
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_data_has_columns,
     ensure_ibis_table,
     ensure_integer,
-    unknown_customer_flag,
+    identified_customer_flag,
 )
-from openretailscience.options import ColumnHelper, get_option
+from openretailscience.options import ColumnHelper
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -124,10 +125,9 @@ class CrossShop:
             msg = f"max_groups must be at least {MIN_GROUPS}, got {max_groups}."
             raise ValueError(msg)
 
-        known = table[group_col].notnull()  # noqa: PD004 (ibis API)
-        unknown_customer_value = get_option("data.unknown_customer_value")
-        if group_col == cols.customer_id and unknown_customer_value is not None:
-            known = ~unknown_customer_flag(table, unknown_customer_value)
+        known = (
+            identified_customer_flag(table) if group_col == cols.customer_id else table[group_col].notnull()  # noqa: PD004 (ibis API)
+        )
         rows = table.filter(table[label_col].notnull(), known)  # noqa: PD004 (ibis API)
 
         self._measures = {
@@ -208,7 +208,7 @@ class CrossShop:
             **{MEMBERS_COL: members.count()},
             **{name: members[name].sum() for name in self._measures},
         )
-        return regions.select(
+        shares = regions.select(
             *self._flags,
             **{GROUP_LABELS_COL: _group_labels(regions, self._flags, self.labels)},
             **{
@@ -221,6 +221,7 @@ class CrossShop:
                 )
             },
         )
+        return decimals_to_float(shares, keys=self._flags)
 
     @functools.cached_property
     def df(self) -> pd.DataFrame:

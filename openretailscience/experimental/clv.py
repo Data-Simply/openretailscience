@@ -43,6 +43,7 @@ from openretailscience.core.validation import (
     ensure_positive,
     ensure_tznaive_datetime,
     ensure_unit_interval,
+    identified_customer_flag,
 )
 from openretailscience.options import ColumnHelper
 
@@ -124,14 +125,15 @@ class CLVStats:
     Args:
         data (pd.DataFrame | ibis.Table): Transaction data with the ``customer_id``,
             ``transaction_date`` (a date/datetime type), and ``unit_spend`` columns. Undated rows and
-            returns-only days (net spend <= 0) are excluded; a customer left with none drops out.
+            returns-only days (net spend <= 0) are excluded; a customer left with none drops out. So are rows
+            with a null ``customer_id``, or the ``data.unknown_customer_value`` ID when that option is set.
         period (str, optional): The time unit for ``recency`` and ``T``. One of ``"day"``,
             ``"week"``, or ``"month"`` (case-insensitive; short forms like ``"d"``/``"m"`` accepted).
             A month is a fixed 365.25/12-day unit. Defaults to ``"week"``.
         observation_period_end (str | datetime.date | None, optional): The end of the
             observation window, from which each customer's age ``T`` is measured. An
             ISO-8601 string or a ``datetime.date``. Defaults to the latest transaction date
-            in ``data``.
+            in ``data``, guest sales left out.
         customer_attributes (pd.DataFrame | ibis.Table | None, optional): A per-customer table (one
             row per ``customer_id``) of extra columns to attach to the summary via a left join —
             covariates such as signup channel, region, or a pre-computed ``stores_shopped`` count.
@@ -149,13 +151,14 @@ class CLVStats:
     Raises:
         TypeError: If ``data`` or ``customer_attributes`` is not a pandas DataFrame or an Ibis Table,
             if ``transaction_date`` is not a date/datetime type, or if ``observation_period_end`` is
-            not a valid date-like value.
+            not a valid date-like value, or if the ``data.unknown_customer_value`` option can't be compared
+            with ``customer_id``.
         ValueError: If required columns are missing, if ``period`` is not ``"day"``, ``"week"``, or
             ``"month"``, if ``observation_period_end`` is not an ISO date string or is before the latest transaction, if
             ``customer_attributes`` lacks the ``customer_id`` column or has a duplicate ``customer_id``,
             if ``one_hot_col`` is given without ``customer_attributes`` or names a column absent from
             it, if an attached column name collides with a reserved summary column, or if ``data``
-            contains no transactions.
+            contains no transactions with an identified customer.
     """
 
     #: A "month" is a fixed 365.25/12-day unit (the average Gregorian month), not a calendar month, so
@@ -196,11 +199,14 @@ class CLVStats:
         one_hot_cols = self._resolve_one_hot_cols(attributes, one_hot_col)
 
         # Drop undated rows: a NULL date forms its own occasion and skews recency/T.
-        data = data.filter(data[cols.transaction_date].notnull())  # noqa: PD004 (ibis API, not pandas)
+        data = data.filter(
+            data[cols.transaction_date].notnull(),  # noqa: PD004 (ibis API, not pandas)
+            identified_customer_flag(data),
+        )
         # Cast the single max scalar to a date (not every row) — same idiom as segmentation/rfm.py.
         latest_raw = data[cols.transaction_date].max().cast("date").execute()
         if pd.isna(latest_raw):  # None or NaT: the table has no transactions to summarize.
-            msg = "data contains no transactions; cannot build a CLV summary."
+            msg = "data contains no transactions with an identified customer; cannot build a CLV summary."
             raise ValueError(msg)
         latest_transaction = pd.Timestamp(latest_raw).date()
         if observation_period_end is None:
@@ -244,6 +250,7 @@ class CLVStats:
         if cols.customer_id not in attributes.columns:
             msg = f"customer_attributes must contain the customer_id column '{cols.customer_id}'."
             raise ValueError(msg)
+        attributes = attributes.filter(identified_customer_flag(attributes))
         counts = attributes.aggregate(
             rows=attributes.count(),
             customers=attributes[cols.customer_id].nunique(),

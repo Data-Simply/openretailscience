@@ -1,18 +1,23 @@
 """Tests for the trend module in the style package."""
 
+from __future__ import annotations
+
 import datetime as dt
 import re
 import warnings
+from typing import TYPE_CHECKING
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
-from matplotlib.axes import Axes
 from scipy import stats
 
 from openretailscience.options import get_option
 from openretailscience.plots.styles import trend
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
 
 
 @pytest.fixture(autouse=True)

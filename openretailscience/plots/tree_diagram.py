@@ -4,18 +4,22 @@ Internal: TreeGrid lays out pluggable TreeNode subclasses on a grid and draws
 elbow connectors between parent and child nodes.
 """
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.axes import Axes
 from matplotlib.path import Path
 
 from openretailscience.options import PlotStyleHelper
 from openretailscience.plots.styles.colors import get_named_color
 from openretailscience.plots.styles.font_utils import get_font_properties
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
 
 
 class BaseRoundedBox(mpatches.PathPatch):

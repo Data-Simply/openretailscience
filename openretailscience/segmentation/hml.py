@@ -3,16 +3,21 @@
 A `ThresholdSegmentation` subclass. Use `ThresholdSegmentation` for custom cut points and segment names.
 """
 
-from typing import Literal
+from __future__ import annotations
 
-import ibis
-import pandas as pd
+from typing import TYPE_CHECKING, Literal
 
 from openretailscience.segmentation.threshold import ThresholdSegmentation
+
+if TYPE_CHECKING:
+    import ibis
+    import pandas as pd
 
 
 class HMLSegmentation(ThresholdSegmentation):
     """Segments customers into Heavy, Medium, Light and Zero spenders based on the total spend.
+
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
 
     Examples:
         >>> from openretailscience.segmentation import HMLSegmentation

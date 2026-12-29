@@ -17,6 +17,7 @@ import ibis
 import numpy as np
 import pandas as pd
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_data_has_columns,
@@ -452,7 +453,7 @@ class RevenueTree:
             aggs |= {f"{name}_{suffix}": agg().coalesce(0) for name, agg in measures.items()}
 
         group_by_cols = [*group_col, period_col] if group_col else [period_col]
-        df = pd.DataFrame(df.group_by(group_by_cols).aggregate(**aggs).execute())
+        df = decimals_to_float(df.group_by(group_by_cols).aggregate(**aggs), keys=group_by_cols).execute()
         p1_df = df[df[period_col] == p1].drop(columns=[period_col])
         p2_df = df[df[period_col] == p2].drop(columns=[period_col])
         for name, value, period_df in (("p1_value", p1_value, p1_df), ("p2_value", p2_value, p2_df)):

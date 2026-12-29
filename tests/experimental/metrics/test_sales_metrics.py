@@ -471,6 +471,32 @@ class TestSalesMetrics:
         )
         assert_frame_equal(result, expected)
 
+    def test_decimal_quantity_gives_float_metrics(self, float_transactions, decimal_transactions):
+        """Decimal quantities, as for goods sold by weight, give the same float64 metrics as float ones."""
+        result, expected = (
+            SalesMetrics(transactions, group_col="category_name").df.sort_values("category_name").reset_index(drop=True)
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        assert_frame_equal(result, expected, rtol=1e-9)
+
+    def test_decimal_sales_that_cancel_give_a_nan_share(self):
+        """Brands whose decimal sales net to 0 have no share: as floats, 0.10 + 0.20 - 0.30 is not 0."""
+        table = ibis.memtable(
+            {BRAND: ["Crunchy Bites", "Fizzy Pop", "Oat Bars"], cols.unit_spend: [0.10, 0.20, -0.30]},
+        ).cast({cols.unit_spend: "decimal(18, 2)"})
+
+        result = SalesMetrics(table, group_col=BRAND).df.sort_values(BRAND).reset_index(drop=True)
+
+        expected = pd.DataFrame(
+            {
+                BRAND: ["Crunchy Bites", "Fizzy Pop", "Oat Bars"],
+                "sales": [0.10, 0.20, -0.30],
+                "sales_share_of_category": np.nan,
+            }
+        )
+        assert_frame_equal(result, expected)
+
     def test_geography_cols_scope_the_category_share(self):
         """With geography_cols, a brand's share is of the sales in its own store, not of every store's."""
         df = pd.DataFrame(

@@ -1,12 +1,15 @@
 """Customer segmentation via RFM (Recency, Frequency, Monetary) scoring."""
 
+from __future__ import annotations
+
 import datetime as dt
 import functools
 import numbers
+from typing import TYPE_CHECKING
 
 import ibis
-import pandas as pd
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_data_has_columns,
     ensure_date,
@@ -14,8 +17,12 @@ from openretailscience.core.validation import (
     ensure_integer,
     ensure_number,
     ensure_tznaive_datetime,
+    identified_customer_flag,
 )
 from openretailscience.options import ColumnHelper
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class RFMSegmentation:
@@ -29,6 +36,8 @@ class RFMSegmentation:
     Scores are 0-based on every backend: 0..n-1 for n bins, 0..k for k cut points, with
     the highest score marking the top percentile of customers. The composite `rfm_segment` is
     R*100 + F*10 + M, so 0-999.
+
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
 
     Examples:
         >>> from openretailscience.segmentation import RFMSegmentation
@@ -72,7 +81,8 @@ class RFMSegmentation:
                 bound is out of range.
             TypeError: If df is not a DataFrame or ibis Table, transaction_date is not a date or
                 datetime column, current_date has an invalid type, a segment is neither an int
-                nor a list, or a filter bound has the wrong type.
+                nor a list, a filter bound has the wrong type, or the
+                ``data.unknown_customer_value`` option can't be compared with customer_id.
         """
         cols = ColumnHelper()
         required_cols = [
@@ -104,7 +114,7 @@ class RFMSegmentation:
         self.min_frequency = min_frequency
         self.max_frequency = max_frequency
 
-        self.table = self._compute_rfm(df, current_date)
+        self.table = self._compute_rfm(df.filter(identified_customer_flag(df)), current_date)
 
     def _validate_segments(self, segments: int | list[float], param_name: str) -> None:
         """Validates segment parameters.
@@ -226,6 +236,7 @@ class RFMSegmentation:
             monetary=df[cols.unit_spend].sum(),
         )
 
+        customer_metrics = decimals_to_float(customer_metrics, keys=[cols.customer_id])
         filtered_metrics = self._apply_filters(customer_metrics)
 
         rfm_scores = filtered_metrics.mutate(

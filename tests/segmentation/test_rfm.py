@@ -554,3 +554,25 @@ class TestRFMSegmentation:
             custom_result = RFMSegmentation(df=custom_df, current_date=current_date).df
 
         pd.testing.assert_frame_equal(custom_result, default_result.rename(columns=rename_mapping))
+
+    def test_decimal_spend_matches_float(self, float_transactions, decimal_transactions):
+        """Decimal spend gives the same scores and float64 monetary values as float spend."""
+        result, expected = (
+            RFMSegmentation(transactions, current_date="2025-07-01", min_monetary=50)
+            .df.sort_values(cols.customer_id)
+            .reset_index(drop=True)
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        pd.testing.assert_frame_equal(result, expected, rtol=1e-9)
+
+    def test_guests_are_left_out(self, guest_sales):
+        """Guest sales aren't one top-scoring customer, and don't move identified customers' scores."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            RFMSegmentation(df, current_date="2026-01-01").df.sort_values(cols.customer_id, ignore_index=True)
+            for df in (with_guests, identified)
+        )
+
+        pd.testing.assert_frame_equal(result, expected)

@@ -113,6 +113,8 @@ force-exclude  = true
 exclude = [ "*.md" ]
 
 [tool.ruff.lint]
+# Without this, the TC rules skip any file that lacks `from __future__ import annotations`.
+future-annotations = true
 ignore = [ "COM812", "EM101", "ISC001", "PD010", "PT011", "PTH123", "SLF001", "TRY003" ]
 select = [
     "A",

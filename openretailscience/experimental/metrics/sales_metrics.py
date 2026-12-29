@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_columns_within,
@@ -51,8 +52,8 @@ class SalesMetrics:
     - ``weighted_avg_base_price`` (spend, quantity, discount): the price per unit before price cuts,
       ``(sales + markdown_spend) / units``.
 
-    Every column is float64 whatever the spend and discount types, except ``units``, which keeps the quantity's
-    type.
+    Every column is float64 whatever the spend and discount types, except ``units``, which is an integer when the
+    quantity is.
 
     A line with NULL spend counts toward nothing, a line with NULL quantity toward ``sales`` and the discount
     columns only, and a NULL discount counts as 0. A ratio whose denominator is zero is NaN. A NULL group value is
@@ -105,15 +106,14 @@ class SalesMetrics:
         has_qty = qty_col in table.columns
         has_discount = discount_col in table.columns
 
-        # Money sums are cast to float64: on Spark and Snowflake a DECIMAL ratio keeps about 6 decimal places.
+        # Money is divided as float64: on Spark and Snowflake a DECIMAL ratio keeps about 6 decimal places.
         spend = table[spend_col]
-        sales = spend.sum().cast("float64")
-        aggs = {"sales": sales}
+        aggs = {"sales": spend.sum()}
         if has_qty:
             qty = table[qty_col]
             units = qty.sum(where=spend.notnull())  # noqa: PD004 (ibis API)
             aggs["units"] = units
-            aggs["avg_price"] = sales / units.nullif(0)
+            aggs["avg_price"] = spend.sum().cast("float64") / units.nullif(0)
         if has_discount:
             discount = table[discount_col].fill_null(0)
             price_cut = is_price_cut(spend, discount)
@@ -130,7 +130,9 @@ class SalesMetrics:
         grouped = table.group_by(group_cols) if len(group_cols) > 0 else table
         totals = grouped.aggregate(**aggs)
         scope_sales = totals.sales.sum().over(group_by=geography)
-        totals = totals.mutate(sales_share_of_category=totals.sales / scope_sales.nullif(0))
+        sales = totals.sales.cast("float64")
+        totals = totals.mutate(sales=sales, sales_share_of_category=sales / scope_sales.nullif(0))
+        totals = decimals_to_float(totals, keys=group_cols)
         self.table = totals.select(*group_cols, *[col for col in OUTPUT_COLS if col in totals.columns])
 
     @functools.cached_property

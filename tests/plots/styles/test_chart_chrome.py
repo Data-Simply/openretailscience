@@ -1,13 +1,15 @@
 """Tests for the chart chrome layout engine."""
 
+from __future__ import annotations
+
 import io
 import warnings
+from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
 from matplotlib.colors import to_hex
-from matplotlib.transforms import Bbox
 
 from openretailscience.options import PlotStyleHelper, get_option, option_context
 from openretailscience.plots import heatmap, line
@@ -19,6 +21,9 @@ from openretailscience.plots.styles.styling_helpers import (
     apply_legend,
     standard_graph_styles,
 )
+
+if TYPE_CHECKING:
+    from matplotlib.transforms import Bbox
 
 
 @pytest.fixture(autouse=True)

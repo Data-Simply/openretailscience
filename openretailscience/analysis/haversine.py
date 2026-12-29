@@ -4,7 +4,12 @@ Spherical-Earth approximation: a straight-line distance, not a driving distance.
 must support trigonometric functions.
 """
 
-import ibis
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import ibis
 
 
 def haversine_distance(
@@ -40,6 +45,10 @@ def haversine_distance(
         0       101   51.5072    -0.1276       143.404197
         1       102   53.4808    -2.2426       119.314868
     """
+    # Ibis types the distance between DECIMAL(9, 6) coordinates as DECIMAL(9, 6), which can't hold 1000 or more
+    lat_col, lon_col, target_lat_col, target_lon_col = (
+        col.cast("float64") for col in (lat_col, lon_col, target_lat_col, target_lon_col)
+    )
     lat1_rad = lat_col.radians()
     lat2_rad = target_lat_col.radians()
     delta_lat = (target_lat_col - lat_col).radians()

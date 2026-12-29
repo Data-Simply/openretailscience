@@ -4,13 +4,17 @@ No resampling or period aggregation is performed; feed pre-aggregated data. For
 time-based series that need resampling or period aggregation use plots.time.
 """
 
-from typing import Any, Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 
 from openretailscience.plots.styles.colors import get_plot_colors
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes, SubplotBase
 
 
 def plot(

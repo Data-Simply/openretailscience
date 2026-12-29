@@ -1,5 +1,7 @@
 """Tests for the package-level public API: short imports, lazy loading and `help()` pages."""
 
+from __future__ import annotations
+
 import functools
 import importlib
 import inspect
@@ -9,13 +11,15 @@ import re
 import subprocess
 import sys
 from importlib import metadata
-from types import FunctionType, ModuleType
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 
 import openretailscience
 from openretailscience import analysis, plots, segmentation, utils
+
+if TYPE_CHECKING:
+    from types import FunctionType, ModuleType
 
 HELP_PAGE_PACKAGES = [openretailscience, analysis, segmentation, utils, plots]
 

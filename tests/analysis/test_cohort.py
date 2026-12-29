@@ -111,6 +111,18 @@ class TestCohortAnalysis:
                 aggregation_column="unit_spend",
             )
 
+    @pytest.mark.parametrize(("aggregation_column", "agg_func"), [("customer_id", "nunique"), ("unit_spend", "sum")])
+    def test_guests_are_left_out(self, guest_sales, aggregation_column, agg_func):
+        """Guest sales aren't one customer in the first cohort, retained in every period."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            CohortAnalysis(df, aggregation_column=aggregation_column, agg_func=agg_func).df
+            for df in (with_guests, identified)
+        )
+
+        pdt.assert_frame_equal(result, expected)
+
     def test_all_null_customer_ids_raise(self):
         """Anonymous sales alone leave nothing to build cohorts from."""
         df = pd.DataFrame(
@@ -120,7 +132,7 @@ class TestCohortAnalysis:
                 "unit_spend": [12.50, 30.00],
             },
         )
-        with pytest.raises(ValueError, match="no rows with a non-null customer_id"):
+        with pytest.raises(ValueError, match="no rows with an identified customer_id"):
             CohortAnalysis(df=df, aggregation_column="unit_spend")
 
     def test_invalid_period(self, transactions_df):
@@ -228,6 +240,18 @@ class TestCohortAnalysis:
             ).df
 
         pdt.assert_frame_equal(result, expected_results_df)
+
+    @pytest.mark.parametrize(
+        ("agg_func", "percentage"), [("sum", False), ("mean", False), ("median", False), ("sum", True)]
+    )
+    def test_decimal_values_match_float(self, float_transactions, decimal_transactions, agg_func, percentage):
+        """Decimal spend gives the same float64 values as float spend: averages unrounded, percentages rounded."""
+        result, expected = (
+            CohortAnalysis(transactions, aggregation_column="unit_spend", agg_func=agg_func, percentage=percentage).df
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        pdt.assert_frame_equal(result, expected, rtol=1e-9)
 
 
 class TestPeriodsBetween:

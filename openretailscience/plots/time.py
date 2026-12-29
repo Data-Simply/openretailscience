@@ -5,15 +5,18 @@ column (``column.transaction_date``). Use this module for an actual datetime x-a
 ``plots.line`` for relative or sequential x-values.
 """
 
-from typing import Any, Literal
+from __future__ import annotations
 
-import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
-from pandas.tseries.offsets import BaseOffset
+from typing import TYPE_CHECKING, Any, Literal
 
 from openretailscience.options import get_option
 from openretailscience.plots.styles.colors import get_named_color, get_plot_colors
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from matplotlib.axes import Axes, SubplotBase
+    from pandas.tseries.offsets import BaseOffset
 
 
 def plot(

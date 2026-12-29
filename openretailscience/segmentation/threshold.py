@@ -4,13 +4,15 @@ Base class for `HMLSegmentation`; use this class directly for custom thresholds 
 names beyond the fixed HML cuts.
 """
 
+from __future__ import annotations
+
 import functools
 from itertools import pairwise
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import ibis
-import pandas as pd
 
+from openretailscience.core.decimals import decimals_to_float, get_aggregation
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_columns,
@@ -18,12 +20,18 @@ from openretailscience.core.validation import (
     ensure_excludes_customer_col,
     ensure_ibis_table,
     ensure_value_choice,
+    identified_customer_flag,
 )
 from openretailscience.options import ColumnHelper
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class ThresholdSegmentation:
     """Segments customers based on user-defined thresholds and segments.
+
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
 
     Examples:
         >>> from openretailscience.segmentation import ThresholdSegmentation
@@ -82,6 +90,7 @@ class ThresholdSegmentation:
                 zero_value_customers is not one of its allowed values, agg_func is not an
                 aggregation available for value_col with a numeric result, or group_col includes
                 the customer column.
+            TypeError: If the ``data.unknown_customer_value`` option can't be compared with customer_id.
         """
         if len(thresholds) != len(segments):
             msg = (
@@ -119,14 +128,18 @@ class ThresholdSegmentation:
         ensure_data_has_columns(df, [cols.customer_id, value_col])
         ensure_agg_func(df, value_col, agg_func, numeric=True)
 
+        df = df.filter(identified_customer_flag(df))
+
         # Build group_by columns: customer_id + optional group columns
         group_by_cols = [cols.customer_id]
         if group_col is not None:
             group_by_cols.extend(group_col)
 
         df = df.group_by(*group_by_cols).aggregate(
-            **{value_col: getattr(df[value_col], agg_func)()},
+            **{value_col: get_aggregation(df[value_col], agg_func)()},
         )
+
+        df = decimals_to_float(df, keys=group_by_cols)
 
         # Separate customers with zero spend
         zero_df = None

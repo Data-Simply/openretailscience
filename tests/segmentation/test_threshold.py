@@ -1,5 +1,6 @@
 """Tests for the ThresholdSegmentation class."""
 
+import ibis
 import pandas as pd
 import pytest
 
@@ -173,6 +174,56 @@ class TestThresholdSegmentation:
         )
 
         pd.testing.assert_frame_equal(result.sort_values(cols.customer_id, ignore_index=True), expected_df)
+
+    @pytest.mark.parametrize("agg_func", ["sum", "mean"])
+    def test_decimal_values_match_float(self, float_transactions, decimal_transactions, agg_func):
+        """Decimal spend gives the same segments and float64 values as float spend."""
+        result, expected = (
+            ThresholdSegmentation(transactions, thresholds=[0.5, 1.0], segments=["Low", "High"], agg_func=agg_func)
+            .df.sort_values(cols.customer_id)
+            .reset_index(drop=True)
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        pd.testing.assert_frame_equal(result, expected, rtol=1e-9)
+
+    def test_median_of_whole_number_decimals_keeps_the_half(self):
+        """A customer whose median is 0.5 units isn't rounded down into the zero segment."""
+        transactions = ibis.memtable(
+            {cols.customer_id: [1, 1, 2, 2], cols.unit_qty: [0, 1, 4, 7]},
+        ).cast({cols.unit_qty: "decimal(38, 0)"})
+
+        result = (
+            ThresholdSegmentation(
+                transactions,
+                thresholds=[0.5, 1.0],
+                segments=["Low", "High"],
+                value_col=cols.unit_qty,
+                agg_func="median",
+            )
+            .df.sort_values(cols.customer_id)
+            .reset_index(drop=True)
+        )
+
+        expected = pd.DataFrame(
+            {cols.customer_id: [1, 2], cols.unit_qty: [0.5, 5.5], "segment_name": ["Low", "High"]},
+        )
+        pd.testing.assert_frame_equal(result, expected)
+
+    @pytest.mark.parametrize("group_col", [None, cols.store_id])
+    def test_guests_are_left_out(self, guest_sales, group_col):
+        """Guest sales aren't one big spender, and don't move the cuts for identified customers."""
+        with_guests, identified = guest_sales
+
+        def segments(df: pd.DataFrame) -> pd.DataFrame:
+            seg = ThresholdSegmentation(
+                df, thresholds=[0.5, 0.8, 1.0], segments=["Light", "Medium", "Heavy"], group_col=group_col
+            )
+            return seg.df.sort_values(
+                [cols.customer_id, *([] if group_col is None else [group_col])], ignore_index=True
+            )
+
+        pd.testing.assert_frame_equal(segments(with_guests), segments(identified))
 
 
 class TestThresholdSegmentationGroupCol:
