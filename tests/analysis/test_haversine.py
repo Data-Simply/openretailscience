@@ -33,3 +33,18 @@ def test_haversine_distance(sample_ibis_table):
 
     for i, expected in enumerate(expected_distances):
         assert pytest.approx(result_df.iloc[i]["distance"], rel=1e-3) == expected, f"Row {i} distance mismatch."
+
+
+def test_haversine_distance_of_decimal_coordinates():
+    """A distance over 1000 has more digits before the point than its DECIMAL(9, 6) coordinates allow."""
+    stores = ibis.memtable({"latitude": [51.5072], "longitude": [-0.1276]})
+    decimal_stores = stores.cast({"latitude": "decimal(9, 6)", "longitude": "decimal(9, 6)"})
+
+    result, expected = (
+        t.select(
+            km=haversine_distance(t.latitude, t.longitude, ibis.literal(40.7128), ibis.literal(-74.0060)),
+        ).execute()
+        for t in (decimal_stores, stores)
+    )
+
+    pd.testing.assert_frame_equal(result, expected)

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import ibis
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_columns,
@@ -202,7 +203,9 @@ class GainLoss:
             },
         )
         customers = _decompose(customers)
-        self.customer_table: ibis.Table = customers.select(*keys, *VALUE_COLS, *COMPONENTS)
+        self.customer_table: ibis.Table = decimals_to_float(
+            customers.select(*keys, *VALUE_COLS, *COMPONENTS), keys=keys
+        )
 
         # max, not sum, for the row counts: df only tests them for zero, and SQL Server sums them as INT, which
         # overflows past 2^31 rows
@@ -213,6 +216,7 @@ class GainLoss:
             self._summary = customers.aggregate(**sums)
         else:
             self._summary = customers.group_by(group_col).aggregate(**sums)
+        self._summary = decimals_to_float(self._summary, keys=keys)
         self.table: ibis.Table = self._summary.drop(*_ROW_COUNTS.values())
 
     @functools.cached_property

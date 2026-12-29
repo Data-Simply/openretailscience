@@ -18,6 +18,7 @@ from ibis.backends.sql import compilers as sql_compilers
 from ibis.common.exceptions import IbisTypeError
 from sqlglot import exp
 
+from openretailscience.core.decimals import decimals_to_float, get_aggregation
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_data_has_columns,
@@ -892,7 +893,7 @@ class SegTransactionStats:
 
         # Add extra aggregations if provided
         if extra_aggs:
-            aggs.update({agg_name: getattr(data[col], func)() for agg_name, (col, func) in extra_aggs.items()})
+            aggs.update({agg_name: get_aggregation(data[col], func)() for agg_name, (col, func) in extra_aggs.items()})
 
         return aggs
 
@@ -944,13 +945,13 @@ class SegTransactionStats:
             suffix_unknown = get_option("column.suffix.unknown_customer")
             suffix_total = get_option("column.suffix.total")
             for agg_name, (col, func) in extra_aggs.items():
-                identified = getattr(data[col], func)(where=~unknown_flag)
-                unknown = getattr(data[col], func)(where=unknown_flag)
+                identified = get_aggregation(data[col], func)(where=~unknown_flag)
+                unknown = get_aggregation(data[col], func)(where=unknown_flag)
                 if func in _ADDITIVE_AGG_FUNCS:
                     identified, unknown = identified.coalesce(0), unknown.coalesce(0)
                 aggs[agg_name] = identified
                 aggs[f"{agg_name}_{suffix_unknown}"] = unknown
-                aggs[f"{agg_name}_{suffix_total}"] = getattr(data[col], func)()
+                aggs[f"{agg_name}_{suffix_total}"] = get_aggregation(data[col], func)()
 
         return aggs
 
@@ -1041,6 +1042,8 @@ class SegTransactionStats:
             expected_segments,
             fill_cols,
         )
+
+        final_metrics = decimals_to_float(final_metrics, keys=segment_col)
 
         # Calculate derived metrics
         # Note: .nullif(0) converts zero denominators to NULL, preventing division by zero errors.

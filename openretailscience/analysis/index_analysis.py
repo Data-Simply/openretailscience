@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_columns,
@@ -111,9 +112,12 @@ class IndexAnalysis:
         values = values.mutate(subset_value=(values.subset_rows == 0).ifelse(0, values.subset_value))
         totals_by = [] if subgroup_col is None else [subgroup_col]
         shares = values.mutate(
-            subset_share=values.subset_value / values.subset_value.sum().over(group_by=totals_by).nullif(0),
-            baseline_share=values.baseline_value / values.baseline_value.sum().over(group_by=totals_by).nullif(0),
+            subset_share=values.subset_value.cast("float64")
+            / values.subset_value.sum().over(group_by=totals_by).nullif(0),
+            baseline_share=values.baseline_value.cast("float64")
+            / values.baseline_value.sum().over(group_by=totals_by).nullif(0),
         )
+        shares = decimals_to_float(shares, keys=self._group_cols)
         self._with_subset_rows = shares.mutate(
             index=shares.subset_share / shares.baseline_share.nullif(0) * BASELINE_INDEX,
         )

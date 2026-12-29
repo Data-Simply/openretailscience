@@ -359,3 +359,50 @@ class TestIndexAnalysis:
 
         with pytest.raises(ValueError, match=f"^{re.escape(expected_message)}$"):
             _ = ia.df
+
+    @pytest.mark.parametrize("agg_func", ["sum", "mean"])
+    def test_decimal_values_match_float(self, float_transactions, decimal_transactions, agg_func):
+        """Decimal spend gives the same float64 values as float spend, with the mean unrounded."""
+        result, expected = (
+            IndexAnalysis(
+                transactions,
+                value_col=cols.unit_spend,
+                group_col="category_name",
+                index_col="quarter",
+                value_to_index="2025Q2",
+                agg_func=agg_func,
+            ).df
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        pd.testing.assert_frame_equal(result, expected, rtol=1e-9)
+
+    def test_decimal_total_that_cancels_gives_a_nan_index(self):
+        """A subset whose decimal spend nets to 0 has no shares: as floats, 0.10 + 0.20 - 0.30 is not 0."""
+        lines = ibis.memtable(
+            {
+                AGE_BAND_COL: ["18-34", "35-64", "65+"] * 2,
+                BRAND_COL: ["Meadow Farm"] * 3 + ["Greenvale"] * 3,
+                cols.unit_spend: [0.10, 0.20, -0.30, 4.90, 1.80, 3.30],
+            },
+        ).cast({cols.unit_spend: "decimal(18, 2)"})
+
+        result = IndexAnalysis(
+            lines,
+            value_col=cols.unit_spend,
+            group_col=AGE_BAND_COL,
+            index_col=BRAND_COL,
+            value_to_index="Meadow Farm",
+        ).df
+
+        expected = pd.DataFrame(
+            {
+                AGE_BAND_COL: ["18-34", "35-64", "65+"],
+                "subset_value": [0.10, 0.20, -0.30],
+                "baseline_value": [5.0, 2.0, 3.0],
+                "subset_share": np.nan,
+                "baseline_share": [0.5, 0.2, 0.3],
+                "index": np.nan,
+            },
+        )
+        pd.testing.assert_frame_equal(result, expected)

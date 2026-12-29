@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, ClassVar
 import numpy as np
 import pandas as pd
 
+from openretailscience.core.decimals import decimals_to_float, get_aggregation
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_data_has_columns,
@@ -211,10 +212,10 @@ class CohortAnalysis:
         cohort_table = (
             filtered_table.join(customer_cohort, [cols.customer_id])
             .group_by("min_period_shopped", "period_shopped")
-            .aggregate(period_value=getattr(filtered_table.period_value, agg_func)())
+            .aggregate(period_value=get_aggregation(filtered_table.period_value, agg_func)())
         )
 
-        cohort_df = cohort_table.execute()
+        cohort_df = decimals_to_float(cohort_table, keys=[]).execute()
         if len(cohort_df) == 0:
             msg = f"df has no rows with a non-null {cols.customer_id}, so there are no customers to build cohorts from."
             raise ValueError(msg)

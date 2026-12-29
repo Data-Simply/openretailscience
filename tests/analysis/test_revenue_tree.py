@@ -1033,3 +1033,19 @@ class TestRevenueTree:
         # Test that out of bounds raises IndexError
         with pytest.raises(IndexError):
             rt.draw_tree(row_index=2)
+
+    @pytest.mark.parametrize("group_col", [None, "category_name"])
+    @pytest.mark.parametrize("unknown_customer_value", [None, 1])
+    def test_decimal_columns_match_float(
+        self, float_transactions, decimal_transactions, group_col, unknown_customer_value
+    ):
+        """Decimal spend and quantity give the same float64 KPIs as float ones."""
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            result, expected = (
+                RevenueTree(
+                    transactions, period_col="quarter", p1_value="2025Q1", p2_value="2025Q2", group_col=group_col
+                ).df
+                for transactions in (decimal_transactions, float_transactions)
+            )
+
+        pd.testing.assert_frame_equal(result, expected, rtol=1e-9)

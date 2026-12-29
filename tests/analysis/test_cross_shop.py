@@ -1,5 +1,7 @@
 """Tests for the Cross Shop module."""
 
+import ibis
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -321,3 +323,28 @@ class TestCrossShop:
 
         with pytest.raises(ValueError, match=f"group_col '{name}' clashes"):
             CrossShop(lines, label_col="brand", group_col=name)
+
+    def test_decimal_spend_matches_float(self, float_transactions, decimal_transactions):
+        """Decimal spend and quantity give the same float64 totals and shares as float ones."""
+        result, expected = (
+            CrossShop(transactions, label_col="category_name").df
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        pd.testing.assert_frame_equal(result, expected, rtol=1e-9)
+
+    def test_decimal_total_that_cancels_gives_nan_shares(self):
+        """Regions whose decimal spend nets to 0 have no spend share: as floats, 0.10 + 0.20 - 0.30 is not 0."""
+        lines = ibis.memtable(
+            {
+                cols.customer_id: [101, 102, 103, 103],
+                cols.transaction_id: [1001, 1002, 1003, 1003],
+                "brand": [GREENVALE, HILLCREST, GREENVALE, HILLCREST],
+                cols.unit_spend: [0.10, 0.20, -0.30, 0.00],
+            },
+        ).cast({cols.unit_spend: "decimal(18, 2)"})
+
+        result = CrossShop(lines, label_col="brand").df[[cols.agg.unit_spend, f"{cols.agg.unit_spend}_share"]]
+
+        expected = pd.DataFrame({cols.agg.unit_spend: [0.10, 0.20, -0.30], f"{cols.agg.unit_spend}_share": np.nan})
+        pd.testing.assert_frame_equal(result, expected)

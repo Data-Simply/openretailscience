@@ -471,6 +471,15 @@ class TestSalesMetrics:
         )
         assert_frame_equal(result, expected)
 
+    def test_decimal_quantity_gives_float_metrics(self, float_transactions, decimal_transactions):
+        """Decimal quantities, as for goods sold by weight, give the same float64 metrics as float ones."""
+        result, expected = (
+            SalesMetrics(transactions, group_col="category_name").df.sort_values("category_name").reset_index(drop=True)
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        assert_frame_equal(result, expected, rtol=1e-9)
+
     def test_geography_cols_scope_the_category_share(self):
         """With geography_cols, a brand's share is of the sales in its own store, not of every store's."""
         df = pd.DataFrame(

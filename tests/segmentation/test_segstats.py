@@ -277,6 +277,42 @@ class TestMetrics:
             total_product_count,
         ]
 
+    @pytest.mark.parametrize("unknown_customer_value", [None, 1])
+    def test_decimal_columns_match_float(self, float_transactions, decimal_transactions, unknown_customer_value):
+        """Decimal columns give the same float64 statistics as float ones, with the mean unrounded."""
+        extra_aggs = {"avg_cost": (cols.unit_cost, "mean"), "cost_variance": (cols.unit_cost, "var")}
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            result, expected = (
+                SegTransactionStats(transactions, segment_col="category_name", extra_aggs=extra_aggs)
+                .df.sort_values("category_name")
+                .reset_index(drop=True)
+                for transactions in (decimal_transactions, float_transactions)
+            )
+
+        pd.testing.assert_frame_equal(result, expected, rtol=1e-9)
+
+    @pytest.mark.parametrize("agg_func", ["median", "approx_median"])
+    @pytest.mark.parametrize("unknown_customer_value", [None, -1])
+    def test_median_of_whole_number_decimals_keeps_the_half(self, agg_func, unknown_customer_value):
+        """The median of an even number of lines can fall between two whole numbers of units."""
+        transactions = ibis.memtable(
+            {
+                cols.customer_id: [101, 102, -1, -1],
+                cols.transaction_id: [1001, 1002, 1003, 1004],
+                "category_name": ["Dairy"] * 4,
+                cols.unit_spend: [4.0, 7.0, 4.0, 7.0],
+                cols.unit_qty: [4, 7, 4, 7],
+            },
+        ).cast({cols.unit_qty: "decimal(38, 0)"})
+
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            result = SegTransactionStats(
+                transactions, segment_col="category_name", extra_aggs={"units_per_line": (cols.unit_qty, agg_func)}
+            ).df
+
+        medians = result.filter(like="units_per_line").iloc[0].tolist()
+        assert medians == [5.5] * (1 if unknown_customer_value is None else 3)
+
 
 class TestInputValidation:
     """Constructor errors for missing, mistyped or invalid inputs."""

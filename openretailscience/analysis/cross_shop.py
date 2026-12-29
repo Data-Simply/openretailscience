@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import ibis
 import pandas as pd
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_data_has_columns,
@@ -208,7 +209,7 @@ class CrossShop:
             **{MEMBERS_COL: members.count()},
             **{name: members[name].sum() for name in self._measures},
         )
-        return regions.select(
+        shares = regions.select(
             *self._flags,
             **{GROUP_LABELS_COL: _group_labels(regions, self._flags, self.labels)},
             **{
@@ -221,6 +222,7 @@ class CrossShop:
                 )
             },
         )
+        return decimals_to_float(shares, keys=self._flags)
 
     @functools.cached_property
     def df(self) -> pd.DataFrame:

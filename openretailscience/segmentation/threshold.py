@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Literal
 
 import ibis
 
+from openretailscience.core.decimals import decimals_to_float, get_aggregation
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_columns,
@@ -129,8 +130,10 @@ class ThresholdSegmentation:
             group_by_cols.extend(group_col)
 
         df = df.group_by(*group_by_cols).aggregate(
-            **{value_col: getattr(df[value_col], agg_func)()},
+            **{value_col: get_aggregation(df[value_col], agg_func)()},
         )
+
+        df = decimals_to_float(df, keys=group_by_cols)
 
         # Separate customers with zero spend
         zero_df = None

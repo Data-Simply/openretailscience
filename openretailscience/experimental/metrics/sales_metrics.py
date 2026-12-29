@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_columns,
     ensure_columns_within,
@@ -51,8 +52,8 @@ class SalesMetrics:
     - ``weighted_avg_base_price`` (spend, quantity, discount): the price per unit before price cuts,
       ``(sales + markdown_spend) / units``.
 
-    Every column is float64 whatever the spend and discount types, except ``units``, which keeps the quantity's
-    type.
+    Every column is float64 whatever the spend and discount types, except ``units``, which is an integer when the
+    quantity is.
 
     A line with NULL spend counts toward nothing, a line with NULL quantity toward ``sales`` and the discount
     columns only, and a NULL discount counts as 0. A ratio whose denominator is zero is NaN. A NULL group value is
@@ -128,7 +129,7 @@ class SalesMetrics:
             aggs["weighted_avg_base_price"] = (spend + markdown).sum().cast("float64") / units.nullif(0)
 
         grouped = table.group_by(group_cols) if len(group_cols) > 0 else table
-        totals = grouped.aggregate(**aggs)
+        totals = decimals_to_float(grouped.aggregate(**aggs), keys=group_cols)
         scope_sales = totals.sales.sum().over(group_by=geography)
         totals = totals.mutate(sales_share_of_category=totals.sales / scope_sales.nullif(0))
         self.table = totals.select(*group_cols, *[col for col in OUTPUT_COLS if col in totals.columns])
