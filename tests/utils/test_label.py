@@ -181,3 +181,16 @@ class TestLabelByCondition:
         expected_df = expected_df.sort_values("customer_id").reset_index(drop=True)
 
         assert result_df.equals(expected_df)
+
+    def test_guests_are_left_out_of_customer_labels(self, guest_sales):
+        """Guest sales aren't one customer with a label of their own."""
+        cols = ColumnHelper()
+
+        result, expected = (
+            label_by_condition(table, condition=table["product_name"] == "Milk")
+            .to_pandas()
+            .sort_values(cols.customer_id, ignore_index=True)
+            for table in map(ibis.memtable, guest_sales)
+        )
+
+        pd.testing.assert_frame_equal(result, expected)

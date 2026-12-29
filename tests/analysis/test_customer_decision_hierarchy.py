@@ -1,5 +1,8 @@
 """Tests for the customer_decision_hierarchy module."""
 
+import uuid
+
+import ibis
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -219,6 +222,51 @@ class TestCustomerDecisionHierarchy:
 
             assert "cust_identifier" in hierarchy.pairs_df.columns, "Should handle custom customer_id column name"
             assert "product_name" in hierarchy.pairs_df.columns, "Should handle product column"
+
+    @pytest.mark.parametrize("exclude_same_transaction_products", [True, False])
+    def test_guests_are_left_out(self, guest_sales, exclude_same_transaction_products):
+        """Guest sales aren't one customer who bought everything, which would make every product a substitute."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            rp.CustomerDecisionHierarchy(
+                df,
+                product_col="product_name",
+                exclude_same_transaction_products=exclude_same_transaction_products,
+            ).distances
+            for df in (with_guests, identified)
+        )
+
+        np.testing.assert_array_equal(result, expected)
+
+    @pytest.mark.parametrize(("customer_ids", "unknown_customer_value"), [(["C1001", "-1"], -1), ([1001, -1], "-1")])
+    def test_unknown_customer_value_of_another_type_raises(self, customer_ids, unknown_customer_value):
+        """A guest ID that can't match the column is an error, not a guest kept as a customer."""
+        df = pd.DataFrame(
+            {cols.customer_id: customer_ids, cols.transaction_id: [1, 2], "product_name": ["Milk", "Bread"]}
+        )
+
+        with (
+            option_context("data.unknown_customer_value", unknown_customer_value),
+            pytest.raises(TypeError, match=r"^data\.unknown_customer_value .* can't be compared with column"),
+        ):
+            rp.CustomerDecisionHierarchy(df, product_col="product_name")
+
+    def test_uuid_customer_ids_with_null_guests(self):
+        """Marking null IDs as guests needs no comparison, so it works on ID types Ibis can't read."""
+        customer_ids = [uuid.UUID(int=1001), uuid.UUID(int=1002)]
+        df = pd.DataFrame(
+            {
+                cols.customer_id: [*customer_ids, None],
+                cols.transaction_id: [1, 2, 3],
+                "product_name": ["Milk", "Bread", "Milk"],
+            }
+        )
+
+        with option_context("data.unknown_customer_value", ibis.null()):
+            hierarchy = rp.CustomerDecisionHierarchy(df, product_col="product_name")
+
+        assert hierarchy.pairs_df[cols.customer_id].tolist() == customer_ids
 
 
 class TestPlot:

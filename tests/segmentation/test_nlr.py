@@ -346,6 +346,19 @@ class TestNLRSegmentation:
 
         assert_frame_equal(seg.df.sort_values(cols.customer_id, ignore_index=True), expected_df)
 
+    def test_guests_are_left_out(self, guest_sales):
+        """Guest sales aren't one repeating customer."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            NLRSegmentation(df, period_col="period_name", p1_value="H1", p2_value="H2").df.sort_values(
+                cols.customer_id, ignore_index=True
+            )
+            for df in (with_guests, identified)
+        )
+
+        assert_frame_equal(result, expected)
+
 
 class TestNLRSegmentationGroupCol:
     """Tests for NLRSegmentation group_col functionality."""

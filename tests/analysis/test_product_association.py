@@ -282,3 +282,30 @@ class TestProductAssociations:
             result = ProductAssociation(df=custom_df, value_col="product").df
 
         pd.testing.assert_frame_equal(result, expected_results_single_items_df)
+
+    def test_guests_are_left_out_of_customer_baskets(self, guest_sales):
+        """Guest sales aren't one customer who bought everything, which would pair every product."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            ProductAssociation(df, value_col="product_name").df.sort_values(
+                ["product_name_1", "product_name_2"], ignore_index=True
+            )
+            for df in (with_guests, identified)
+        )
+
+        pd.testing.assert_frame_equal(result, expected)
+
+    def test_guest_transactions_count_as_baskets(self, guest_sales):
+        """A guest's basket is a real basket when group_col is the transaction."""
+        with_guests, _ = guest_sales
+        baskets = with_guests.assign(**{cols.transaction_id: with_guests[cols.transaction_id] // 3})
+
+        result, expected = (
+            ProductAssociation(df, value_col="product_name", group_col=cols.transaction_id).df.sort_values(
+                ["product_name_1", "product_name_2"], ignore_index=True
+            )
+            for df in (baskets, baskets.assign(**{cols.customer_id: 1}))
+        )
+
+        pd.testing.assert_frame_equal(result, expected)

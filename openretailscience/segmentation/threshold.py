@@ -19,6 +19,7 @@ from openretailscience.core.validation import (
     ensure_excludes_customer_col,
     ensure_ibis_table,
     ensure_value_choice,
+    identified_customer_flag,
 )
 from openretailscience.options import ColumnHelper
 
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
 
 class ThresholdSegmentation:
     """Segments customers based on user-defined thresholds and segments.
+
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
 
     Examples:
         >>> from openretailscience.segmentation import ThresholdSegmentation
@@ -86,6 +89,7 @@ class ThresholdSegmentation:
                 zero_value_customers is not one of its allowed values, agg_func is not an
                 aggregation available for value_col with a numeric result, or group_col includes
                 the customer column.
+            TypeError: If the ``data.unknown_customer_value`` option can't be compared with customer_id.
         """
         if len(thresholds) != len(segments):
             msg = (
@@ -122,6 +126,8 @@ class ThresholdSegmentation:
         # group_col is already validated above; only the function's hard-coded requirements remain.
         ensure_data_has_columns(df, [cols.customer_id, value_col])
         ensure_agg_func(df, value_col, agg_func, numeric=True)
+
+        df = df.filter(identified_customer_flag(df))
 
         # Build group_by columns: customer_id + optional group columns
         group_by_cols = [cols.customer_id]

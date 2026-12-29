@@ -23,6 +23,7 @@ from openretailscience.core.validation import (
     ensure_tznaive_datetime,
     ensure_unit_interval,
     ensure_value_choice,
+    identified_customer_flag,
 )
 from openretailscience.options import ColumnHelper
 
@@ -67,6 +68,8 @@ class PurchasesPerCustomer:
     A purchase is a distinct ``transaction_id`` (counts, not rows or days), unlike the
     day-based siblings.
 
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
+
     Attributes:
         table (ibis.Table): One row per customer with columns ``customer_id``
             and ``purchase_count``.
@@ -89,11 +92,14 @@ class PurchasesPerCustomer:
 
         Raises:
             ValueError: If the required columns are missing.
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table.
+            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, or the
+                ``data.unknown_customer_value`` option can't be compared with customer_id.
         """
         cols = ColumnHelper()
         df = ensure_ibis_table(df)
         ensure_data_has_columns(df, [cols.customer_id, cols.transaction_id])
+
+        df = df.filter(identified_customer_flag(df))
 
         self._customer_id_col = cols.customer_id
         self.table = df.group_by(cols.customer_id).aggregate(
@@ -159,6 +165,8 @@ class DaysBetweenPurchases:
     "Purchases" here means purchase days: same-day transactions count once. Customers with
     a single purchase day are excluded.
 
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
+
     Attributes:
         table (ibis.Table): One row per customer with columns ``customer_id``
             and ``avg_days_between_purchases``.
@@ -181,13 +189,16 @@ class DaysBetweenPurchases:
 
         Raises:
             ValueError: If the required columns are missing, or transaction_date is timezone-aware.
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, or transaction_date
-                is not a date/datetime type.
+            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, transaction_date
+                is not a date/datetime type, or the ``data.unknown_customer_value`` option can't be
+                compared with customer_id.
         """
         cols = ColumnHelper()
         df = ensure_ibis_table(df)
         ensure_data_has_columns(df, [cols.customer_id, cols.transaction_date])
         ensure_tznaive_datetime(df, cols.transaction_date)
+        df = df.filter(identified_customer_flag(df))
+
         self._customer_id_col = cols.customer_id
         self.table = self._calculate(df, cols.customer_id, cols.transaction_date)
 
@@ -252,6 +263,8 @@ class TransactionChurn:
     ``churn_period`` days to be followed up. Of those, ``churned`` made no later purchase and ``retained`` did;
     ``churned_pct`` = churned / (churned + retained), a fraction.
 
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
+
     Construction runs one query for the customer count and latest purchase day; ``table``
     stays lazy.
 
@@ -260,7 +273,7 @@ class TransactionChurn:
             ``churned``, and ``churned_pct`` columns.
         df (pd.DataFrame): Materialized view of ``table``, sorted by
             ``transaction_number``. Lazily computed on first access.
-        n_unique_customers (int): Distinct customers in the input data.
+        n_unique_customers (int): Distinct identified customers in the input data.
 
     Examples:
         >>> from openretailscience.analysis import TransactionChurn
@@ -285,8 +298,9 @@ class TransactionChurn:
             ValueError: If the required columns are missing, transaction_date is
                 timezone-aware, or ``churn_period`` is not positive.
             TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table,
-                transaction_date is not a date/datetime type, or ``churn_period``
-                is not an integer.
+                transaction_date is not a date/datetime type, ``churn_period``
+                is not an integer, or the ``data.unknown_customer_value`` option can't be compared
+                with customer_id.
         """
         cols = ColumnHelper()
         df = ensure_ibis_table(df)
@@ -294,6 +308,8 @@ class TransactionChurn:
         ensure_tznaive_datetime(df, cols.transaction_date)
         ensure_integer(churn_period, "churn_period")
         ensure_positive(churn_period, "churn_period")
+
+        df = df.filter(identified_customer_flag(df))
 
         # One round-trip for both scalars the build needs: the distinct customer count
         # and the latest purchase day (which anchors the churn boundary). max(truncate(x))

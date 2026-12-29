@@ -117,17 +117,20 @@ class TestCLVStats:
         with pytest.raises(TypeError, match="date or datetime"):
             CLVStats(data)
 
-    def test_empty_data_raises_clear_error(self):
-        """Empty transaction data raises a clear ValueError, not a misleading date-coercion TypeError."""
-        empty = pd.DataFrame(
+    @pytest.mark.parametrize("customer_ids", [[], [None, None]], ids=["no_rows", "guests_only"])
+    def test_data_without_customers_raises_clear_error(self, customer_ids):
+        """Data with no identified customer raises a clear ValueError, not a misleading date-coercion TypeError."""
+        df = pd.DataFrame(
             {
-                cols.customer_id: pd.Series([], dtype="int64"),
-                cols.transaction_date: pd.Series([], dtype="datetime64[ns]"),
-                cols.unit_spend: pd.Series([], dtype="float64"),
+                cols.customer_id: pd.Series(customer_ids, dtype="Int64"),
+                cols.transaction_date: pd.Series(
+                    [pd.Timestamp("2025-01-01")] * len(customer_ids), dtype="datetime64[ns]"
+                ),
+                cols.unit_spend: pd.Series([20.0] * len(customer_ids), dtype="float64"),
             },
         )
-        with pytest.raises(ValueError, match="no transactions"):
-            CLVStats(empty)
+        with pytest.raises(ValueError, match="no transactions with an identified customer"):
+            CLVStats(df)
 
     def test_null_transaction_date_rows_are_dropped(self):
         """Rows with a NULL transaction_date are dropped.
@@ -264,6 +267,16 @@ class TestCLVStats:
     def _as_input(pdf: pd.DataFrame, input_type: str) -> pd.DataFrame | ibis.Table:
         """Return the frame as a pandas DataFrame or an Ibis memtable."""
         return ibis.memtable(pdf) if input_type == "ibis" else pdf
+
+    def test_guests_are_left_out(self, guest_sales):
+        """Guest sales aren't one very frequent customer."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            CLVStats(df).df.sort_values("customer_id", ignore_index=True) for df in (with_guests, identified)
+        )
+
+        assert_frame_equal(result, expected)
 
 
 class TestCLVStatsCorrelationWarning:
@@ -671,6 +684,22 @@ class TestCLVStatsCustomerAttributes:
         """A malformed customer_attributes / one_hot_col config is rejected with a clear ValueError."""
         with pytest.raises(ValueError, match=match):
             self._summary(**kwargs)
+
+    def test_guest_row_in_attributes_is_ignored(self, guest_sales):
+        """Attributes aggregated from the same sales have a guest row, which isn't a duplicate customer."""
+        with_guests, identified = guest_sales
+
+        result, expected = (
+            CLVStats(
+                identified,
+                customer_attributes=df.groupby(cols.customer_id, dropna=False, as_index=False).agg(
+                    stores_shopped=(cols.store_id, "nunique")
+                ),
+            ).df.sort_values("customer_id", ignore_index=True)
+            for df in (with_guests, identified)
+        )
+
+        assert_frame_equal(result, expected)
 
 
 class TestCLVStatsOneHotNull:

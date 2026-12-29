@@ -19,6 +19,7 @@ from openretailscience.core.validation import (
     ensure_integer,
     ensure_number,
     ensure_unit_interval,
+    identified_customer_flag,
 )
 from openretailscience.options import get_option
 
@@ -44,6 +45,9 @@ class ProductAssociation:
     own confidence; with a given ``target_item`` only rows with the target as product_1 are
     emitted. ``min_confidence`` applies to each direction separately, so (a, b) can be kept
     while (b, a) is dropped.
+
+    When ``group_col`` is the customer column, rows with a null customer ID, or the
+    ``data.unknown_customer_value`` ID when that option is set, are left out, including from ``total``.
 
     ``table`` is the lazy Ibis result; ``df`` materializes it.
 
@@ -90,13 +94,16 @@ class ProductAssociation:
                 (or an integer for a non-numeric one).
             TypeError: If ``target_item`` contains values that are not str or integer.
             TypeError: If ``min_occurrences`` or ``min_cooccurrences`` is not an integer, or another
-                minimum is not a number.
+                minimum is not a number, or ``group_col`` is the customer column and the
+                ``data.unknown_customer_value`` option can't be compared with it.
             ValueError: If ``group_col`` or ``value_col`` columns are missing from the data.
         """
         df = ensure_ibis_table(df)
         group_col = group_col or get_option("column.customer_id")
         required_cols = [group_col, value_col]
         ensure_data_has_columns(df, required_cols)
+        if group_col == get_option("column.customer_id"):
+            df = df.filter(identified_customer_flag(df))
 
         self.table = self._calc_association(
             df=df,

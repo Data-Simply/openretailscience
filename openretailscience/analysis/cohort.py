@@ -17,6 +17,7 @@ from openretailscience.core.validation import (
     ensure_ibis_table,
     ensure_period,
     ensure_tznaive_datetime,
+    identified_customer_flag,
 )
 from openretailscience.options import ColumnHelper
 
@@ -73,6 +74,9 @@ class CohortAnalysis:
     ``.melt(id_vars="min_period_shopped").dropna()`` gives one row per covered cell. The
     query runs at construction; there is no ``.table``.
 
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out,
+    so the data ends at the last identified sale.
+
     Examples:
         >>> from openretailscience.analysis import CohortAnalysis
         >>> cohorts = CohortAnalysis(
@@ -115,13 +119,14 @@ class CohortAnalysis:
             TypeError: If `df` is not a pandas DataFrame or an Ibis Table.
             TypeError: If `period` is not a string.
             TypeError: If `transaction_date` is not a date or datetime column.
+            TypeError: If the `data.unknown_customer_value` option can't be compared with `customer_id`.
             ValueError: If `period` is not one of the allowed values.
             ValueError: If `df` is missing required columns
                 (`customer_id`, `transaction_date`, or `aggregation_column`).
             ValueError: If `agg_func` is not an aggregation available for `aggregation_column`
                 with a numeric result.
             ValueError: If `transaction_date` is timezone-aware.
-            ValueError: If `df` has no rows with a non-null `customer_id` (e.g. empty or anonymous-only data).
+            ValueError: If `df` has no rows with an identified `customer_id` (e.g. empty or anonymous-only data).
         """
         cols = ColumnHelper()
 
@@ -138,7 +143,7 @@ class CohortAnalysis:
         ensure_agg_func(df, aggregation_column, agg_func, numeric=True)
 
         self.df = self._calculate_cohorts(
-            df=df,
+            df=df.filter(identified_customer_flag(df)),
             agg_func=agg_func,
             period=period,
             aggregation_column=aggregation_column,
@@ -216,7 +221,7 @@ class CohortAnalysis:
 
         cohort_df = cohort_table.execute()
         if len(cohort_df) == 0:
-            msg = f"df has no rows with a non-null {cols.customer_id}, so there are no customers to build cohorts from."
+            msg = f"df has no rows with an identified {cols.customer_id}, so there are no cohorts to build."
             raise ValueError(msg)
         cohort_df["period_since"] = _periods_between(
             cohort_df["min_period_shopped"],
