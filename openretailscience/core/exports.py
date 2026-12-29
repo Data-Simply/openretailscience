@@ -32,11 +32,11 @@ def missing_name_error(package: str, name: str) -> AttributeError | ImportError:
         try:
             contents = vars(importlib.import_module(home))
         except Exception as err:  # noqa: BLE001 - an invalid openretailscience.toml must not break hasattr()
-            unknown_name.__cause__ = err
+            unknown_name.__cause__ = unknown_name.__cause__ or err
             continue
         # analysis's names aren't loaded yet, so only `_EXPORTS` has them. `__module__` rules out names a package
         # merely imports, such as `Path` in options.
         defined_in = str(getattr(contents.get(name), "__module__", None))
-        if name in contents.get("_EXPORTS", ()) or defined_in.startswith(home):
+        if name in contents.get("_EXPORTS", ()) or f"{defined_in}.".startswith(f"{home}."):
             return ImportError(f"{name!r} is in {home!r}, not {package!r}. Use: from {home} import {name}")
     return unknown_name
