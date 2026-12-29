@@ -26,6 +26,14 @@ OPENINGS = pd.DataFrame(
     {cols.store_id: [1, 2, 3], "event_date": pd.to_datetime(["2023-04-03", "2023-06-05", "2023-09-04"])},
 )
 WINDOWS = {"pre": (-8 * WEEK, -DAY), "post": (0 * WEEK, 8 * WEEK - DAY)}
+# Store 3 is the control for both. The data ends before Riverside opens, so require_every_window keeps only Northgate.
+SHARED_CONTROL_OPENINGS = pd.DataFrame(
+    {
+        "opening_id": ["Northgate", "Northgate", "Riverside", "Riverside"],
+        cols.store_id: [1, 3, 2, 3],
+        "event_date": pd.to_datetime(["2023-11-20", "2023-11-20", "2024-01-01", "2024-01-01"]),
+    },
+)
 LATE_OPENINGS = pd.DataFrame(
     {cols.store_id: [3, 4], "event_date": pd.to_datetime(["2023-11-20", "2023-12-04"])},
 )
@@ -67,6 +75,29 @@ def test_filter_and_label_by_event_periods_matches_duckdb(transactions_table, du
     expected = _labels(duckdb_transactions_table)
 
     pd.testing.assert_frame_equal(_labels(transactions_table), expected)
+
+
+def _labels_by_opening(transactions: ibis.Table, require_every_window: bool) -> pd.DataFrame:
+    labelled = filter_and_label_by_event_periods(
+        transactions,
+        events=SHARED_CONTROL_OPENINGS,
+        on=cols.store_id,
+        windows=WINDOWS,
+        require_every_window=require_every_window,
+        event_id_col="opening_id",
+    )
+    columns = [cols.transaction_id, "opening_id", "period_name"]
+    return labelled.select(columns).order_by(columns).to_pandas()
+
+
+@pytest.mark.parametrize("require_every_window", [False, True])
+def test_filter_and_label_by_event_periods_with_shared_control_matches_duckdb(
+    transactions_table, duckdb_transactions_table, require_every_window
+):
+    """The backend labels a control store's sales once per overlapping opening, as DuckDB does."""
+    expected = _labels_by_opening(duckdb_transactions_table, require_every_window)
+
+    pd.testing.assert_frame_equal(_labels_by_opening(transactions_table, require_every_window), expected)
 
 
 def _labels_to_date(transactions: ibis.Table, require_every_window: bool) -> pd.DataFrame:

@@ -912,6 +912,33 @@ Store 103 has no opening, so none of its transactions are returned. For a week-b
 `windows={n: (n * wk, (n + 1) * wk - day) for n in range(-12, 12)}` labels each row with its week number, where
 week 0 starts on the event day.
 
+When a store has several events, such as a control store compared with several openings, name the column that
+identifies each event with `event_id_col`. Control stores need rows in `events` too, with the date of the opening they
+are compared with. Here store 103 is the control for both openings:
+
+```python
+openings = pd.DataFrame({
+    "opening_id": ["Northgate", "Northgate", "Riverside", "Riverside"],
+    "store_id": [101, 103, 102, 103],
+    "event_date": pd.to_datetime(["2025-03-10", "2025-03-10", "2025-06-02", "2025-06-02"]),
+})
+labelled = filter_and_label_by_event_periods(
+    transactions,
+    events=openings,
+    on="store_id",
+    windows={"pre": (-12 * wk, -day), "post": (0 * wk, 12 * wk - day)},
+    event_id_col="opening_id",
+)
+spend = labelled.group_by(["opening_id", "store_id", "period_name"]).aggregate(spend=labelled.unit_spend.sum())
+```
+
+Group by `opening_id` as well as `period_name`, and don't add up spend across openings: a sale appears once for each
+opening whose windows it falls in. Overlapping events aren't detected: first drop rows whose store, treated or
+control, has another real event inside that row's windows, even one that isn't in `events`.
+
+With `require_every_window=True`, a store is kept or dropped separately for each opening. Check that each opening
+still has its treated store, because one can be left with only controls.
+
 ### Filter and Label by Event to Date
 
 <div class="clear" markdown>
