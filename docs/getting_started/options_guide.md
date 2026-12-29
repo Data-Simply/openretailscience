@@ -413,8 +413,10 @@ If changes in `openretailscience.toml` are not taking effect:
 
 **Error:**
 
-```python
-ValueError: Input data is missing required columns: ['customer_id']
+```text
+ValueError: Input data is missing required columns: ['customer_id']. The data has columns: ['cust_id', 'unit_spend'].
+If a column is there under another name, map it with openretailscience.options.set_option:
+set_option('column.customer_id', '<your column>'). Also update any argument that passes the old name.
 ```
 
 **Solution:** Either configure the option to match your column name, or rename your column to match the expected name:

@@ -155,10 +155,12 @@ through the options system (a `openretailscience.toml` file, `option_context()`,
 ### Required vs optional columns
 
 No single set of columns is required for *every* analysis. Each function validates only what it uses and raises a
-clear error naming any column it cannot find:
+clear error naming any column it cannot find, the columns the data has, and the option that maps each standard column:
 
-```python
-ValueError: Input data is missing required columns: ['customer_id'].
+```text
+ValueError: Input data is missing required columns: ['customer_id']. The data has columns: ['cust_id', 'unit_spend'].
+If a column is there under another name, map it with openretailscience.options.set_option:
+set_option('column.customer_id', '<your column>'). Also update any argument that passes the old name.
 ```
 
 Columns fall into three roles:

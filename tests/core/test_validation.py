@@ -1,6 +1,7 @@
 """Tests for openretailscience.core.validation."""
 
 import datetime as dt
+import re
 
 import ibis
 import numpy as np
@@ -151,6 +152,42 @@ class TestEnsureDataHasColumns:
         df = ibis.memtable(pdf) if input_type == "ibis" else pdf
         with pytest.raises(ValueError, match=r"Input data is missing required columns: \['store_id', 'unit_spend'\]"):
             ensure_data_has_columns(df, ["customer_id", "unit_spend", "store_id"])
+
+    @pytest.mark.parametrize("input_type", ["pandas", "ibis"])
+    def test_error_lists_the_columns_in_the_data(self, input_type):
+        """The columns the data does have are listed, so the renamed one can be spotted."""
+        pdf = pd.DataFrame({"cust_id": [1], "net_spend": [10.0]})
+        df = ibis.memtable(pdf) if input_type == "ibis" else pdf
+        with pytest.raises(ValueError, match=r"The data has columns: \['cust_id', 'net_spend'\]"):
+            ensure_data_has_columns(df, ["customer_id"])
+
+    @pytest.mark.parametrize(
+        ("configured_name", "required", "expected_options"),
+        [
+            ("customer_id", ["customer_id", "unit_spend"], ["column.customer_id", "column.unit_spend"]),
+            ("shopper_id", ["shopper_id"], ["column.customer_id"]),
+            ("customer_id", ["customer_id", "brand_name"], ["column.customer_id"]),
+            ("customer_id", ["brand_name"], []),
+        ],
+        ids=["standard_columns", "option_set_to_wrong_name", "mixed_with_caller_named", "caller_named_only"],
+    )
+    def test_error_gives_set_option_call_for_columns_an_option_names(
+        self,
+        configured_name,
+        required,
+        expected_options,
+    ):
+        """Only columns named by an option get a set_option call; an option can't fix a caller-named column."""
+        df = pd.DataFrame({"cust_id": [1], "net_spend": [10.0]})
+        with (
+            option_context("column.customer_id", configured_name),
+            pytest.raises(ValueError, match="missing required columns") as exc_info,
+        ):
+            ensure_data_has_columns(df, required)
+        message = str(exc_info.value)
+        assert re.findall(r"set_option\('([\w.]+)', '<your column>'\)", message) == expected_options
+        # Setting the option alone doesn't fix a call that also passes the old name, e.g. value_col="product_id".
+        assert message.endswith("Also update any argument that passes the old name.") == (len(expected_options) > 0)
 
     @pytest.mark.parametrize("bad_input", ["unit_spend", ("unit_spend",), {"unit_spend"}, None])
     def test_raises_type_error_when_columns_is_not_a_list(self, bad_input):
