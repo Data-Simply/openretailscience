@@ -346,6 +346,17 @@ class TestNLRSegmentation:
 
         assert_frame_equal(seg.df.sort_values(cols.customer_id, ignore_index=True), expected_df)
 
+    def test_decimal_values_match_float(self, float_transactions, decimal_transactions):
+        """Decimal spend gives the same segments and float64 values as float spend."""
+        result, expected = (
+            NLRSegmentation(transactions, period_col="quarter", p1_value="2025Q1", p2_value="2025Q2")
+            .df.sort_values(cols.customer_id)
+            .reset_index(drop=True)
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        assert_frame_equal(result, expected, rtol=1e-9)
+
     def test_guests_are_left_out(self, guest_sales):
         """Guest sales aren't one repeating customer."""
         with_guests, identified = guest_sales

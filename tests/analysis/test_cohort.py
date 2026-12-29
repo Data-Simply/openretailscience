@@ -241,6 +241,18 @@ class TestCohortAnalysis:
 
         pdt.assert_frame_equal(result, expected_results_df)
 
+    @pytest.mark.parametrize(
+        ("agg_func", "percentage"), [("sum", False), ("mean", False), ("median", False), ("sum", True)]
+    )
+    def test_decimal_values_match_float(self, float_transactions, decimal_transactions, agg_func, percentage):
+        """Decimal spend gives the same float64 values as float spend: averages unrounded, percentages rounded."""
+        result, expected = (
+            CohortAnalysis(transactions, aggregation_column="unit_spend", agg_func=agg_func, percentage=percentage).df
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        pdt.assert_frame_equal(result, expected, rtol=1e-9)
+
 
 class TestPeriodsBetween:
     """Tests for _periods_between, which derives the cohort period_since column."""

@@ -1,5 +1,6 @@
 """Tests for the HMLSegmentation class."""
 
+import ibis
 import pandas as pd
 import pytest
 
@@ -61,6 +62,19 @@ class TestHMLSegmentation:
 
         expected_df = base_df.assign(segment_name=["Heavy", "Light", "Zero", "Medium", "Light"])
         pd.testing.assert_frame_equal(result_df.sort_values(cols.customer_id, ignore_index=True), expected_df)
+
+    def test_decimal_refunds_that_cancel_are_zero_spend(self):
+        """Decimals are summed before they become floats: as floats, 0.10 + 0.20 - 0.30 is not 0."""
+        transactions = ibis.memtable(
+            {cols.customer_id: [1, 1, 1, 2], cols.unit_spend: [0.10, 0.20, -0.30, 25.00]},
+        ).cast({cols.unit_spend: "decimal(18, 2)"})
+
+        result = HMLSegmentation(transactions).df.sort_values(cols.customer_id).reset_index(drop=True)
+
+        expected = pd.DataFrame(
+            {cols.customer_id: [1, 2], cols.unit_spend: [0.0, 25.0], "segment_name": ["Zero", "Light"]},
+        )
+        pd.testing.assert_frame_equal(result, expected)
 
 
 class TestHMLSegmentationGroupCol:

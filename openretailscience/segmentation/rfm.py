@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import ibis
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_data_has_columns,
     ensure_date,
@@ -235,6 +236,7 @@ class RFMSegmentation:
             monetary=df[cols.unit_spend].sum(),
         )
 
+        customer_metrics = decimals_to_float(customer_metrics, keys=[cols.customer_id])
         filtered_metrics = self._apply_filters(customer_metrics)
 
         rfm_scores = filtered_metrics.mutate(

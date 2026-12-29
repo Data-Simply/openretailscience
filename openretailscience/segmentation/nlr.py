@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import ibis
 
+from openretailscience.core.decimals import decimals_to_float
 from openretailscience.core.validation import (
     ensure_agg_func,
     ensure_columns,
@@ -141,6 +142,8 @@ class NLRSegmentation:
                 p2_col: p2_agg.fill_null(0),
             },
         )
+
+        customer = decimals_to_float(customer, keys=group_cols)
 
         # Exclude customers with no positive value in either period
         customer = customer.filter((customer[p1_col] > 0) | (customer[p2_col] > 0))

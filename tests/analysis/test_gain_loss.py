@@ -452,6 +452,47 @@ class TestResults:
         pd.testing.assert_series_equal(ungrouped, pd.Series(expected)[VALUE_COLS])
         pd.testing.assert_series_equal(grouped, ungrouped)
 
+    @pytest.mark.parametrize("group_col", [None, "loyalty"])
+    def test_decimal_values_match_float(self, float_transactions, decimal_transactions, group_col):
+        """Decimal spend gives the same float64 summary and customer values as float spend."""
+        result, expected = (
+            GainLoss(
+                transactions.mutate(loyalty=(transactions[cols.customer_id] % 2 == 0).ifelse("Loyal", "Occasional")),
+                period_col="quarter",
+                p1_value="2025Q1",
+                p2_value="2025Q2",
+                compare_col="category_name",
+                focus_value="Dairy",
+                comparison_value="Bakery",
+                group_col=group_col,
+            )
+            for transactions in (decimal_transactions, float_transactions)
+        )
+
+        # atol: sums that cancel to 0 are exact for decimals but leave noise for floats
+        pd.testing.assert_frame_equal(result.df, expected.df, rtol=1e-9, atol=1e-9)
+        customers, expected_customers = (
+            gain_loss.customer_table.order_by(cols.customer_id).execute() for gain_loss in (result, expected)
+        )
+        pd.testing.assert_frame_equal(customers, expected_customers, rtol=1e-9, atol=1e-9)
+
+    def test_plots_decimal_values(self, decimal_transactions):
+        """The chart draws the decimal totals."""
+        gain_loss = GainLoss(
+            decimal_transactions,
+            period_col="quarter",
+            p1_value="2025Q1",
+            p2_value="2025Q2",
+            compare_col="category_name",
+            focus_value="Dairy",
+            comparison_value="Bakery",
+        )
+
+        ax = gain_loss.plot()
+
+        drawn = sorted(bar.get_width() for container in ax.containers for bar in container)
+        assert drawn == pytest.approx(sorted(gain_loss.df[COMPONENTS].iloc[0]))
+
 
 class TestValidation:
     """Invalid input raises with a message naming the problem."""
