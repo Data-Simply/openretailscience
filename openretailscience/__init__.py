@@ -18,6 +18,8 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING
 
+from openretailscience.core.exports import missing_name_error
+
 if TYPE_CHECKING:
     from types import ModuleType
 
@@ -39,8 +41,7 @@ def __getattr__(name: str) -> ModuleType | str:
     if name == "__version__":
         return importlib.import_module("importlib.metadata").version(__name__)
     if name not in __all__:
-        msg = f"module {__name__!r} has no attribute {name!r}"
-        raise AttributeError(msg)
+        raise missing_name_error(__name__, name)
     return importlib.import_module(f"{__name__}.{name}")
 
 

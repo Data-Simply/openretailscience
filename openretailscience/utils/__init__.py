@@ -14,6 +14,9 @@ Call help() on a function, such as `help(openretailscience.utils.label_by_condit
 and an example.
 """
 
+from typing import TYPE_CHECKING, NoReturn
+
+from openretailscience.core.exports import missing_name_error
 from openretailscience.utils.date import BEFORE_EVENT as BEFORE_EVENT
 from openretailscience.utils.date import filter_and_label_by_event_periods as filter_and_label_by_event_periods
 from openretailscience.utils.date import filter_and_label_by_event_to_date as filter_and_label_by_event_to_date
@@ -31,6 +34,11 @@ _EXPORTS = (
     "find_overlapping_periods",
     "label_by_condition",
 )
+
+if not TYPE_CHECKING:  # type checkers accept any import from a module with a `__getattr__`, misspelt or not
+
+    def __getattr__(name: str) -> NoReturn:
+        raise missing_name_error(__name__, name)
 
 
 def __dir__() -> list[str]:

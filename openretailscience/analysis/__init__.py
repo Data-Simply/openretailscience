@@ -24,6 +24,8 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING
 
+from openretailscience.core.exports import missing_name_error
+
 if TYPE_CHECKING:
     from types import FunctionType
 
@@ -70,8 +72,7 @@ _EXPORTS = {
 
 def __getattr__(name: str) -> type | FunctionType:
     if name not in _EXPORTS:
-        msg = f"module {__name__!r} has no attribute {name!r}"
-        raise AttributeError(msg)
+        raise missing_name_error(__name__, name)
     try:
         module = importlib.import_module(f"{__name__}.{_EXPORTS[name]}")
     except AttributeError as err:

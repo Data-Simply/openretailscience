@@ -7,12 +7,13 @@ import tomllib
 from contextlib import contextmanager
 from numbers import Integral
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import ibis
 import pandas as pd
 
 from openretailscience.constants import COLORS
+from openretailscience.core.exports import missing_name_error
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -941,3 +942,9 @@ class PlotStyleHelper:
         self.show_tab: bool = get_option("plot.style.show_tab")
         self.auto_rotate_x_ticks: bool = get_option("plot.style.auto_rotate_x_ticks")
         self.auto_wrap_x_ticks: bool = get_option("plot.style.auto_wrap_x_ticks")
+
+
+if not TYPE_CHECKING:  # type checkers accept any import from a module with a `__getattr__`, misspelt or not
+
+    def __getattr__(name: str) -> NoReturn:
+        raise missing_name_error(__name__, name)
