@@ -35,37 +35,8 @@ jobs:
         run: uv sync --locked
       - name: Run Pre-commit
         run: uv run pre-commit run --all-files
-      - name: Pre-import Codecov uploader signing key
-        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-        # Workaround for codecov/codecov-action#1876: the uploader intermittently
-        # fails to fetch its own verification key, producing "Can't check signature:
-        # No public key" and failing the job under fail_ci_if_error. Pre-seed Codecov's
-        # public key (codecovsecops, fingerprint 2703 4E7F DB85 0E0B BC2C 62FF 806B B28A
-        # ED77 9869) so the wrapper's check succeeds even when its own fetch flakes. The
-        # observed wrapper verifies against the default keyring (`gpg --verify`), so that
-        # import is the one that fixes this failure; trustedkeys.gpg is also seeded for
-        # the documented gpgv path. The fetched key's fingerprint is checked against the
-        # expected value BEFORE import, so a DNS hijack or tampered keybase response is
-        # never installed into a trusted keyring. Best-effort: never fails the build, so a
-        # fetch outage or fingerprint mismatch just falls back to the uploader's own check.
-        run: |
-          set +e
-          expected="27034E7FDB850E0BBC2C62FF806BB28AED779869"
-          curl -fsSL https://keybase.io/codecovsecops/pgp_keys.asc -o codecov.asc
-          if gpg --show-keys --with-colons codecov.asc 2>/dev/null | grep -q ":${expected}:"; then
-            gpg --batch --import codecov.asc
-            gpg --batch --no-default-keyring --keyring trustedkeys.gpg --import codecov.asc
-          else
-            echo "WARNING: Codecov signing key not verified (fetch failed or fingerprint mismatch) – skipping pre-import"
-          fi
-          rm -f codecov.asc
-          exit 0
-      - name: Upload coverage to Codecov
-        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
+        env:
+          SKIP: pytest # test-matrix runs it
 
   docs:
     name: Docs Build
@@ -122,7 +93,36 @@ jobs:
           uv sync --locked
 
       - name: Run tests
+        # The merge queue has already tested the commit pushed to main. The job still runs there to save the uv cache,
+        # because PRs can only restore caches saved on main.
+        if: github.event_name != 'push'
         run: |
-          uv run pytest tests/ --ignore=tests/integration --tb=short -v
+          uv run pytest tests/ --ignore=tests/integration --tb=short -v -n 4 $COVERAGE_ARGS
         env:
           PYTHONDONTWRITEBYTECODE: 1
+          # Coverage nearly doubles the test time before Python 3.14, which can measure branches with sys.monitoring.
+          COVERAGE_ARGS: ${{ matrix.python-version == '3.14' && '--cov-report=xml' || '--no-cov' }}
+      - name: Pre-import Codecov uploader signing key
+        if: matrix.python-version == '3.14' && github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+        # Workaround for codecov/codecov-action#1876: the uploader sometimes fails to fetch its own signing key, which
+        # fails the job under fail_ci_if_error. The fingerprint is checked before import so that a tampered response
+        # never reaches a trusted keyring. The uploader verifies against the default keyring; trustedkeys.gpg covers
+        # the documented gpgv path. Best-effort: on any failure the uploader falls back to fetching the key itself.
+        run: |
+          set +e
+          expected="27034E7FDB850E0BBC2C62FF806BB28AED779869"
+          curl -fsSL https://keybase.io/codecovsecops/pgp_keys.asc -o codecov.asc
+          if gpg --show-keys --with-colons codecov.asc 2>/dev/null | grep -q ":${expected}:"; then
+            gpg --batch --import codecov.asc
+            gpg --batch --no-default-keyring --keyring trustedkeys.gpg --import codecov.asc
+          else
+            echo "WARNING: Codecov signing key not verified (fetch failed or fingerprint mismatch) – skipping pre-import"
+          fi
+          rm -f codecov.asc
+          exit 0
+      - name: Upload coverage to Codecov
+        if: matrix.python-version == '3.14' && github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: true

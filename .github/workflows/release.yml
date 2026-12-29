@@ -114,7 +114,7 @@ jobs:
           uv sync --locked
       - name: Run tests (excluding integration)
         run: |
-          uv run pytest tests/ --ignore=tests/integration --tb=short -v
+          uv run pytest tests/ --ignore=tests/integration --tb=short -v -n 4 --no-cov
 
   # Runs the third-party build backend, so it gets no write token; the release job redoes the bump itself rather
   # than take anything but dist/ from here.
