@@ -555,7 +555,7 @@ def filter_and_label_by_event_periods(
     transactions, events, keys = _prepare_event_inputs(transactions, events, on, event_date_col, period_col)
     if event_id_col is None:
         repeat_advice = "Remove duplicate rows, or pass event_id_col if a key has several real events."
-        _ensure_one_event_per_key(events, keys, event_date_col, repeat_advice)
+        _ensure_one_event_per_key(events, keys, event_date_col, repeat_advice=repeat_advice)
         extra_cols = {}
     else:
         ensure_columns(events, [event_id_col], "event_id_col")
@@ -568,7 +568,7 @@ def filter_and_label_by_event_periods(
         if event_id_col == period_col:
             msg = f"event_id_col and period_col are both '{period_col}'. Pass a different period_col."
             raise ValueError(msg)
-        _ensure_one_event_per_key(events, [event_id_col, *keys], event_date_col, "Remove duplicate rows.")
+        _ensure_one_event_per_key(events, [event_id_col, *keys], event_date_col, repeat_advice="Remove duplicate rows.")
         extra_cols = {event_id_col: events[event_id_col]}
 
     # Truncated whatever its type: ibis types an Oracle DATE, which holds a time of day, as a date.
@@ -682,7 +682,7 @@ def filter_and_label_by_event_to_date(
             f"days, where windows {label1!r} and {label2!r} overlap"
         )
     repeat_advice = "Remove duplicate rows, or call this once per event, with end_date before the key's next event."
-    _ensure_one_event_per_key(events, keys, event_date_col, repeat_advice, (outside, dates))
+    _ensure_one_event_per_key(events, keys, event_date_col, repeat_advice=repeat_advice, date_rule=(outside, dates))
 
     end = ibis.literal(end_date, type="date")
     length = end.delta(event_day, unit="day") + 1

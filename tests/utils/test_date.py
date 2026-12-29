@@ -850,6 +850,15 @@ class TestFilterAndLabelByEventPeriods:
             (
                 {
                     "events": pd.DataFrame(
+                        {cols.store_id: [101, 101], "event_date": pd.to_datetime(["2025-03-10", None])}
+                    ),
+                },
+                ValueError,
+                r"'rows': 2, 'null_event_dates': 1}\. Remove duplicate rows, or pass event_id_col",
+            ),
+            (
+                {
+                    "events": pd.DataFrame(
                         {cols.store_id: [101, None, None], "event_date": pd.to_datetime(["2025-03-10"] * 3)}
                     ),
                 },
@@ -965,6 +974,7 @@ class TestFilterAndLabelByEventPeriods:
             "event_date_col_missing",
             "period_col_exists",
             "two_events_for_a_store",
+            "repeated_key_with_a_null_date",
             "two_null_keys",
             "duplicate_row_within_an_event",
             "null_event_id",

@@ -214,8 +214,7 @@ from openretailscience.utils.label import label_by_condition
   with a transaction in every window, such as customers who bought both pre and post. When a key has several events
   (a control store compared with several openings), pass `event_id_col="opening_id"`: `events` then has one row per
   event and key, including control stores with the date of the event they are compared with. The column is added to
-  the result, and `require_every_window` applies per event and key, so check that no event has lost its treated store
-  and kept only controls. A sale appears once per event whose windows it
+  the result, and `require_every_window` applies per event and key. A sale appears once per event whose windows it
   falls in, so group by `event_id_col` as well as `period_col` and never sum across events. Overlapping events
   aren't detected: first drop rows whose store, treated or control, has another real event inside that row's windows,
   even one that isn't in `events`.
