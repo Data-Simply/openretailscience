@@ -109,7 +109,7 @@ jobs:
         run: uv build --wheel
 
       - name: Install Databricks CLI
-        uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
+        uses: databricks/setup-cli@29d6ef6fff8633171b332ddf59dcf0989cb3c42f # v1.33.0
 
       - name: Set up GCP Authentication
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
