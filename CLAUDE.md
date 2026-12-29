@@ -45,9 +45,9 @@ Always run Python through `uv run` so the project's environment is used.
   headline) or `minor-change` labels.
 - `main` uses a merge queue. When asked to merge:
   1. Wait for the checks, then fix the Claude review's findings (`claude-review` passes even with findings).
-  2. Ask the user about anything that needs their decision.
+  2. Ask the user about any finding you disagree with or that needs their decision.
   3. Queue the PR with the command below, not `gh pr merge`, which relies on auto-merge (off in this repo).
-  4. Watch until merged; a failed check or conflict drops the PR from the queue.
+  4. Watch until `gh pr view <number> --json state` shows `MERGED`; a failed check or conflict drops it from the queue.
 
   ```bash
   gh api graphql -f id="$(gh pr view <number> --json id -q .id)" \
