@@ -5,6 +5,9 @@ names from the options system unless an argument overrides them. Results come
 from a `.df` (pandas) and/or `.table` (Ibis) property; some classes also render
 with `.plot()` / `.draw_tree()`. Result frames carry their keys (`customer_id`, `group_col`, ...) as
 columns on a RangeIndex; merge on them (`on="customer_id"`).
+Classes that work per customer (customer segments, churn, cohorts, customer baskets, ...) leave out guest rows: null
+customer IDs always, and the `data.unknown_customer_value` ID when set. Set the option before you construct them.
+Segments joined back with `how="left"` then give guest sales a null segment; an inner join drops those sales.
 Call `help(Cls)` for the authoritative
 Google-style Args/Returns/Raises — the summaries below list only the key
 arguments.

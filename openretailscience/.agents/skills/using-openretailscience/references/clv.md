@@ -45,7 +45,7 @@ which breaks GammaGamma's independence assumption.
   accepted). A month is a fixed 365.25/12-day unit, so continuous age stays well defined. Fixes the
   model's time unit; pass `clv.pymc_time_unit` downstream (day/week/month map to `"D"`/`"W"`/`"M"`).
 - `observation_period_end` — ISO-8601 string or `datetime.date`; defaults to the latest
-  transaction date in the data. Must be on or after every customer's last purchase.
+  transaction date in the data, guest sales left out. Must be on or after every customer's last purchase.
 - `customer_attributes` — a pandas/Ibis table, one row per `customer_id`, of extra columns to
   left-join onto the summary (covariates such as signup channel, region, or a pre-computed
   `stores_shopped` count). Build it however you like (e.g. `SegTransactionStats` grouped on
