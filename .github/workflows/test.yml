@@ -5,11 +5,13 @@ on:
     types: [opened, synchronize]
   push:
     branches: [main]
+  merge_group:
 
 permissions: {}
 
 concurrency:
-  group: "test-${{ github.ref }}"
+  # Only PR runs share a group: on main, a later merge would cancel the run that shows which commit broke it.
+  group: "test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
   cancel-in-progress: true
 
 jobs:
@@ -93,7 +95,6 @@ jobs:
   test-matrix:
     name: Test Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false

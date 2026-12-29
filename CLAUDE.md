@@ -43,6 +43,9 @@ Always run Python through `uv run` so the project's environment is used.
   package code changes) catch most CI failures locally.
 - PR titles must be conventional commits, and every PR needs exactly one of the `major-change` (a release-notes
   headline) or `minor-change` labels.
+- `main` merges through a queue. When asked to merge, wait for the checks and the Claude review, fix its findings (the
+  `claude-review` check passes whatever it finds), and ask the user about any that need their decision. Then queue the
+  PR with `gh pr merge <number>` and watch it until it has merged: a failed check or a conflict drops it from the queue.
 
 ## Code Style
 
