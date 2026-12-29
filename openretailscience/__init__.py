@@ -21,11 +21,23 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from types import ModuleType
 
+    from openretailscience import analysis as analysis
+    from openretailscience import experimental as experimental
+    from openretailscience import options as options
+    from openretailscience import plots as plots
+    from openretailscience import segmentation as segmentation
+    from openretailscience import skills as skills
+    from openretailscience import utils as utils
+
+    __version__: str
+
 # Lazy (PEP 562) so `import openretailscience` stays cheap.
 __all__ = ["analysis", "experimental", "options", "plots", "segmentation", "skills", "utils"]
 
 
-def __getattr__(name: str) -> ModuleType:
+def __getattr__(name: str) -> ModuleType | str:
+    if name == "__version__":
+        return importlib.import_module("importlib.metadata").version(__name__)
     if name not in __all__:
         msg = f"module {__name__!r} has no attribute {name!r}"
         raise AttributeError(msg)
