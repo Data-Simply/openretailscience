@@ -1,4 +1,6 @@
-default_install_hook_types: [pre-commit, commit-msg]
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# Without this, hooks that set no stages also run on push.
+default_stages: [pre-commit]
 repos:
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: 33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8  # frozen: v4.5.0
@@ -71,4 +73,5 @@ repos:
         entry: uv run pytest --cov=openretailscience --cov-report=xml --cov-branch tests --ignore=tests/integration -n 4
         types: [python]
         pass_filenames: false
+        stages: [pre-push]
         files: ^openretailscience/

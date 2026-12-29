@@ -39,8 +39,8 @@ Always run Python through `uv run` so the project's environment is used.
 
 - Do not stage files or commit unless asked. Unrequested commits get pushed and run up CI costs, and some review
   commands only inspect uncommitted changes.
-- When asked to commit, first run `uv run pre-commit install`; the hooks (ruff, conventional commits, and pytest when
-  package code changes) catch most CI failures locally.
+- When asked to commit, first run `uv run pre-commit install`; the hooks (ruff and conventional commits on commit,
+  pytest on push when package code changes) catch most CI failures locally.
 - PR titles must be conventional commits, and every PR needs exactly one of the `major-change` (a release-notes
   headline) or `minor-change` labels.
 - `main` uses a merge queue. When asked to merge:

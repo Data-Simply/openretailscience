@@ -15,11 +15,9 @@ dependencies = [
     "numpy>=1.26.3,<3",
     "pandas>=2.2.3,<3",
     "pyarrow>=18.0.0,<26",
-    "scikit-learn>=1.4.2,<2",
     "scipy>=1.14.1,<2",
     "sqlglot>=25.18,<31",
     "textalloc>=1.2.1",
-    "tqdm>=4.66.1,<5",
 ]
 description = "Retail analytics in Python: RFM, HML and threshold segmentation, gain/loss, cross-shop, cohort retention, revenue trees and market basket analysis, on pandas or in your database via Ibis"
 keywords = [
@@ -72,7 +70,7 @@ docs = [
     "tabulate>=0.9,<1",
     "zensical>=0.1.7,<0.2",
 ]
-examples = [ "jupyterlab>=4.2.5,<5", "tqdm>=4.66.1,<5" ]
+examples = [ "jupyterlab>=4.2.5,<5" ]
 integration = [
     "databricks-sdk>=0.60,<1",
     "ibis-framework[bigquery,databricks,mssql,oracle,pyspark,snowflake]>=10.0.0,<13",
