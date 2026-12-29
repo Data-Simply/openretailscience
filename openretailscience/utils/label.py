@@ -5,7 +5,7 @@ from typing import Literal
 import ibis
 from ibis import _
 
-from openretailscience.core.validation import ensure_value_choice, identified_customer_flag
+from openretailscience.core.validation import ensure_ibis_table, ensure_value_choice, identified_customer_flag
 from openretailscience.options import get_option
 
 
@@ -42,8 +42,8 @@ def label_by_condition(
 
     Raises:
         ValueError: If ``labeling_strategy`` is not "binary" or "extended" (case-insensitive).
-        TypeError: If the table is grouped by customer and the ``data.unknown_customer_value`` option can't be
-            compared with customer_id.
+        TypeError: If ``table`` is not an ibis Table, or it is grouped by customer and the
+            ``data.unknown_customer_value`` option can't be compared with customer_id.
 
     Examples:
         >>> from openretailscience.utils import label_by_condition
@@ -56,6 +56,7 @@ def label_by_condition(
         0        contains                     81
         1    not_contains                     30
     """
+    table = ensure_ibis_table(table, "table", accept_pandas=False)
     labeling_strategy = ensure_value_choice(labeling_strategy, ["binary", "extended"], "labeling_strategy")
     if label_col is None:
         label_col = get_option("column.customer_id")

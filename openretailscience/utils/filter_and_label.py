@@ -2,6 +2,8 @@
 
 import ibis
 
+from openretailscience.core.validation import ensure_ibis_table
+
 
 def filter_and_label_by_condition(
     table: ibis.Table,
@@ -22,6 +24,9 @@ def filter_and_label_by_condition(
     Returns:
         ibis.Table: Filtered table with the label column added.
 
+    Raises:
+        TypeError: If ``table`` is not an ibis Table.
+
     Examples:
         >>> from openretailscience.utils import filter_and_label_by_condition
         >>> table = ibis.memtable(transactions)
@@ -35,6 +40,7 @@ def filter_and_label_by_condition(
         0       Cold   568.1
         1        Hot  1561.2
     """
+    table = ensure_ibis_table(table, "table", accept_pandas=False)
     branches = [(condition, ibis.literal(label)) for label, condition in conditions.items()]
     combined_condition = ibis.or_(*[condition for condition, _ in branches])
 

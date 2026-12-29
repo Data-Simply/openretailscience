@@ -3,6 +3,7 @@
 import datetime as dt
 import re
 
+import duckdb
 import ibis
 import numpy as np
 import pandas as pd
@@ -287,7 +288,7 @@ class TestEnsurePeriod:
 
 
 class TestEnsureIbisTable:
-    """Tests for the ensure_ibis_table helper after the move to core."""
+    """Tests for the ensure_ibis_table helper."""
 
     @pytest.mark.parametrize(
         "df",
@@ -322,6 +323,29 @@ class TestEnsureIbisTable:
         """Test that a caller-supplied param_name appears in the TypeError message."""
         with pytest.raises(TypeError, match="data must be either a pandas DataFrame or an Ibis Table"):
             ensure_ibis_table("not a dataframe", param_name="data")
+
+    @pytest.mark.parametrize(
+        ("module", "backend"),
+        [
+            ("_duckdb", "duckdb"),
+            ("pyspark.sql.dataframe", "pyspark"),
+            ("snowflake.snowpark.dataframe", "snowflake"),
+            ("google.cloud.bigquery.table", "bigquery"),
+            ("pyodbc", "<backend>"),
+            ("oracledb.connection", "<backend>"),
+        ],
+    )
+    def test_native_backend_object_names_the_ibis_connection(self, module, backend):
+        """A database library's own object gets the Ibis connect call, naming the backend when its module does."""
+        native = type("NativeTable", (), {"__module__": module})()
+        with pytest.raises(TypeError, match=rf"Got NativeTable\..*ibis\.{backend}\.connect\("):
+            ensure_ibis_table(native)
+
+    def test_duckdb_relation_names_the_ibis_connection(self):
+        """DuckDB's own con.sql() result, easily mistaken for the Ibis one, points at ibis.duckdb.connect."""
+        relation = duckdb.connect().sql("SELECT 101 AS customer_id")
+        with pytest.raises(TypeError, match=r"Got DuckDBPyRelation\..*ibis\.duckdb\.connect\("):
+            ensure_ibis_table(relation)
 
     def test_rejects_period_dtype_naming_the_column(self):
         """A pandas period column, which ibis can't convert, is named along with the conversion to apply."""
