@@ -8,6 +8,7 @@ import pydoc
 import re
 import subprocess
 import sys
+from importlib import metadata
 from types import FunctionType, ModuleType
 from typing import NoReturn
 
@@ -84,6 +85,14 @@ class TestSubpackageExports:
             getattr(package, name)
 
 
+class TestVersion:
+    """`openretailscience.__version__` reports the installed distribution's version."""
+
+    def test_version_matches_installed_metadata(self) -> None:
+        """A hard-coded copy would drift, since the release workflow bumps only pyproject.toml."""
+        assert openretailscience.__version__ == metadata.version("openretailscience")
+
+
 class TestLazyLoading:
     """A package's heavy submodules load on first use of one of its names, not on package import."""
 
@@ -91,6 +100,7 @@ class TestLazyLoading:
         ("package_name", "name", "lazy_module"),
         [
             ("openretailscience", "analysis", "openretailscience.analysis"),
+            ("openretailscience", "__version__", "importlib.metadata"),
             ("openretailscience.analysis", "CustomerDecisionHierarchy", "scipy"),
             ("openretailscience.plots", "bar", "matplotlib"),
         ],
