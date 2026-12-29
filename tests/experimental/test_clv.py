@@ -566,7 +566,7 @@ class TestCLVStatsCustomerAttributes:
         assert clv.covariate_cols == []
         assert "region" not in clv.df.columns
         # The warning is attributed to the caller's CLVStats(...) frame, not the internal encode helper.
-        assert record[0].filename.endswith("test_clv.py")
+        assert record.pop(UserWarning).filename.endswith("test_clv.py")
 
     @pytest.mark.parametrize(
         ("kwargs", "expected"),

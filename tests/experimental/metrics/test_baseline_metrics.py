@@ -1191,7 +1191,7 @@ class TestBaselineMetricsShape:
         df = baseline_weeks([500.0], promo_weeks=set(), brand="Coca-Cola").iloc[:0]
         result = BaselineMetrics(df, group_col=BRAND).df
         expected = pd.DataFrame(
-            {BRAND: pd.Series([], dtype="object")} | {c: pd.Series([], dtype="float64") for c in ["sales", *PROMO_COLS]}
+            {BRAND: pd.Series([], dtype="str")} | {c: pd.Series([], dtype="float64") for c in ["sales", *PROMO_COLS]}
         )
         assert_frame_equal(result, expected)
 

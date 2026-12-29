@@ -62,6 +62,16 @@ def test_plot_takes_y_labels_from_y_col_or_index(sample_heatmap_dataframe, y_col
     assert [float(t.get_text()) for t in result_ax.texts] == sample_heatmap_dataframe.to_numpy().ravel().tolist()
 
 
+def test_plot_draws_missing_row_and_column_labels():
+    """A pivot with sales that have no store or category still plots, with those labels drawn as "nan"."""
+    spend = pd.DataFrame([[120.5, 80.0], [45.25, 60.75]], index=["Grocery", np.nan], columns=["Store_North", np.nan])
+
+    result_ax = heatmap.plot(df=spend, cbar_label="Spend")
+
+    assert [t.get_text() for t in result_ax.get_yticklabels()] == ["Grocery", "nan"]
+    assert [t.get_text() for t in result_ax.get_xticklabels()] == ["Store_North", "nan"]
+
+
 def test_plot_with_source_text(sample_heatmap_dataframe):
     """The heatmap renders source_text as a figure-level text element."""
     source_text = "Source: Test Data"
