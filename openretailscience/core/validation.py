@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import numbers
+from importlib.metadata import entry_points
 from typing import TYPE_CHECKING
 
 import ibis
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 VALID_SORT_ORDERS = ("asc", "ascending", "desc", "descending")
 _EXTRA_AGG_SPEC_LEN = 2  # each extra_aggs value is a (source_col, agg_func) pair
 _COMMON_AGG_FUNCS = ("sum", "mean", "min", "max", "count", "nunique")
+_CONNECTING_DOCS_URL = "https://openretailscience.datasimply.co/getting_started/connecting_to_data/"
 
 #: Period aliases (case-insensitive, short and long forms) mapped to their canonical word.
 PERIOD_ALIASES: dict[str, str] = {
@@ -47,21 +49,29 @@ PERIOD_ALIASES: dict[str, str] = {
 }
 
 
-def ensure_ibis_table(df: pd.DataFrame | ibis.Table, param_name: str = "df") -> ibis.Table:
+def ensure_ibis_table(
+    df: pd.DataFrame | ibis.Table,
+    param_name: str = "df",
+    *,
+    accept_pandas: bool = True,
+) -> ibis.Table:
     """Convert pandas DataFrame to ibis Table, or validate input is an ibis Table.
 
     Args:
         df (pd.DataFrame | ibis.Table): Input data to convert or validate.
         param_name (str): The caller's parameter name to surface in error messages.
             Defaults to ``"df"``.
+        accept_pandas (bool): Convert a pandas DataFrame. False rejects it, for callers that also take
+            expressions built from the table, which pandas can't provide. Defaults to True.
 
     Returns:
         ibis.Table: An ibis Table representation of the input data.
 
     Raises:
-        TypeError: If df is neither a pandas DataFrame nor an ibis Table, or has a pandas period column.
+        TypeError: If df is neither a pandas DataFrame nor an ibis Table, has a pandas period column, or is a pandas
+            DataFrame when ``accept_pandas`` is False.
     """
-    if isinstance(df, pd.DataFrame):
+    if accept_pandas and isinstance(df, pd.DataFrame):
         period_cols = [col for col, dtype in df.dtypes.items() if isinstance(dtype, pd.PeriodDtype)]
         if len(period_cols) > 0:
             msg = (
@@ -72,7 +82,19 @@ def ensure_ibis_table(df: pd.DataFrame | ibis.Table, param_name: str = "df") -> 
         return ibis.memtable(df)
     if isinstance(df, ibis.Table):
         return df
-    msg = f"{param_name} must be either a pandas DataFrame or an Ibis Table."
+    expected = "either a pandas DataFrame or an Ibis Table" if accept_pandas else "an Ibis Table"
+    msg = f"{param_name} must be {expected}. Got {type(df).__name__}."
+    if isinstance(df, pd.DataFrame):
+        msg += f" Convert it with {param_name} = ibis.memtable(df) and build the conditions from {param_name}."
+        raise TypeError(msg)
+    # Most backends' own objects live in a module named after them: _duckdb, pyspark.sql.dataframe. Drivers such as
+    # pyodbc don't.
+    module_parts = type(df).__module__.lstrip("_").split(".")
+    backend = next((name for name in entry_points(group="ibis.backends").names if name in module_parts), "<backend>")
+    msg += (
+        f" To query a database, connect through Ibis with con = ibis.{backend}.connect(...) "
+        f"and pass con.table('<your table>'). See {_CONNECTING_DOCS_URL}"
+    )
     raise TypeError(msg)
 
 

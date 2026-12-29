@@ -7,6 +7,8 @@ import pytest
 from openretailscience.options import ColumnHelper
 from openretailscience.utils.label import label_by_condition
 
+cols = ColumnHelper()
+
 
 class TestLabelByCondition:
     """Test class for label_by_condition function."""
@@ -103,6 +105,12 @@ class TestLabelByCondition:
         expected_df = expected_df.sort_values("group_id").reset_index(drop=True)
 
         assert result_df.equals(expected_df)
+
+    def test_pandas_table_raises(self):
+        """A pandas DataFrame is rejected with the conversion to apply, not a missing-attribute error."""
+        df = pd.DataFrame({cols.customer_id: [101, 102], "category": ["Hot Drinks", "Bakery"]})
+        with pytest.raises(TypeError, match=r"table must be an Ibis Table\. Got DataFrame\..*ibis\.memtable\("):
+            label_by_condition(df, condition=df["category"] == "Hot Drinks")
 
     def test_unknown_labeling_strategy_raises(self):
         """A misspelt strategy raises instead of silently running the extended strategy."""
