@@ -12,6 +12,7 @@ import subprocess
 import sys
 from importlib import metadata
 from typing import TYPE_CHECKING, NoReturn
+from unittest.mock import Mock
 
 import pytest
 
@@ -19,7 +20,6 @@ import openretailscience
 from openretailscience import analysis, options, plots, segmentation, utils
 
 if TYPE_CHECKING:
-    from pathlib import Path
     from types import FunctionType, ModuleType
 
 HELP_PAGE_PACKAGES = [openretailscience, analysis, segmentation, utils, plots]
@@ -117,15 +117,20 @@ class TestSubpackageExports:
         monkeypatch.delitem(sys.modules, openretailscience.__name__)
         assert not hasattr(openretailscience, name)
 
-    @pytest.mark.parametrize("package_name", ["openretailscience", "openretailscience.analysis"])
-    def test_unknown_name_with_invalid_options_file(self, tmp_path: Path, package_name: str) -> None:
-        """Searching the other packages loads options, whose config errors must not escape from hasattr()."""
-        (tmp_path / "openretailscience.toml").write_text('[column]\nloyalty_tier = "tier"\n')
-        code = f"import {package_name} as package; assert not hasattr(package, 'GainLos')"
-        result = subprocess.run(  # noqa: S603
-            [sys.executable, "-c", code], capture_output=True, text=True, check=False, cwd=tmp_path
-        )
-        assert result.returncode == 0, result.stderr
+    def test_unknown_name_when_other_packages_fail_to_import(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An invalid openretailscience.toml stops options importing, which must not escape from hasattr()."""
+        monkeypatch.setattr(importlib, "import_module", _raise_attribute_error)
+        with pytest.raises(AttributeError, match="has no attribute 'GainLos'") as excinfo:
+            analysis.GainLos  # noqa: B018
+        assert str(excinfo.value.__cause__).startswith("importing openretailscience.analysis hit")
+
+    def test_unloaded_submodule_lookup_imports_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Python looks a submodule up before loading it, so searching the other packages here would load them all."""
+        import_module = Mock()
+        monkeypatch.setattr(importlib, "import_module", import_module)
+        monkeypatch.delattr(openretailscience, "constants")
+        assert not hasattr(openretailscience, "constants")
+        import_module.assert_not_called()
 
 
 class TestWrongPackageLookup:
