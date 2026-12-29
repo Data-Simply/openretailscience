@@ -40,7 +40,7 @@ This will allow the maintainers to spend more time focused on development and bu
 
 ```bash
 uv sync
-uv run pre-commit install  # the hooks mirror CI: ruff, conventional commits, pytest
+uv run pre-commit install  # the hooks mirror CI: ruff and conventional commits on commit, pytest on push
 uv run pytest
 ```
 

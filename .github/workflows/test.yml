@@ -35,8 +35,6 @@ jobs:
         run: uv sync --locked
       - name: Run Pre-commit
         run: uv run pre-commit run --all-files
-        env:
-          SKIP: pytest # test-matrix runs it
 
   docs:
     name: Docs Build
