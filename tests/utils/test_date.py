@@ -8,6 +8,8 @@ import ibis
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from openretailscience.options import ColumnHelper, option_context
 from openretailscience.utils.date import (
@@ -18,6 +20,7 @@ from openretailscience.utils.date import (
     filter_and_label_by_periods,
     find_overlapping_periods,
 )
+from strategies import FIRST_MONDAY, FIRST_STORE, long_histories
 
 cols = ColumnHelper()
 WEEK = dt.timedelta(weeks=1)
@@ -669,6 +672,95 @@ class TestFilterAndLabelByEventPeriods:
             pd.DataFrame({cols.transaction_id: [1, 3], "period_name": ["post", "pre"]}),
         )
 
+    @pytest.mark.parametrize("require_every_window", [False, True])
+    def test_event_id_col_labels_a_shared_control_once_per_event(self, require_every_window):
+        """Control store 107 is compared with both openings, and its sale on 10 Mar falls in a window of each.
+
+        It sold in both of Northgate's windows but only Riverside's pre, so requiring every window drops it from
+        Riverside alone.
+        """
+        transactions = pd.DataFrame(
+            {
+                cols.transaction_id: [1, 2, 3, 4, 5, 6, 7],
+                cols.store_id: [101, 101, 102, 102, 102, 107, 107],
+                cols.transaction_date: pd.to_datetime(
+                    [
+                        "2025-02-20",
+                        "2025-03-05",
+                        "2025-02-20",  # in Northgate's pre, but store 102 is only in Riverside
+                        "2025-03-10",
+                        "2025-03-20",
+                        "2025-02-25",
+                        "2025-03-10",
+                    ]
+                ),
+            },
+        )
+        openings = pd.DataFrame(
+            {
+                "opening_id": ["Northgate", "Northgate", "Riverside", "Riverside"],
+                cols.store_id: [101, 107, 102, 107],
+                "event_date": pd.to_datetime(["2025-03-03", "2025-03-03", "2025-03-17", "2025-03-17"]),
+            },
+        )
+
+        result = filter_and_label_by_event_periods(
+            transactions,
+            events=openings,
+            on=cols.store_id,
+            windows={"pre": (-2 * WEEK, -DAY), "post": (0 * WEEK, 2 * WEEK - DAY)},
+            require_every_window=require_every_window,
+            event_id_col="opening_id",
+        )
+
+        expected = [
+            (1, "pre", "Northgate"),
+            (2, "post", "Northgate"),
+            (4, "pre", "Riverside"),
+            (5, "post", "Riverside"),
+            (6, "pre", "Northgate"),
+            (7, "post", "Northgate"),
+        ]
+        if not require_every_window:
+            expected.append((7, "pre", "Riverside"))
+        pd.testing.assert_frame_equal(
+            result.drop(cols.store_id, cols.transaction_date).order_by(cols.transaction_id, "opening_id").to_pandas(),
+            pd.DataFrame(expected, columns=[cols.transaction_id, "period_name", "opening_id"]),
+        )
+
+    @given(transactions=long_histories(), require_every_window=st.booleans())
+    def test_event_id_col_matches_one_call_per_event(self, transactions, require_every_window):
+        """Several overlapping events in one call give the rows of one call per event, with the event ID added."""
+        openings = pd.DataFrame(
+            {
+                "opening_id": [1, 1, 2, 2, 3, 3],
+                cols.store_id: FIRST_STORE + pd.Series([0, 3, 1, 3, 2, 3]),
+                "event_date": FIRST_MONDAY + pd.to_timedelta([21, 21, 28, 28, 42, 42], unit="D"),
+            },
+        )
+        arguments = {
+            "on": cols.store_id,
+            "windows": {"pre": (-2 * WEEK, -DAY), "post": (0 * WEEK, 2 * WEEK - DAY)},
+            "require_every_window": require_every_window,
+        }
+
+        result = filter_and_label_by_event_periods(
+            transactions, events=openings, event_id_col="opening_id", **arguments
+        ).to_pandas()
+
+        expected = pd.concat(
+            [
+                filter_and_label_by_event_periods(transactions, events=event.drop(columns="opening_id"), **arguments)
+                .to_pandas()
+                .assign(opening_id=opening_id)
+                for opening_id, event in openings.groupby("opening_id")
+            ],
+        )
+        columns = list(expected.columns)
+        pd.testing.assert_frame_equal(
+            result.sort_values(columns, ignore_index=True), expected.sort_values(columns, ignore_index=True)
+        )
+
     @pytest.mark.parametrize(
         ("kwargs", "error", "match"),
         [
@@ -751,8 +843,73 @@ class TestFilterAndLabelByEventPeriods:
                 ValueError,
                 (
                     rf"^events must have one row per {cols.store_id}, with no null keys or event dates\. "
-                    rf"Rows to fix \(at most \d+ shown\): {{'{cols.store_id}': 101, 'rows': 2, 'null_event_dates': 0}}$"
+                    rf"Rows to fix \(at most \d+ shown\): {{'{cols.store_id}': 101, 'rows': 2, 'null_event_dates': 0}}"
+                    r"\. Remove duplicate rows, or pass event_id_col if a key has several real events\.$"
                 ),
+            ),
+            (
+                {
+                    "events": pd.DataFrame(
+                        {cols.store_id: [101, None, None], "event_date": pd.to_datetime(["2025-03-10"] * 3)}
+                    ),
+                },
+                ValueError,
+                rf"Rows to fix \(at most \d+ shown\): {{'{cols.store_id}': nan, 'rows': 2, 'null_event_dates': 0}}$",
+            ),
+            (
+                {
+                    "event_id_col": "opening_id",
+                    "events": pd.DataFrame(
+                        {
+                            "opening_id": ["Northgate", "Northgate", "Riverside"],
+                            cols.store_id: [101, 101, 101],
+                            "event_date": pd.to_datetime(["2025-03-10", "2025-03-10", "2025-06-02"]),
+                        }
+                    ),
+                },
+                ValueError,
+                (
+                    rf"^events must have one row per opening_id, {cols.store_id}, with no null keys or event dates\. "
+                    rf"Rows to fix \(at most \d+ shown\): {{'opening_id': 'Northgate', '{cols.store_id}': 101, "
+                    r"'rows': 2, 'null_event_dates': 0}\. Remove duplicate rows\.$"
+                ),
+            ),
+            (
+                {
+                    "event_id_col": "opening_id",
+                    "events": pd.DataFrame(
+                        {
+                            "opening_id": ["Northgate", None],
+                            cols.store_id: [101, 102],
+                            "event_date": pd.to_datetime(["2025-03-10", "2025-06-02"]),
+                        }
+                    ),
+                },
+                ValueError,
+                (
+                    rf"Rows to fix \(at most \d+ shown\): {{'opening_id': None, '{cols.store_id}': 102, 'rows': 1, "
+                    r"'null_event_dates': 0}$"
+                ),
+            ),
+            (
+                {"event_id_col": "opening_id"},
+                ValueError,
+                r"^event_id_col references columns not present in the data: \['opening_id'\]\.$",
+            ),
+            (
+                {"event_id_col": ["event_date"]},
+                TypeError,
+                r"^event_id_col must contain only strings\. Got element types: \['list'\]\.$",
+            ),
+            (
+                {"event_id_col": cols.store_id},
+                ValueError,
+                rf"^event_id_col '{cols.store_id}' is already a column in transactions\.",
+            ),
+            (
+                {"event_id_col": "event_date", "period_col": "event_date"},
+                ValueError,
+                r"^event_id_col and period_col are both 'event_date'\. Pass a different period_col\.$",
             ),
             (
                 {
@@ -808,6 +965,13 @@ class TestFilterAndLabelByEventPeriods:
             "event_date_col_missing",
             "period_col_exists",
             "two_events_for_a_store",
+            "two_null_keys",
+            "duplicate_row_within_an_event",
+            "null_event_id",
+            "event_id_col_missing",
+            "event_id_col_is_a_list",
+            "event_id_col_in_transactions",
+            "event_id_col_is_period_col",
             "null_event_date",
             "null_key",
             "string_event_dates",
@@ -1094,6 +1258,18 @@ class TestFilterAndLabelByEventToDate:
                     r"where windows 'pre' and 'post_py1' overlap\. Rows to fix"
                 ),
             ),
+            (
+                {
+                    "events": pd.DataFrame(
+                        {cols.customer_id: [1042, 1042], "event_date": pd.to_datetime(["2025-01-20", "2025-05-10"])},
+                    ),
+                },
+                ValueError,
+                (
+                    rf"{{'{cols.customer_id}': 1042, 'rows': 2, 'null_event_dates': 0, 'dates_outside': 0}}\. Remove "
+                    r"duplicate rows, or call this once per event, with end_date before the key's next event\.$"
+                ),
+            ),
         ],
         ids=[
             "windows_not_a_mapping",
@@ -1111,6 +1287,7 @@ class TestFilterAndLabelByEventToDate:
             "event_after_end_date",
             "event_after_end_date_without_window_limit",
             "event_too_early_for_windows",
+            "two_events_for_a_customer",
         ],
     )
     def test_invalid_arguments_raise(self, transactions, signups, kwargs, error, match):

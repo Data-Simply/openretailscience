@@ -370,10 +370,12 @@ def _ensure_one_event_per_key(
     events: ibis.Table,
     keys: list[str],
     event_date_col: str,
+    repeat_advice: str,
     date_rule: tuple[ibis.expr.types.BooleanColumn, str] | None = None,
 ) -> None:
     """Raise if a key has several events, a null value or a null event date; a duplicate would fan out the join.
 
+    ``repeat_advice`` ends the message when a key repeats.
     ``date_rule`` is ``(outside, rule)``: events where ``outside`` is true raise too, in the same query, and
     ``rule`` says which event dates are allowed.
     """
@@ -395,6 +397,9 @@ def _ensure_one_event_per_key(
             rule += f", and {date_rule[1]}"
         rows = "; ".join(str(row) for row in bad.to_dict("records"))
         msg = f"{rule}. Rows to fix (at most {_MAX_BAD_EVENT_ROWS} shown): {rows}"
+        # Null keys group together, so they can look like a repeated key.
+        if ((bad["rows"] > 1) & bad[keys].notna().all(axis=1)).any():
+            msg += f". {repeat_advice}"
         raise ValueError(msg)
 
 
@@ -434,7 +439,8 @@ def _label_by_key_bounds(
 
     ``bounds`` maps each label to start and stop dates built from ``events``; stop is the day after the
     window's last day. They are computed on the events table so the join leaves only comparisons for the
-    transactions. ``extra_cols`` are further per-key columns, built from ``events``, to keep in the output.
+    transactions. ``extra_cols`` are further columns, built from ``events``, to keep in the output. If a key
+    has several rows in ``events``, one must identify the row, or ``require_every_window`` pools their windows.
     """
     date_col = get_option("column.transaction_date")
     date_type = transactions[date_col].type()
@@ -453,8 +459,9 @@ def _label_by_key_bounds(
     }
     labelled = filter_and_label_by_condition(joined, conditions, label_col=period_col)
     if require_every_window:
-        complete_keys = labelled.group_by(keys).having(labelled[period_col].nunique() == len(bounds)).aggregate()
-        labelled = labelled.semi_join(complete_keys, keys)
+        event_keys = [*keys, *extra_cols]
+        complete = labelled.group_by(event_keys).having(labelled[period_col].nunique() == len(bounds)).aggregate()
+        labelled = labelled.semi_join(complete, event_keys)
     if not isinstance(next(iter(bounds)), str):
         # An integer literal takes the narrowest type that fits, so week numbers would come back as int8.
         labelled = labelled.mutate(**{period_col: labelled[period_col].cast("int64")})
@@ -469,6 +476,7 @@ def filter_and_label_by_event_periods(
     event_date_col: str = "event_date",
     period_col: str = "period_name",
     require_every_window: bool = False,
+    event_id_col: str | None = None,
 ) -> ibis.Table:
     """Filter transactions to windows around each key's own event date and label each row with its window.
 
@@ -486,12 +494,20 @@ def filter_and_label_by_event_periods(
     ``{n: (n * wk, (n + 1) * wk - day) for n in range(-12, 12)}`` labels each row with its week number,
     where week 0 starts on the event day.
 
+    Pass ``event_id_col`` when a key has several events, such as a control store compared with several openings.
+    Control stores need rows in ``events`` too, with the date of the event they are compared with. A transaction
+    is returned once for each event whose windows it falls in, so group by ``event_id_col`` as well as
+    ``period_col``, and don't add up spend across events. Overlapping events aren't detected: first drop rows
+    whose store, treated or control, has another real event inside that row's windows, even one that isn't in
+    ``events``.
+
     ``events`` is checked with one query when this function is called. The returned table is lazy.
 
     Args:
         transactions (pd.DataFrame | ibis.Table): Transactions with the transaction date column and the
             ``on`` columns.
-        events (pd.DataFrame | ibis.Table): One row per ``on`` key, with its event date.
+        events (pd.DataFrame | ibis.Table): One row per ``on`` key, or per event and key with ``event_id_col``,
+            with its event date.
         on (str | list[str]): Column, or columns, in both tables that say what each event belongs to,
             such as ``"store_id"`` or ``["store_id", "brand_id"]``.
         windows (Mapping[str, tuple[timedelta, timedelta]] | Mapping[int, tuple[timedelta, timedelta]]):
@@ -501,19 +517,25 @@ def filter_and_label_by_event_periods(
             Defaults to ``"event_date"``.
         period_col (str): Name of the label column to add. Defaults to ``"period_name"``.
         require_every_window (bool): Whether to keep only keys with a transaction in every window, such as
-            customers who bought both before and after their event. Defaults to False.
+            customers who bought both before and after their event. With ``event_id_col``, a key is kept or
+            dropped separately for each event. Defaults to False.
+        event_id_col (str | None): Column in ``events`` that identifies each event, such as ``"opening_id"``.
+            Added to the result. Defaults to None, one event per key.
 
     Returns:
-        ibis.Table: The transactions inside a window, with the ``period_col`` label column.
+        ibis.Table: The transactions inside a window, with the ``period_col`` label column, and
+            ``event_id_col`` if given.
 
     Raises:
         TypeError: If ``transactions`` or ``events`` is neither a pandas DataFrame nor an ibis Table, if
-            ``on`` is not a string or list of strings, if ``windows`` is not a mapping, if a window is not a
-            ``(start, end)`` tuple of timedeltas, or if either date column is not a date or datetime type.
+            ``on`` is not a string or list of strings, if ``event_id_col`` is not a string, if ``windows`` is
+            not a mapping, if a window is not a ``(start, end)`` tuple of timedeltas, or if either date column
+            is not a date or datetime type.
         ValueError: If ``windows`` is empty, mixes string and integer labels, has an offset that is not a
             whole day, a window that starts after it ends or two windows that overlap; if ``on`` is empty;
-            if a column is missing; if ``period_col`` is already a column in ``transactions``; if either date
-            column is timezone-aware; or if ``events`` has more than one row for a key, a null key or a null
+            if a column is missing; if ``period_col`` or ``event_id_col`` is already a column in
+            ``transactions``, or they are equal; if either date column is timezone-aware; or if ``events`` has
+            more than one row for a key (for an event and key, with ``event_id_col``), a null key, event ID or
             event date.
 
     Examples:
@@ -530,7 +552,23 @@ def filter_and_label_by_event_periods(
     """
     window_days = _window_days(windows)
     transactions, events, keys = _prepare_event_inputs(transactions, events, on, event_date_col, period_col)
-    _ensure_one_event_per_key(events, keys, event_date_col)
+    if event_id_col is None:
+        repeat_advice = "Remove duplicate rows, or pass event_id_col if a key has several real events."
+        _ensure_one_event_per_key(events, keys, event_date_col, repeat_advice)
+        extra_cols = {}
+    else:
+        ensure_columns(events, [event_id_col], "event_id_col")
+        if event_id_col in transactions.columns:
+            msg = (
+                f"event_id_col '{event_id_col}' is already a column in transactions. "
+                "Pass a column that is only in events, renaming it there if needed."
+            )
+            raise ValueError(msg)
+        if event_id_col == period_col:
+            msg = f"event_id_col and period_col are both '{period_col}'. Pass a different period_col."
+            raise ValueError(msg)
+        _ensure_one_event_per_key(events, [event_id_col, *keys], event_date_col, "Remove duplicate rows.")
+        extra_cols = {event_id_col: events[event_id_col]}
 
     # Truncated whatever its type: ibis types an Oracle DATE, which holds a time of day, as a date.
     event_day = events[event_date_col].truncate("D").cast("date")
@@ -539,7 +577,7 @@ def filter_and_label_by_event_periods(
         label: (event_day + ibis.interval(days=start), event_day + ibis.interval(days=end + 1))
         for label, (start, end) in window_days.items()
     }
-    return _label_by_key_bounds(transactions, events, keys, bounds, period_col, {}, require_every_window)
+    return _label_by_key_bounds(transactions, events, keys, bounds, period_col, extra_cols, require_every_window)
 
 
 def filter_and_label_by_event_to_date(
@@ -642,7 +680,8 @@ def filter_and_label_by_event_to_date(
             f"event dates from {earliest} to {end_date}. An earlier event gives a test period over {max_days} "
             f"days, where windows {label1!r} and {label2!r} overlap"
         )
-    _ensure_one_event_per_key(events, keys, event_date_col, (outside, dates))
+    repeat_advice = "Remove duplicate rows, or call this once per event, with end_date before the key's next event."
+    _ensure_one_event_per_key(events, keys, event_date_col, repeat_advice, (outside, dates))
 
     end = ibis.literal(end_date, type="date")
     length = end.delta(event_day, unit="day") + 1

@@ -202,16 +202,22 @@ from openretailscience.utils.label import label_by_condition
   datetime end is an exact instant, so `datetime(2023, 3, 31)` drops sales later on Mar 31. A tz-aware bound is read
   as wall-clock time (its offset is ignored).
 - `filter_and_label_by_event_periods(transactions, events, on, windows, event_date_col="event_date",
-  period_col="period_name", require_every_window=False)` — tag each row with a window around its own key's event
-  date (each store's competitor opening, each customer's sign-up), returning an Ibis table. `events` has one row per
-  `on` key (a column or a list of columns); a duplicate, null key or null date raises, checked by one query on
-  `events` at call time. `windows` maps labels (all str or all int) to inclusive whole-day `(start, end)`
-  `timedelta` offsets; overlaps raise. Windows that follow on end a day early:
+  period_col="period_name", require_every_window=False, event_id_col=None)` — tag each row with a window around its
+  own key's event date (each store's competitor opening, each customer's sign-up), returning an Ibis table.
+  `events` has one row per `on` key (a column or a list of columns); a duplicate, null key or null date raises,
+  checked by one query on `events` at call time. `windows` maps labels (all str or all int) to inclusive whole-day
+  `(start, end)` `timedelta` offsets; overlaps raise. Windows that follow on end a day early:
   `wk, day = timedelta(weeks=1), timedelta(days=1)`, `{"pre": (-12 * wk, -day), "post": (0 * wk, 12 * wk - day)}`.
   Prior year: subtract `52 * wk` from both offsets. Weekly curve: `{n: (n * wk, (n + 1) * wk - day) for n in
   range(-12, 12)}` gives an int week label. Rows whose key has no event, or a null key, are dropped; a window the
   data only partly covers returns what it has, so check coverage first. `require_every_window=True` keeps only keys
-  with a transaction in every window, such as customers who bought both pre and post.
+  with a transaction in every window, such as customers who bought both pre and post. When a key has several events
+  (a control store compared with several openings), pass `event_id_col="opening_id"`: `events` then has one row per
+  event and key, including control stores with the date of the event they are compared with. The column is added to
+  the result, and `require_every_window` applies per event and key. A sale appears once per event whose windows it
+  falls in, so group by `event_id_col` as well as `period_col` and never sum across events. Overlapping events
+  aren't detected: first drop rows whose store, treated or control, has another real event inside that row's windows,
+  even one that isn't in `events`.
 - `filter_and_label_by_event_to_date(transactions, events, on, end_date, windows, event_date_col="event_date",
   period_col="period_name", include_duration=False, duration_col="period_days", require_every_window=False)` — each
   key's test period runs from its own event date to one `end_date` (inclusive), so its length differs per key.
