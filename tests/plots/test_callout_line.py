@@ -20,10 +20,8 @@ from openretailscience.options import PlotStyleHelper
 from openretailscience.plots import callout_line
 from openretailscience.plots.callout_line import (
     _ANCHOR_GAP_PT,
-    _ANCHOR_GAP_REACH_PT,
     _HORIZONTAL_LEADER_MAX_PT,
     _LEADER_MIN_PT,
-    _LEADER_NEAR_PT,
     _LEADER_STEP_PT,
     _LEFT,
     _LINE_CLEARANCE_PT,
@@ -32,7 +30,6 @@ from openretailscience.plots.callout_line import (
     _callout_gid,
     _horizontal_candidates,
     _line_envelope,
-    _vertical_candidates,
 )
 from openretailscience.plots.styles.font_utils import get_font_properties
 
@@ -440,8 +437,8 @@ class TestPlot:
         assert layout_problems(ax, len(events), expect_markers=False) == []
 
     @pytest.mark.parametrize("show_markers", [True, False])
-    def test_leader_stops_short_of_its_point(self, weekly_revenue, events, show_markers):
-        """A leader starts a small gap away from its point on the line, with or without a dot there."""
+    def test_every_leader_starts_the_same_distance_from_its_point(self, weekly_revenue, events, show_markers):
+        """The gap does not grow where the line is steep beside the point, with or without a dot there."""
         ax = callout_line.plot(
             weekly_revenue,
             value_col=VALUE_COL,
@@ -456,8 +453,7 @@ class TestPlot:
         points_px = ax.transData.transform(np.column_stack([date2num(events[X_COL]), values]))
         starts_px = np.array([display_points(artist(ax, _callout_gid(i, "leader")))[0] for i in range(len(events))])
         gaps_pt = np.hypot(*(starts_px - points_px).T) * POINTS_PER_INCH / ax.figure.dpi
-        assert (gaps_pt >= _ANCHOR_GAP_PT - TOUCH_TOLERANCE_PX).all()
-        assert (gaps_pt <= _ANCHOR_GAP_PT + _ANCHOR_GAP_REACH_PT + TOUCH_TOLERANCE_PX).all()
+        np.testing.assert_allclose(gaps_pt, _ANCHOR_GAP_PT, atol=0.01)
 
     def test_blank_lines_around_a_title_or_text_are_not_drawn(self, weekly_revenue, events):
         """A trailing newline, or a title that is only whitespace, adds no blank line to the callout."""
@@ -930,23 +926,6 @@ class TestPlot:
 
         np.testing.assert_array_equal(right_to_left.low, left_to_right.low)
         np.testing.assert_array_equal(right_to_left.high, left_to_right.high)
-
-    def test_upward_leader_starts_clear_of_the_line_beside_its_point(self):
-        """On a rising line the leader's gap is measured from the line next to the point, not the point itself."""
-        axes_box = Bbox.from_extents(100.0, 50.0, 900.0, 550.0)
-        point = np.array([500.0, 300.0])
-        line_px = np.array([[100.0, 100.0], [400.0, 200.0], point, [600.0, 400.0], [900.0, 420.0]])
-        envelope = _line_envelope(line_px, axes_box)
-
-        found = _vertical_candidates(point, (60.0, 20.0), envelope, axes_box, px=1.0)
-
-        upward_starts = np.concatenate(
-            [leader[:, 1] for _, leader, _, _, _ in found if (leader[:, 3] > point[1]).all()]
-        )
-        _, line_beside_point = envelope.span(point[0] - _LEADER_NEAR_PT, point[0] + _LEADER_NEAR_PT)
-        assert line_beside_point > point[1]
-        assert len(upward_starts) > 0
-        np.testing.assert_allclose(upward_starts, line_beside_point + _ANCHOR_GAP_PT)
 
     def test_level_leaders_are_offered_on_both_sides_of_a_symmetric_spike(self):
         """A one-week promotional spike can take a level leader to its right as readily as to its left."""
