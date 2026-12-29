@@ -19,7 +19,7 @@ def get_color_list(name: str, starting_color_code: int = 50, ending_color_code: 
         list[str]: A filtered list of colors from the Tailwind color palette.
     """
     if name not in COLORS:
-        msg = f"Color pallete {name} not found. Available color palettes are: {', '.join(COLORS.keys())}."
+        msg = f"Color palette {name} not found. Available color palettes are: {', '.join(COLORS.keys())}."
         raise ValueError(msg)
     return [COLORS[name][key] for key in sorted(COLORS[name].keys()) if starting_color_code <= key <= ending_color_code]
 

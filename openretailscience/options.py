@@ -492,7 +492,7 @@ def _normalize_unknown_customer_value(val: OptionTypes) -> OptionTypes:
     raise TypeError(msg)
 
 
-def find_project_root() -> str | None:
+def find_project_root() -> Path | None:
     """Walk up from the current working directory to find the project root.
 
     Returns the first directory containing a ``.git`` directory or an
