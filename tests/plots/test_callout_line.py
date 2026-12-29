@@ -61,9 +61,11 @@ LEADER_CROWD_PT = 9.0
 POINTS_PER_INCH = 72.0
 NUM_FUZZ_SCENARIOS = 36
 # Scenarios that have a layout the search only reaches after many dead ends.
-HARD_TO_SEARCH_SEEDS = [155]
+HARD_TO_SEARCH_SEEDS = [533]
 # Scenarios whose headroom adds a digit to the y tick labels, which shifts the axes sideways.
 WIDER_TICK_LABEL_SEEDS = [9, 41, 53]
+# A crowded scenario that only just fits without headroom, so slightly taller text squashes its line.
+FITS_WITHOUT_HEADROOM_SEED = 16
 # Half the data line's stroke plus bbox rounding, by which a measured clearance can fall short of the laid-out one.
 CLEARANCE_SLACK_PX = 2.5
 # More callouts at one x value than there are directions for a leader to leave it.
@@ -703,6 +705,24 @@ class TestPlot:
         )
 
         assert layout_problems(ax, len(callouts)) == []
+
+    def test_callouts_that_fit_around_the_line_do_not_squash_it(self):
+        """A crowded chart whose callouts fit above and below the line keeps the y-axis close to the data."""
+        df, callouts, figsize = fuzz_scenario(FITS_WITHOUT_HEADROOM_SEED)
+
+        ax = callout_line.plot(
+            df,
+            value_col=VALUE_COL,
+            x_col=X_COL,
+            callouts=callouts,
+            callout_title_col=TITLE_COL,
+            callout_text_col=TEXT_COL,
+            title="Weekly revenue and what moved it",
+            source_text="Source: till data",
+            figsize=figsize,
+        )
+
+        assert ax.get_ylim()[1] < 1.1 * df[VALUE_COL].max()
 
     @pytest.mark.parametrize("seed", WIDER_TICK_LABEL_SEEDS)
     def test_title_stays_above_the_y_axis_when_headroom_widens_the_tick_labels(self, seed):

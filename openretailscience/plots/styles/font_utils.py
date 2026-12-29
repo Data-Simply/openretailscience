@@ -7,7 +7,9 @@ import matplotlib.font_manager as fm
 ASSETS_PATH = pkg_resources.files("openretailscience") / "assets"
 FONTS_PATH = ASSETS_PATH / "fonts"
 
-# Built-in font registry - maps names to bundled font files
+# Built-in font registry - maps names to bundled font files.
+# Their line height is cut from Poppins' own 1.4em (plus a 0.1em gap) to 1.04em (plus 0.12em). Matplotlib 3.11 sizes
+# text by it, and at the original height headings and callouts take about 28% more room than on earlier versions.
 _BUILTIN_FONTS = {
     "poppins_bold": FONTS_PATH / "Poppins-Bold.ttf",
     "poppins_semi_bold": FONTS_PATH / "Poppins-SemiBold.ttf",
