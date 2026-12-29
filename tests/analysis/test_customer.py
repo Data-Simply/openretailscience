@@ -227,6 +227,13 @@ class TestSharedConstructorContract:
             result = obj.df
         assert result.columns[0] == "customer_id"
 
+    @pytest.mark.parametrize("make", [MAKE_PURCHASES, MAKE_DAYS, MAKE_CHURN])
+    def test_guests_are_left_out(self, guest_sales, make):
+        """Guest sales aren't one very frequent customer."""
+        with_guests, identified = guest_sales
+
+        assert_frame_equal(make(with_guests).df, make(identified).df)
+
 
 class TestPurchasesPerCustomer:
     """Behavioral tests for PurchasesPerCustomer."""
@@ -455,6 +462,12 @@ class TestTransactionChurn:
         assert tc.n_unique_customers == 0
         assert len(tc.df) == 0
         assert list(tc.df.columns) == ["transaction_number", "retained", "churned", "churned_pct"]
+
+    def test_guests_are_not_counted_in_n_unique_customers(self, guest_sales):
+        """n_unique_customers covers the same customers as the churn table."""
+        with_guests, identified = guest_sales
+
+        assert MAKE_CHURN(with_guests).n_unique_customers == identified["customer_id"].nunique()
 
 
 class TestInputValidation:

@@ -451,6 +451,26 @@ def unknown_customer_flag(
         raise TypeError(msg) from err
 
 
+def identified_customer_flag(data: ibis.Table) -> ibis.expr.types.BooleanColumn:
+    """Flag the rows with an identified customer.
+
+    A null customer_id is never a customer, even with the ``data.unknown_customer_value`` option off.
+
+    Args:
+        data (ibis.Table): The transaction data, with a customer_id column.
+
+    Returns:
+        ibis.expr.types.BooleanColumn: True on identified-customer rows.
+
+    Raises:
+        TypeError: If the ``data.unknown_customer_value`` option can't be compared with the customer_id column.
+    """
+    unknown_customer_value = get_option("data.unknown_customer_value")
+    if unknown_customer_value is None:
+        return data[get_option("column.customer_id")].notnull()  # noqa: PD004 (ibis API, not pandas)
+    return ~unknown_customer_flag(data, unknown_customer_value)
+
+
 def ensure_valid_extra_aggs(
     data: ibis.Table,
     extra_aggs: dict[str, tuple[str, str]] | None,

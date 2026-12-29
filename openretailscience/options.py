@@ -209,8 +209,8 @@ class Options:
             "data.unknown_customer_value": (
                 "The customer ID that marks rows with no identified customer (guest checkouts, shoppers without a "
                 "loyalty card), e.g. -1. Set ibis.null() or pd.NA when null IDs mark them; in openretailscience.toml "
-                f'write "{TOML_NULL}". None (default) switches it off. Analyses that support it count '
-                "customers from identified rows only and report unknown-customer sales in _unknown and _total columns."
+                f'write "{TOML_NULL}". None (default) switches it off. SegTransactionStats and RevenueTree '
+                "report these sales in _unknown and _total columns; analyses that work per customer leave them out."
             ),
             # Color options
             "plot.color.multi_color_palette": (

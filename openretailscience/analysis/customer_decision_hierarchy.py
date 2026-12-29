@@ -11,11 +11,18 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
+from ibis.expr.types import NullScalar
 from scipy.cluster.hierarchy import dendrogram, linkage
 from scipy.sparse import csr_matrix
 from scipy.spatial.distance import squareform
 
-from openretailscience.core.validation import ensure_data_has_columns, ensure_dataframe, ensure_value_choice
+from openretailscience.core.validation import (
+    ensure_data_has_columns,
+    ensure_dataframe,
+    ensure_ibis_table,
+    ensure_value_choice,
+    identified_customer_flag,
+)
 from openretailscience.options import ColumnHelper, get_option
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
 
@@ -31,6 +38,8 @@ class CustomerDecisionHierarchy:
     ``exclude_same_transaction_products=True`` only (customer, product) pairs never bought in
     a multi-item transaction count, so products close together are ones the same customers
     switch between (substitutes). A product left with no pairs is absent from the results.
+
+    Rows with a null customer ID, or the ``data.unknown_customer_value`` ID when that option is set, are left out.
 
     Results, available after initialization:
 
@@ -69,7 +78,8 @@ class CustomerDecisionHierarchy:
             random_state (int): Stored but has no effect; results are already deterministic.
 
         Raises:
-            TypeError: If ``df`` is not a pandas DataFrame, or ``method`` is not a string.
+            TypeError: If ``df`` is not a pandas DataFrame, ``method`` is not a string, or the
+                ``data.unknown_customer_value`` option can't be compared with customer_id.
             ValueError: If the required columns are missing from the dataframe.
             ValueError: If ``method`` is not "yules_q".
         """
@@ -96,6 +106,13 @@ class CustomerDecisionHierarchy:
             pd.DataFrame: Deduplicated (customer_id, product) frame with categorical dtypes.
         """
         cols = ColumnHelper()
+        df = df[df[cols.customer_id].notna()]
+        if not isinstance(get_option("data.unknown_customer_value"), NullScalar | None):
+            # Through Ibis, which raises on a guest ID of another type; pandas would match nothing and keep the guests.
+            # Only when there is an ID to compare, as Ibis can't read every ID type pandas can (e.g. uuid.UUID).
+            customers = ensure_ibis_table(df[[cols.customer_id]].drop_duplicates())
+            identified = customers.filter(identified_customer_flag(customers)).execute()
+            df = df[df[cols.customer_id].isin(identified[cols.customer_id])]
         if exclude_same_transaction_products:
             pairs_df = df[[cols.customer_id, cols.transaction_id, product_col]].drop_duplicates()
             multi_item = pairs_df.groupby(cols.transaction_id, observed=True)[product_col].transform("size") > 1
