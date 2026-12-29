@@ -1,11 +1,13 @@
 """Customer segmentation via RFM (Recency, Frequency, Monetary) scoring."""
 
+from __future__ import annotations
+
 import datetime as dt
 import functools
 import numbers
+from typing import TYPE_CHECKING
 
 import ibis
-import pandas as pd
 
 from openretailscience.core.validation import (
     ensure_data_has_columns,
@@ -16,6 +18,9 @@ from openretailscience.core.validation import (
     ensure_tznaive_datetime,
 )
 from openretailscience.options import ColumnHelper
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class RFMSegmentation:

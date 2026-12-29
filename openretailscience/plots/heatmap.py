@@ -6,12 +6,13 @@ is on top; x labels rotate 45 past 10 chars; colors come from the option-driven 
 colormap.
 """
 
-from typing import Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import ListedColormap, Normalize
 from matplotlib.patches import FancyBboxPatch
@@ -21,6 +22,9 @@ from openretailscience.options import PlotStyleHelper
 from openretailscience.plots.styles.colors import get_sequential_cmap
 from openretailscience.plots.styles.font_utils import get_font_properties
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes, SubplotBase
 
 _LABEL_ROTATION_THRESHOLD = 10
 _DISCRETE_BIN_COUNT = 5

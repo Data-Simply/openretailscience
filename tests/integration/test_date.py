@@ -1,8 +1,10 @@
 """Unified integration tests for date utility functions with multiple database backends."""
 
-from datetime import UTC, date, datetime, timedelta
+from __future__ import annotations
 
-import ibis
+from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING
+
 import pandas as pd
 import pytest
 
@@ -13,6 +15,9 @@ from openretailscience.utils.date import (
     filter_and_label_by_event_to_date,
     filter_and_label_by_periods,
 )
+
+if TYPE_CHECKING:
+    import ibis
 
 cols = ColumnHelper()
 WEEK = timedelta(weeks=1)

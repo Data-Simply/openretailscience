@@ -3,11 +3,12 @@
 Each amount is rendered as a bar stacked on the running total, colored by sign.
 """
 
+from __future__ import annotations
+
 import warnings
 from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
-from matplotlib.axes import Axes
 
 import openretailscience.plots.styles.graph_utils as gu
 from openretailscience.core.validation import ensure_value_choice
@@ -17,6 +18,7 @@ from openretailscience.plots.styles.font_utils import get_font_properties
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
 
 if TYPE_CHECKING:
+    from matplotlib.axes import Axes
     from matplotlib.text import Annotation
 
 VALID_DATA_LABEL_FORMATS = ("absolute", "percentage", "both")

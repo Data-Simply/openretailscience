@@ -4,17 +4,21 @@
 must contain numeric, non-negative values.
 """
 
+from __future__ import annotations
+
 import warnings
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import matplotlib.pyplot as plt
 import pandas as pd
 import textalloc as ta
-from matplotlib.axes import Axes, SubplotBase
 
 from openretailscience.options import PlotStyleHelper
 from openretailscience.plots.styles.colors import get_plot_colors
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes, SubplotBase
 
 
 def _handle_size_params(

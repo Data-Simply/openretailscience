@@ -5,13 +5,18 @@ per-column ranks — not the raw values — into a `composite_rank` column (lowe
 better overall).
 """
 
+from __future__ import annotations
+
 import functools
+from typing import TYPE_CHECKING
 
 import ibis
 import ibis.expr.types as ir
-import pandas as pd
 
 from openretailscience.core.validation import VALID_SORT_ORDERS, ensure_columns, ensure_ibis_table, ensure_value_choice
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 VALID_AGG_FUNCS = ("mean", "sum", "min", "max")
 

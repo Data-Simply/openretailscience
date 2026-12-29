@@ -1,16 +1,21 @@
 """Pandas-like options system (get/set/reset + ``option_context``)."""
 
+from __future__ import annotations
+
 import difflib
 import tomllib
-from collections.abc import Generator
 from contextlib import contextmanager
 from numbers import Integral
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import ibis
 import pandas as pd
 
 from openretailscience.constants import COLORS
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 OptionTypes = str | int | float | bool | list | dict | ibis.expr.types.NullScalar | None
 
@@ -412,7 +417,7 @@ class Options:
         return {f"{parent_key}{k}": v}
 
     @classmethod
-    def load_from_project(cls) -> "Options":
+    def load_from_project(cls) -> Options:
         """Try to load options from an openretailscience.toml file in the project root directory.
 
         If the project root directory cannot be found, return a default Options instance.
@@ -433,7 +438,7 @@ class Options:
         return options_instance
 
     @classmethod
-    def load_from_toml(cls, file_path: str) -> "Options":
+    def load_from_toml(cls, file_path: str) -> Options:
         """Load options from a TOML file.
 
         Args:

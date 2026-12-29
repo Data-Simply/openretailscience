@@ -4,9 +4,10 @@ Column ``min_period_shopped`` = cohort start period; integer columns = periods s
 purchase-day ordinal, use `customer.TransactionChurn`; render with `plots.cohort.plot`.
 """
 
-from typing import ClassVar
+from __future__ import annotations
 
-import ibis
+from typing import TYPE_CHECKING, ClassVar
+
 import numpy as np
 import pandas as pd
 
@@ -18,6 +19,9 @@ from openretailscience.core.validation import (
     ensure_tznaive_datetime,
 )
 from openretailscience.options import ColumnHelper
+
+if TYPE_CHECKING:
+    import ibis
 
 
 def _periods_between(start: pd.Series, end: pd.Series, period: str) -> pd.Series:

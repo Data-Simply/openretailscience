@@ -5,12 +5,12 @@ A Series is plotted against its index — ``x_col`` cannot be combined with one.
 for relative performance against a baseline and ``line.plot`` for sequential x-values.
 """
 
+from __future__ import annotations
+
 import warnings
-from collections.abc import Iterable
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 from matplotlib.container import BarContainer
 
 import openretailscience.plots.styles.graph_utils as gu
@@ -19,6 +19,11 @@ from openretailscience.options import PlotStyleHelper
 from openretailscience.plots.styles.colors import get_plot_colors
 from openretailscience.plots.styles.font_utils import get_font_properties
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from matplotlib.axes import Axes, SubplotBase
 
 VALID_ORIENTATIONS = ("horizontal", "h", "vertical", "v")
 VALID_DATA_LABEL_FORMATS = ("absolute", "percentage_by_bar_group", "percentage_by_series")

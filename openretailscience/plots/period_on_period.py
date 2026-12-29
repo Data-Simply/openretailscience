@@ -5,16 +5,21 @@ Each window is shifted by whole years onto the first period's year. Use
 continuous resampled series; use this module to compare multiple windows.
 """
 
-from datetime import datetime
-from typing import Any, Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.axes import Axes
 
 from openretailscience.plots.styles.colors import get_sequential_cmap
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from matplotlib.axes import Axes
 
 LINE_STYLES = [
     "-",  # solid

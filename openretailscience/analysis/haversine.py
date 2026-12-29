@@ -4,7 +4,12 @@ Spherical-Earth approximation: a straight-line distance, not a driving distance.
 must support trigonometric functions.
 """
 
-import ibis
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import ibis
 
 
 def haversine_distance(

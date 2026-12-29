@@ -1,18 +1,22 @@
 """Trend line fitting and plotting helpers for matplotlib axes."""
 
+from __future__ import annotations
+
 import warnings
 from datetime import datetime
-from typing import Any, Literal, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import numpy as np
 import pandas as pd
-from matplotlib.axes import Axes
 from matplotlib.dates import date2num
 from scipy import stats
 
 from openretailscience.core.validation import ensure_value_choice
 from openretailscience.options import PlotStyleHelper
 from openretailscience.plots.styles.font_utils import get_font_properties
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
 
 _MIN_LINE_POINTS = 50
 _MAX_LINE_POINTS = 500

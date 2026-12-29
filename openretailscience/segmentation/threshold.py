@@ -4,12 +4,13 @@ Base class for `HMLSegmentation`; use this class directly for custom thresholds 
 names beyond the fixed HML cuts.
 """
 
+from __future__ import annotations
+
 import functools
 from itertools import pairwise
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import ibis
-import pandas as pd
 
 from openretailscience.core.validation import (
     ensure_agg_func,
@@ -20,6 +21,9 @@ from openretailscience.core.validation import (
     ensure_value_choice,
 )
 from openretailscience.options import ColumnHelper
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class ThresholdSegmentation:

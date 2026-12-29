@@ -1,12 +1,18 @@
 """Integration tests for RevenueTree across database backends."""
 
-import ibis
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import pandas as pd
 import pytest
 
 from openretailscience.analysis.revenue_tree import RevenueTree
 from openretailscience.options import ColumnHelper
 from openretailscience.utils import filter_and_label_by_periods
+
+if TYPE_CHECKING:
+    import ibis
 
 cols = ColumnHelper()
 

@@ -5,18 +5,22 @@ period (period D/W via agg_func) rather than plotted as raw rows; threshold filt
 supported.
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.axes import Axes, SubplotBase
 
 from openretailscience.core.validation import ensure_data_has_columns, ensure_value_choice
 from openretailscience.options import get_option
 from openretailscience.plots.styles.colors import get_named_color
 from openretailscience.plots.styles.styling_helpers import standard_graph_styles
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes, SubplotBase
 
 # Map period aliases (short and long forms) to the canonical pandas frequency code
 PERIOD_ALIASES = {
