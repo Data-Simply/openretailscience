@@ -13,7 +13,7 @@ from ibis.common.annotations import ValidationError
 from ibis.common.exceptions import IbisError, IbisTypeError
 from ibis.expr.types import Expr, NullScalar, Scalar
 
-from openretailscience.options import get_option
+from openretailscience.options import get_option, list_options
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -232,7 +232,15 @@ def ensure_data_has_columns(df: pd.DataFrame | ibis.Table, columns: list[str]) -
         raise TypeError(msg)
     missing = sorted(set(columns) - set(df.columns))
     if len(missing) > 0:
-        msg = f"Input data is missing required columns: {missing}."
+        msg = f"Input data is missing required columns: {missing}. The data has columns: {list(df.columns)}."
+        # Input columns are column.<name>; deeper keys (column.agg.<name>) name outputs.
+        input_options = [key for key in list_options() if key.startswith("column.") and key.count(".") == 1]
+        calls = [f"set_option('{key}', '<your column>')" for key in input_options if get_option(key) in missing]
+        if len(calls) > 0:
+            msg += (
+                " If a column is there under another name, map it with openretailscience.options.set_option: "
+                f"{'; '.join(calls)}. Also update any argument that passes the old name."
+            )
         raise ValueError(msg)
 
 
