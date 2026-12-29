@@ -68,7 +68,7 @@ repos:
       - id: pytest
         name: pytest
         language: system
-        entry: uv run pytest --cov=openretailscience --cov-report=xml --cov-branch tests --ignore=tests/integration
+        entry: uv run pytest --cov=openretailscience --cov-report=xml --cov-branch tests --ignore=tests/integration -n 4
         types: [python]
         pass_filenames: false
         files: ^openretailscience/
