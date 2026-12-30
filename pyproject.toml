@@ -53,6 +53,7 @@ name  = "Murray Vanwyk"
 
 [dependency-groups]
 dev = [
+    { include-group = "pytest" },
     "freezegun>=1.5.1,<2",
     "hypothesis>=6.130,<7",
     "nbstripout>=0.7.1,<0.10",
@@ -63,7 +64,6 @@ dev = [
     "pytest-cov>=4.1.0,<8",
     "pytest-mock>=3.14.0,<4",
     "pytest-xdist>=3.6,<4",
-    "pytest>=9.0.3,<10",
     "ruff==0.17.8",
 ]
 docs = [
@@ -78,6 +78,8 @@ integration = [
     "databricks-sdk>=0.60,<1",
     "ibis-framework[bigquery,databricks,mssql,oracle,pyspark,snowflake]>=10.0.0,<13",
 ]
+# Separate from dev so databricks-integration.yml can export pytest alone.
+pytest = [ "pytest>=9.0.3,<10" ]
 
 [build-system]
 build-backend = "hatchling.build"

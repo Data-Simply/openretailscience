@@ -2398,6 +2398,9 @@ integration = [
     { name = "databricks-sdk" },
     { name = "ibis-framework", extra = ["bigquery", "databricks", "mssql", "oracle", "pyspark", "snowflake"] },
 ]
+pytest = [
+    { name = "pytest" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -2439,6 +2442,7 @@ integration = [
     { name = "databricks-sdk", specifier = ">=0.60,<1" },
     { name = "ibis-framework", extras = ["bigquery", "databricks", "mssql", "oracle", "pyspark", "snowflake"], specifier = ">=10.0.0,<13" },
 ]
+pytest = [{ name = "pytest", specifier = ">=9.0.3,<10" }]
 
 [[package]]
 name = "oracledb"
