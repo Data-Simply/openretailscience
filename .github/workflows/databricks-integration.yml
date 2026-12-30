@@ -108,6 +108,9 @@ jobs:
       - name: Build Wheel
         run: uv build --wheel
 
+      - name: Export Locked Pytest Requirements
+        run: uv export --locked --only-group pytest --output-file pytest-requirements.txt
+
       - name: Install Databricks CLI
         uses: databricks/setup-cli@29d6ef6fff8633171b332ddf59dcf0989cb3c42f # v1.33.0
 
@@ -134,6 +137,7 @@ jobs:
 
       # A notebook, not a python_file task: only a notebook has the pre-created Spark session
       # install_skills looks for, and %pip byte-compiles the skill the way a user's install does.
+      # --no-deps: openretailscience.skills needs only the standard library and Databricks' own pyspark.
       - name: Run Workspace Skill Tests On Serverless Compute
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_CI_HOST }}
@@ -153,10 +157,15 @@ jobs:
           databricks fs cp --overwrite "dist/${wheel}" "dbfs:${staging}/${wheel}"
           databricks fs cp --overwrite tests/integration/test_workspace_skills.py \
             "dbfs:${staging}/test_workspace_skills.py"
+          databricks fs cp --overwrite pytest-requirements.txt "dbfs:${staging}/pytest-requirements.txt"
 
           cat > runner.py <<NOTEBOOK
           # Databricks notebook source
-          # MAGIC %pip install ${staging}/${wheel} pytest
+          # MAGIC %pip install --require-hashes -r ${staging}/pytest-requirements.txt
+
+          # COMMAND ----------
+
+          # MAGIC %pip install --no-deps ${staging}/${wheel}
 
           # COMMAND ----------
 
