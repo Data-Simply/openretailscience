@@ -4,6 +4,14 @@ Integration tests verify that all analysis modules work correctly across differe
 engines (PySpark, BigQuery, Snowflake, Databricks) and relational databases (SQL Server, Oracle). These tests ensure
 the Ibis-based code paths function properly across different execution environments.
 
+## Credentials in CI
+
+The BigQuery, Snowflake and Databricks workflows log in with GitHub's OIDC token instead of stored cloud keys.
+Each runs in its own GitHub environment (`integration-<backend>`), and each cloud trusts only its own environment's
+name, so renaming one breaks that login. The trust is configured in `terraform/github_oidc.tf` in
+`pyretailscience_infra`. Databricks is the exception that still has a stored secret, which its job reads from GCP
+Secret Manager.
+
 ## PySpark Integration Tests
 
 The PySpark integration tests run locally using the same pytest framework as other tests.
@@ -29,15 +37,14 @@ The BigQuery integration tests verify compatibility with Google BigQuery as a ba
 **Prerequisites:**
 
 - Access to a Google Cloud Platform account
-- A service account with BigQuery permissions
-- The service account key JSON file
+- A Google account with the BigQuery Job User, Read Session User and Data Viewer roles
 - The test dataset loaded in BigQuery (dataset: `test_data`, table: `transactions`)
 
 **Running locally:**
 
 ```bash
 # Set up authentication
-export GOOGLE_APPLICATION_CREDENTIALS=/path/to/your/service-account-key.json
+gcloud auth application-default login
 export GCP_PROJECT_ID=your-project-id
 
 # Install dependencies (the backend drivers live in a non-default group)
@@ -94,7 +101,8 @@ Unity Catalog table over a SQL warehouse, authenticating as an OAuth machine-to-
   memtables, so a principal holding only `SELECT` cannot open the connection
 - The test dataset loaded in Unity Catalog (table: `<catalog>.<schema>.transactions`), kept in step with
   `data/transactions.parquet`, which the seeded backends build their copy from
-- A `test_data` volume in the same schema, which CI stages the wheel and test module into
+- A `ci_scratch` volume in the same schema, which Ibis stages memtables in and CI stages the wheel and test
+  module into
 
 **Running locally:**
 

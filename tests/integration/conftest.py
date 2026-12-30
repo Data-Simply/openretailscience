@@ -41,9 +41,9 @@ _PORT_PROBE_TIMEOUT_SECONDS = 1.0
 _CONNECT_MAX_ATTEMPTS = 30
 _CONNECT_RETRY_SECONDS = 2.0
 
-# Ibis creates this volume on connect to stage memtables. Named, because the default embeds the
-# process id, so every run would leave another volume behind in the CI schema.
-_DATABRICKS_MEMTABLE_VOLUME = "ibis_memtables"
+# Ibis stages memtables here. Named, because the default embeds the process id, so every run would
+# leave another volume behind, and this is the only volume the CI service principal can write to.
+_DATABRICKS_MEMTABLE_VOLUME = "ci_scratch"
 
 _BIGQUERY_LOCATION = "europe-west1"
 
@@ -202,6 +202,46 @@ def _databricks_transactions_table() -> Iterator[Table]:
         connection.disconnect()
 
 
+def _snowflake_credentials() -> dict[str, str]:
+    """Choose how to log in to Snowflake.
+
+    Returns:
+        dict[str, str]: Connection arguments for GitHub's OIDC token in CI, or for a key pair locally.
+    """
+    oidc_token = os.environ.get("SNOWFLAKE_CI_OIDC_TOKEN")
+    if oidc_token is not None:
+        # No user: Snowflake finds it from the token's subject.
+        return {"authenticator": "WORKLOAD_IDENTITY", "workload_identity_provider": "OIDC", "token": oidc_token}
+    return {
+        "user": os.environ["SNOWFLAKE_CI_USER"],
+        "private_key_file": os.environ["SNOWFLAKE_CI_PRIVATE_KEY_PATH"],
+    }
+
+
+@pytest.fixture(scope="session")
+def _snowflake_transactions_table() -> Iterator[Table]:
+    """Open one Snowflake connection per session and close it on teardown.
+
+    Once, because the OIDC token used to log in expires after five minutes, while the session it opens does not.
+
+    Yields:
+        Table: The transactions table on the Snowflake backend.
+    """
+    connection = ibis.snowflake.connect(
+        **_snowflake_credentials(),
+        account=os.environ["SNOWFLAKE_CI_ACCOUNT"],
+        database=os.environ["SNOWFLAKE_CI_DATABASE"],
+        schema=os.environ["SNOWFLAKE_CI_SCHEMA"],
+        warehouse=os.environ["SNOWFLAKE_CI_WAREHOUSE"],
+    )
+    try:
+        table = connection.table(_TRANSACTIONS_TABLE_NAME.upper())
+        # Snowflake returns UPPERCASE column names; lowercase them for compatibility with integration tests
+        yield table.rename({col.lower(): col for col in table.columns})
+    finally:
+        connection.disconnect()
+
+
 @pytest.fixture(scope="session")
 def duckdb_transactions_table() -> Table:
     """Provide the transactions on DuckDB, the expected side of each backend comparison.
@@ -244,19 +284,7 @@ def transactions_table(request: pytest.FixtureRequest) -> Table:
         spark_df = connection._session.createDataFrame(df)
         spark_df.createOrReplaceTempView(_TRANSACTIONS_TABLE_NAME)
         return connection.table(_TRANSACTIONS_TABLE_NAME)
-    if request.param == "snowflake":
-        connection = ibis.snowflake.connect(
-            account=os.environ["SNOWFLAKE_CI_ACCOUNT"],
-            user=os.environ["SNOWFLAKE_CI_USER"],
-            private_key_file=os.environ["SNOWFLAKE_CI_PRIVATE_KEY_PATH"],
-            database=os.environ["SNOWFLAKE_CI_DATABASE"],
-            schema=os.environ["SNOWFLAKE_CI_SCHEMA"],
-            warehouse=os.environ["SNOWFLAKE_CI_WAREHOUSE"],
-        )
-        table = connection.table(_TRANSACTIONS_TABLE_NAME.upper())
-        # Snowflake returns UPPERCASE column names; lowercase them for compatibility with integration tests
-        return table.rename({col.lower(): col for col in table.columns})
-    if request.param in ("databricks", "mssql", "oracle"):
+    if request.param in ("databricks", "mssql", "oracle", "snowflake"):
         return request.getfixturevalue(f"_{request.param}_transactions_table")
     error_msg = f"Unknown backend: {request.param}"
     raise ValueError(error_msg)
