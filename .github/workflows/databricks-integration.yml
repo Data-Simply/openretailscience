@@ -4,8 +4,6 @@ on:
   workflow_dispatch:
   workflow_call:
     secrets:
-      GCP_SA_KEY:
-        required: true
       GCP_INFRA_PROJECT_ID:
         required: true
       DATABRICKS_CI_HOST:
@@ -19,8 +17,7 @@ on:
       DATABRICKS_CI_SCHEMA:
         required: true
 
-permissions:
-  contents: read
+permissions: {}
 
 # install_skills writes to one path per identity, so two runs as the same service principal
 # would delete each other's copies mid-test. Queue rather than cancel: a cancelled run
@@ -34,6 +31,11 @@ jobs:
     name: Run Databricks Integration Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The cloud side trusts this exact name: see terraform/github_oidc.tf in pyretailscience_infra.
+    environment: integration-databricks
+    permissions:
+      contents: read
+      id-token: write # exchanged for short-lived cloud credentials
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +49,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
+          # "false", not omitted: the default "auto" caches, and a poisoned cache would run beside credentials.
+          enable-cache: "false"
 
       - name: Install Dependencies
         run: |
@@ -56,14 +59,14 @@ jobs:
       - name: Set up GCP Authentication
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: projects/181369788622/locations/global/workloadIdentityPools/github/providers/openretailscience
 
       - name: Fetch Databricks OAuth Secret
         env:
           GCP_INFRA_PROJECT_ID: ${{ secrets.GCP_INFRA_PROJECT_ID }}
         run: |
           secret=$(gcloud secrets versions access latest \
-            --secret=databricks-oauth-secret \
+            --secret=databricks-ci-oauth-secret \
             --project="$GCP_INFRA_PROJECT_ID")
           echo "::add-mask::$secret"
           # Delimited form: a bare KEY=VALUE lets a secret containing a newline inject
@@ -88,6 +91,11 @@ jobs:
     name: Run install_skills() On Databricks
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The cloud side trusts this exact name: see terraform/github_oidc.tf in pyretailscience_infra.
+    environment: integration-databricks
+    permissions:
+      contents: read
+      id-token: write # exchanged for short-lived cloud credentials
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,14 +122,14 @@ jobs:
       - name: Set up GCP Authentication
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: projects/181369788622/locations/global/workloadIdentityPools/github/providers/openretailscience
 
       - name: Fetch Databricks OAuth Secret
         env:
           GCP_INFRA_PROJECT_ID: ${{ secrets.GCP_INFRA_PROJECT_ID }}
         run: |
           secret=$(gcloud secrets versions access latest \
-            --secret=databricks-oauth-secret \
+            --secret=databricks-ci-oauth-secret \
             --project="$GCP_INFRA_PROJECT_ID")
           echo "::add-mask::$secret"
           # Delimited form: a bare KEY=VALUE lets a secret containing a newline inject
@@ -142,7 +150,7 @@ jobs:
           DATABRICKS_CI_SCHEMA: ${{ secrets.DATABRICKS_CI_SCHEMA }}
         run: |
           set -euo pipefail
-          staging="/Volumes/${DATABRICKS_CI_CATALOG}/${DATABRICKS_CI_SCHEMA}/test_data/ci/${GITHUB_RUN_ID}"
+          staging="/Volumes/${DATABRICKS_CI_CATALOG}/${DATABRICKS_CI_SCHEMA}/ci_scratch/ci/${GITHUB_RUN_ID}"
           notebook_dir="/Users/${DATABRICKS_CLIENT_ID}/ci/${GITHUB_RUN_ID}"
           wheel=$(basename "$(ls dist/*.whl)")
 

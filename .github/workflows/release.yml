@@ -48,15 +48,19 @@ jobs:
   bigquery-integration-tests:
     name: BigQuery Integration Tests
     uses: $/.github/workflows/bigquery-integration.yml
+    permissions:
+      contents: read
+      id-token: write
     secrets:
-      GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
       GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
 
   databricks-integration-tests:
     name: Databricks Integration Tests
     uses: $/.github/workflows/databricks-integration.yml
+    permissions:
+      contents: read
+      id-token: write
     secrets:
-      GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
       GCP_INFRA_PROJECT_ID: ${{ secrets.GCP_INFRA_PROJECT_ID }}
       DATABRICKS_CI_HOST: ${{ secrets.DATABRICKS_CI_HOST }}
       DATABRICKS_CI_CLIENT_ID: ${{ secrets.DATABRICKS_CI_CLIENT_ID }}
@@ -71,11 +75,11 @@ jobs:
   snowflake-integration-tests:
     name: Snowflake Integration Tests
     uses: $/.github/workflows/snowflake-integration.yml
+    permissions:
+      contents: read
+      id-token: write
     secrets:
-      GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
-      GCP_INFRA_PROJECT_ID: ${{ secrets.GCP_INFRA_PROJECT_ID }}
       SNOWFLAKE_CI_ACCOUNT: ${{ secrets.SNOWFLAKE_CI_ACCOUNT }}
-      SNOWFLAKE_CI_USER: ${{ secrets.SNOWFLAKE_CI_USER }}
       SNOWFLAKE_CI_WAREHOUSE: ${{ secrets.SNOWFLAKE_CI_WAREHOUSE }}
       SNOWFLAKE_CI_DATABASE: ${{ secrets.SNOWFLAKE_CI_DATABASE }}
       SNOWFLAKE_CI_SCHEMA: ${{ secrets.SNOWFLAKE_CI_SCHEMA }}
