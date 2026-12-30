@@ -15,3 +15,8 @@ reason         = "pillow 13.0.0 (runtime, via matplotlib): an ImageMath integer 
 effectiveUntil = 2027-01-05T00:00:00Z
 id             = "CVE-2026-137940"
 reason         = "pillow 13.0.0 (runtime, via matplotlib): an ImageMath integer divide or modulo of INT32_MIN by -1 can crash on a crafted TIFF. No fixed release yet. openretailscience never imports PIL, and the docs scripts that do don't use ImageMath. Remove once a fixed pillow is locked."
+
+[[IgnoredVulns]]
+effectiveUntil = 2027-01-05T00:00:00Z
+id             = "GHSA-g75f-g53v-794x"
+reason         = "bleach 6.4.0 (examples group only, via jupyterlab and nbconvert): linkify(parse_email=True) can exhaust CPU on crafted text. No fixed release yet. Neither openretailscience nor nbconvert calls linkify. Remove once a fixed bleach is locked."
