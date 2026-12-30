@@ -257,10 +257,9 @@ def _group_labels(table: ibis.Table, flags: list[str], labels: list[str | int | 
     Returns:
         StringValue: The joined labels of each row's flagged groups.
     """
-    # Separator-prefixed pieces joined with "": Oracle stores '' as NULL, which + propagates, and compiles join()
-    # as a CONCAT that keeps the separator around NULL pieces. CONCAT_WS skips NULLs; Oracle's CONCAT empties them.
+    # Each piece carries its own separator: on Oracle, join() keeps the separator around empty pieces and + turns
+    # any empty piece into NULL. Empty pieces are "", as Snowflake's CONCAT_WS returns NULL if any piece is NULL.
     prefixed = [
-        (table[flag] == 1).ifelse(f"{LABEL_SEPARATOR}{label}", ibis.null("string"))
-        for flag, label in zip(flags, labels, strict=True)
+        (table[flag] == 1).ifelse(f"{LABEL_SEPARATOR}{label}", "") for flag, label in zip(flags, labels, strict=True)
     ]
     return ibis.literal("").join(prefixed).substr(len(LABEL_SEPARATOR))
