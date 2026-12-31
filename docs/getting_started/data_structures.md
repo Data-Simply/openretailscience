@@ -142,7 +142,7 @@ OpenRetailScience reads columns by a fixed set of standard names. The most commo
 | `unit_quantity`    | Number of units sold                     |
 | `unit_price`       | Price per unit                           |
 | `unit_spend`       | Total spend (price × quantity)           |
-| `unit_cost`        | Cost per unit                            |
+| `unit_cost`        | Total cost (cost per unit × quantity)    |
 | `store_id`         | Store identifier                         |
 
 Not every dataset contains every column. This is the set of names OpenRetailScience *recognises*, and each

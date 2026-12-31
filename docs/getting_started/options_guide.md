@@ -220,7 +220,7 @@ These map to your raw data columns:
 - `column.unit_quantity` - Number of units sold
 - `column.unit_price` - Price per unit
 - `column.unit_spend` - Total spend (price × quantity)
-- `column.unit_cost` - Cost per unit
+- `column.unit_cost` - Total cost (cost per unit × quantity)
 - `column.unit_discount` - Per-line discount amount (0 when the line was not on promotion)
 - `column.store_id` - Store identifier
 
