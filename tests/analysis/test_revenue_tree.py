@@ -48,6 +48,28 @@ UNKNOWN_CUSTOMER_VALUES = [None, FIRST_CUSTOMER]
 # quarter can be one line, so a store trading in only one quarter still comes up
 LONG_QUARTER_LINES = 10
 GROUP_COLS = [None, ColumnHelper().store_id, [REGION_COL, ColumnHelper().store_id]]
+CUSTOMER_SPLIT_COLS = [
+    "customers_new",
+    "customers_repeating",
+    "customers_lapsed",
+    "spend_new_p2",
+    "spend_repeating_p1",
+    "spend_repeating_p2",
+    "spend_lapsed_p1",
+    "customers_new_contrib",
+    "customers_lapsed_contrib",
+]
+PRICE_SPLIT_COLS = [
+    "price_paid_diff",
+    "price_paid_pct_diff",
+    "price_paid_contrib",
+    "product_mix_diff",
+    "product_mix_contrib",
+    "product_new_dropped_diff",
+    "product_new_dropped_contrib",
+    "matched_spend_pct_p1",
+    "matched_spend_pct_p2",
+]
 
 
 def _two_quarters(q1: pd.DataFrame, q2: pd.DataFrame, include_quantity: bool) -> pd.DataFrame:
@@ -65,6 +87,14 @@ def _two_quarters(q1: pd.DataFrame, q2: pd.DataFrame, include_quantity: bool) ->
     df = pd.concat([q1.assign(period=Q1), q2.assign(period=Q2)], ignore_index=True)
     df[cols.transaction_id] = df.groupby(["period", cols.customer_id, cols.store_id, cols.transaction_date]).ngroup()
     return df if include_quantity else df.drop(columns=cols.unit_qty)
+
+
+def _basket_sales(lines: list[tuple[str, int | None, float, float]]) -> pd.DataFrame:
+    """Build sales from (period, product, units, spend) lines, each period one basket by the same customer."""
+    cols = ColumnHelper()
+    df = pd.DataFrame(lines, columns=["period", cols.product_id, cols.unit_qty, cols.unit_spend])
+    df[cols.product_id] = df[cols.product_id].astype("Int64")
+    return df.assign(**{cols.customer_id: 61627, cols.transaction_id: df["period"].map({Q1: 120001, Q2: 120002})})
 
 
 @pytest.fixture(autouse=True)
@@ -246,7 +276,7 @@ class TestRevenueTree:
         # Q2 drawn long gives stores that opened in Q2, Q1 drawn long stores that closed after Q1
         q2_long=st.booleans(),
         include_quantity=st.booleans(),
-        group_col=st.sampled_from(GROUP_COLS),
+        group_col=st.sampled_from([*GROUP_COLS, ColumnHelper().product_id]),
         unknown_customer_value=st.sampled_from(UNKNOWN_CUSTOMER_VALUES),
     )
     def test_contribs_sum_to_parent(
@@ -273,16 +303,27 @@ class TestRevenueTree:
         p1, p2, diff, contrib = (
             get_option(f"column.suffix.{s}") for s in ("period_1", "period_2", "difference", "contribution")
         )
-        quantity_contribs = {cols.calc.units_per_trans_contrib, cols.calc.price_per_unit_contrib}
-        assert quantity_contribs & set(tree.columns) == (quantity_contribs if include_quantity else set())
-        # Per tree: its transactions column and its (contribution, sibling contribution, parent) levels, top first
+        quantity_cols = {cols.calc.units_per_trans_contrib, cols.calc.price_per_unit_contrib, *PRICE_SPLIT_COLS}
+        assert quantity_cols & set(tree.columns) == (quantity_cols if include_quantity else set())
+        # Per tree: its transactions column and its (*sibling contributions, parent) levels, top first
         identified = [
             (cols.agg.customer_id_contrib, cols.calc.spend_per_cust_contrib, cols.agg.unit_spend_diff),
             (cols.calc.trans_per_cust_contrib, cols.calc.spend_per_trans_contrib, cols.calc.spend_per_cust_contrib),
         ]
         if include_quantity:
-            identified.append(
-                (cols.calc.units_per_trans_contrib, cols.calc.price_per_unit_contrib, cols.calc.spend_per_trans_contrib)
+            price_parts = ("price_paid", "product_mix", "product_new_dropped")
+            identified += [
+                (
+                    cols.calc.units_per_trans_contrib,
+                    cols.calc.price_per_unit_contrib,
+                    cols.calc.spend_per_trans_contrib,
+                ),
+                (*(f"{part}_{contrib}" for part in price_parts), cols.calc.price_per_unit_contrib),
+            ]
+            np.testing.assert_allclose(
+                tree[[f"{part}_{diff}" for part in price_parts]].sum(axis=1, skipna=False),
+                tree[cols.calc.price_per_unit_diff],
+                atol=1e-6,
             )
         trees = [(cols.agg.transaction_id, identified)]
         if unknown_customer_value is not None:
@@ -298,20 +339,25 @@ class TestRevenueTree:
                 trees.append((trans, levels))
 
         for trans, levels in trees:
-            contribs = [col for child, sibling, _ in levels for col in (child, sibling)]
+            contribs = [col for *siblings, _ in levels for col in siblings]
             assert np.isfinite(tree[contribs]).all().all(), tree[contribs]
-            for child, sibling, parent in levels:
+            for *siblings, parent in levels:
                 np.testing.assert_allclose(
-                    tree[child] + tree[sibling],
+                    tree[siblings].sum(axis=1),
                     tree[parent],
                     rtol=1e-9,
                     atol=1e-6,
-                    err_msg=f"{child} + {sibling} != {parent}",
+                    err_msg=f"{siblings} != {parent}",
                 )
             # A group with no transactions in one period puts its whole spend change on the top count factor
             single_period = (tree[f"{trans}_{p1}"] == 0) | (tree[f"{trans}_{p2}"] == 0)
             below_top = tree.loc[single_period, contribs[1:]]
             assert (below_top == 0).all().all(), below_top
+        np.testing.assert_allclose(
+            tree["customers_new_contrib"] + tree["customers_lapsed_contrib"],
+            tree[cols.agg.customer_id_contrib],
+            atol=1e-6,
+        )
 
     @given(
         q1=transactions(min_lines=LONG_QUARTER_LINES),
@@ -326,7 +372,10 @@ class TestRevenueTree:
         group_col: str | list[str] | None,
         unknown_customer_value: int | None,
     ) -> None:
-        """Each quarter's spend summed over groups is the input's, and identified plus unknown sales are the total."""
+        """Each quarter's spend summed over groups is the input's, and identified plus unknown sales are the total.
+
+        New, repeating and lapsed customers and their spend add up to the identified customers and spend.
+        """
         cols = ColumnHelper()
         df = _two_quarters(q1, q2, include_quantity=True)
 
@@ -345,6 +394,13 @@ class TestRevenueTree:
                         rt.df[f"{measure}_{period}"] + rt.df[f"{measure}_{unknown}_{period}"],
                         rt.df[f"{measure}_{total}_{period}"],
                     )
+        for repeating, other, parent in (
+            ("customers_repeating", "customers_lapsed", cols.agg.customer_id_p1),
+            ("customers_repeating", "customers_new", cols.agg.customer_id_p2),
+            ("spend_repeating_p1", "spend_lapsed_p1", cols.agg.unit_spend_p1),
+            ("spend_repeating_p2", "spend_new_p2", cols.agg.unit_spend_p2),
+        ):
+            np.testing.assert_allclose(rt.df[repeating] + rt.df[other], rt.df[parent], atol=1e-6, err_msg=parent)
 
     @given(
         q1=transactions(),
@@ -371,7 +427,11 @@ class TestRevenueTree:
         p1, p2, diff, pct_diff = (
             get_option(f"column.suffix.{s}") for s in ("period_1", "period_2", "difference", "percent_difference")
         )
-        for metric in [col.removesuffix(f"_{p1}") for col in rt.df.columns if col.endswith(f"_{p1}")]:
+        # The customer and price splits report period values without a diff
+        split_cols = {*CUSTOMER_SPLIT_COLS, *PRICE_SPLIT_COLS}
+        for metric in [
+            col.removesuffix(f"_{p1}") for col in rt.df.columns if col.endswith(f"_{p1}") and col not in split_cols
+        ]:
             p1_values = rt.df[f"{metric}_{p1}"]
             pd.testing.assert_series_equal(
                 rt.df[f"{metric}_{diff}"], rt.df[f"{metric}_{p2}"] - p1_values, check_names=False
@@ -406,7 +466,10 @@ class TestRevenueTree:
             swapped = RevenueTree(df=df, period_col="period", p1_value=Q2, p2_value=Q1, group_col=group_col).df
 
         contrib_cols = [col for col in forward.columns if col.endswith(f"_{get_option('column.suffix.contribution')}")]
-        pd.testing.assert_frame_equal(swapped[contrib_cols], -forward[contrib_cols])
+        # The other way round, a new customer is a lapsed one
+        new, lapsed = "customers_new_contrib", "customers_lapsed_contrib"
+        expected = -forward[contrib_cols].rename(columns={new: lapsed, lapsed: new})[contrib_cols]
+        pd.testing.assert_frame_equal(swapped[contrib_cols], expected)
 
     @pytest.mark.parametrize("include_unknown", [False, True])
     @pytest.mark.parametrize("include_quantity", [True, False])
@@ -741,6 +804,7 @@ class TestRevenueTree:
                 cols.transaction_id: [101, 102, 103, 104],
                 cols.unit_spend: [100.0, 200.0, 150.0, 300.0],
                 cols.unit_qty: [2, 3, 1, 4],
+                cols.product_id: [3101, 3102, 3101, 3104],
                 "period": ["P1", "P1", "P2", "P2"],
             },
         )
@@ -749,6 +813,7 @@ class TestRevenueTree:
             cols.transaction_id: "txn_id",
             cols.unit_spend: "spend_amt",
             cols.unit_qty: "qty",
+            cols.product_id: "sku",
         }
         expected = RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2").df
 
@@ -761,6 +826,8 @@ class TestRevenueTree:
             "spend_amt",
             "column.unit_quantity",
             "qty",
+            "column.product_id",
+            "sku",
         ):
             result = RevenueTree(
                 df=df.rename(columns=custom_names),
@@ -932,7 +999,8 @@ class TestRevenueTree:
     def test_draw_tree_matplotlib(self, cols: ColumnHelper, include_qty: bool, unknown_customer_value: int | None):
         """Test that draw_tree() returns a matplotlib Axes and renders correctly.
 
-        The identified and unidentified revenue nodes appear only when the unknown-customer option was set.
+        The identified and unidentified revenue nodes appear only when the unknown-customer option was set, and the
+        price split only with product IDs, which this data lacks.
         """
         data = {
             # -1 marks a guest checkout
@@ -987,6 +1055,9 @@ class TestRevenueTree:
             assert split_labels.isdisjoint(rendered_labels)
         else:
             assert split_labels.issubset(rendered_labels)
+        assert {"New", "Repeating", "Lapsed"}.issubset(rendered_labels)
+        assert {"Price Paid", "Mix of Products", "New/Dropped Products"}.isdisjoint(rendered_labels)
+        assert set(PRICE_SPLIT_COLS).isdisjoint(rt.df.columns)
 
     def test_draw_tree_with_row_index(self, cols: ColumnHelper):
         """Test that draw_tree() can visualize a specific row from a multi-group RevenueTree."""
@@ -1049,3 +1120,202 @@ class TestRevenueTree:
             )
 
         pd.testing.assert_frame_equal(result, expected, rtol=1e-9)
+
+    @pytest.fixture
+    def coffee_sales(self) -> pd.DataFrame:
+        """Two quarters at two stores: 61584 moves from store 101 to 102, 61627 stays, 61348 lapses, 61350 is new.
+
+        Customer 0 and the missing ID are guest checkouts.
+        """
+        cols = ColumnHelper()
+        return pd.DataFrame(
+            [
+                (Q1, 101, 61627, 1, 20.0),
+                (Q1, 101, 61627, 2, 5.0),
+                (Q1, 101, 61584, 3, 12.0),
+                (Q1, 102, 61348, 4, 30.0),
+                (Q1, 101, 0, 5, 7.0),
+                (Q2, 101, 61627, 6, 28.0),
+                (Q2, 102, 61584, 7, 14.0),
+                (Q2, 102, 61350, 8, 9.0),
+                (Q2, 102, 0, 9, 6.0),
+                (Q2, 102, None, 10, 4.0),
+            ],
+            columns=["period", cols.store_id, cols.customer_id, cols.transaction_id, cols.unit_spend],
+        ).astype({cols.customer_id: "Int64"})
+
+    @pytest.mark.parametrize(
+        ("group_col", "unknown_customer_value", "expected"),
+        [
+            # The guest ID counts as a customer like any other until the option marks it as unknown
+            (None, None, [(1, 3, 1, 9.0, 44.0, 48.0, 30.0, 16.875, -16.875)]),
+            (None, 0, [(1, 2, 1, 9.0, 37.0, 42.0, 30.0, 59 / 3, -59 / 3)]),
+            # Moving store makes 61584 lapsed in the first and new in the second
+            (
+                "store_id",
+                0,
+                [(0, 1, 1, 0.0, 25.0, 28.0, 12.0, 0.0, -23.25), (2, 0, 1, 23.0, 0.0, 0.0, 30.0, 41.5, -20.75)],
+            ),
+        ],
+    )
+    def test_customers_and_spend_by_period_bought_in(
+        self,
+        coffee_sales: pd.DataFrame,
+        group_col: str | None,
+        unknown_customer_value: int | None,
+        expected: list[tuple[float, ...]],
+    ) -> None:
+        """Each customer counts once, by which periods they bought in; rows with no customer count in none."""
+        with option_context("data.unknown_customer_value", unknown_customer_value):
+            tree = RevenueTree(coffee_sales, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col).df
+
+        pd.testing.assert_frame_equal(tree[CUSTOMER_SPLIT_COLS], pd.DataFrame(expected, columns=CUSTOMER_SPLIT_COLS))
+
+    @pytest.mark.parametrize(
+        ("lines", "expected"),
+        [
+            pytest.param(
+                # Dearer instant and ground, a shift to the 14.00 beans and new 11.50 pods each raise the average price
+                [
+                    (Q1, 3101, 1224, 1224 * 4.00),  # Instant coffee 200g
+                    (Q1, 3102, 834, 834 * 5.00),  # Ground coffee 227g
+                    (Q1, 3103, 476, 476 * 14.00),  # Coffee beans 1kg
+                    (Q1, 3104, 358, 358 * 3.20),  # Decaf instant 100g
+                    (Q2, 3101, 1076, 1076 * 4.20),
+                    (Q2, 3102, 765, 765 * 5.20),
+                    (Q2, 3103, 550, 550 * 14.00),
+                    (Q2, 3104, 291, 291 * 3.20),
+                    (Q2, 3105, 139, 139 * 11.50),  # Espresso pods x40
+                ],
+                {
+                    "price_paid_diff": 0.1364223716318484,
+                    "price_paid_pct_diff": 0.023168584106138864,
+                    "price_paid_contrib": 389.69050456637495,
+                    "product_mix_diff": 0.40736477611122685,
+                    "product_mix_contrib": 1163.6374829617196,
+                    "product_new_dropped_diff": 0.2593337843298046,
+                    "product_new_dropped_contrib": 740.7869549380868,
+                    "matched_spend_pct_p1": 1.0,
+                    "matched_spend_pct_p2": 1 - 139 * 11.50 / 18726.9,
+                },
+                id="every_part_moves",
+            ),
+            pytest.param(
+                # Shares move from a quarter to a half, yet every price rose 5%
+                [(Q1, 3101, 30, 120.0), (Q1, 3103, 10, 140.0), (Q2, 3101, 20, 84.0), (Q2, 3103, 20, 294.0)],
+                {"price_paid_pct_diff": 0.05, "product_new_dropped_diff": 0.0, "matched_spend_pct_p2": 1.0},
+                id="same_rise_on_every_product",
+            ),
+            pytest.param(
+                [(Q1, 3101, 10, 40.0), (Q2, 3105, 10, 115.0)],
+                {
+                    "price_paid_diff": 0.0,
+                    "price_paid_pct_diff": np.nan,
+                    "product_mix_diff": 0.0,
+                    "product_new_dropped_diff": 7.5,
+                    "matched_spend_pct_p1": 0.0,
+                },
+                id="no_product_in_both_periods",
+            ),
+            pytest.param(
+                # 3101 is only refunded in Q2, so only 3102's rise of 1.00 counts, on half then 10/8 of the net units
+                [(Q1, 3101, 10, 40.0), (Q1, 3102, 10, 50.0), (Q2, 3102, 10, 60.0), (Q2, 3101, -2, -8.0)],
+                {"price_paid_diff": 0.875, "matched_spend_pct_p1": 50 / 90, "matched_spend_pct_p2": 60 / 52},
+                id="only_refunds_in_one_period",
+            ),
+            pytest.param(
+                # 3102 is refunded in Q2 but for a 1.00 restocking fee, and 0.1 + 0.2 - 0.3 leaves a trace of units
+                [
+                    *[(Q1, 3101, 5, 20.0), (Q1, 3102, 5, 25.0), (Q2, 3101, 5, 20.0)],
+                    *[(Q2, 3102, 0.1, 0.5), (Q2, 3102, 0.2, 1.0), (Q2, 3102, -0.3, -0.5)],
+                ],
+                {"price_paid_diff": 0.0, "product_mix_diff": -0.175, "product_new_dropped_diff": -0.125},
+                id="weighed_units_net_to_zero",
+            ),
+            pytest.param(
+                # Q1 is fully refunded by weight, leaving a trace of units that no share can be taken of
+                [
+                    *[(Q1, 3101, 0.1, 1.0), (Q1, 3102, 0.2, 2.0), (Q1, 3101, -0.3, -3.0)],
+                    *[(Q2, 3101, 1, 10.0), (Q2, 3102, 1, 10.0)],
+                ],
+                {"price_paid_diff": np.nan, "product_mix_contrib": np.nan, "product_new_dropped_contrib": np.nan},
+                id="weighed_period_nets_to_zero",
+            ),
+            pytest.param(
+                # Q1 is fully refunded and Q2 is a fee without units, so price_per_unit_contrib is NaN too
+                [(Q1, 3101, 1, 4.0), (Q1, 3101, -1, -4.0), (Q2, 3105, 0, 5.0)],
+                {"price_paid_contrib": np.nan, "product_mix_contrib": np.nan, "product_new_dropped_contrib": np.nan},
+                id="spend_without_units_after_an_empty_period",
+            ),
+            pytest.param(
+                [(Q1, 3101, 10, 40.0), (Q1, None, 10, 50.0), (Q2, 3101, 10, 40.0), (Q2, None, 10, 90.0)],
+                {"price_paid_diff": 0.0, "product_mix_diff": 0.0, "product_new_dropped_diff": 2.0},
+                id="missing_product_ids",
+            ),
+        ],
+    )
+    def test_price_split_by_product(
+        self, lines: list[tuple[str, int | None, float, float]], expected: dict[str, float]
+    ) -> None:
+        """Products with net units sold in both periods move price paid and mix; the rest count as new or dropped."""
+        tree = RevenueTree(_basket_sales(lines), period_col="period", p1_value=Q1, p2_value=Q2).df
+
+        pd.testing.assert_frame_equal(tree[list(expected)], pd.DataFrame([expected]))
+
+    def test_draw_tree_shows_both_splits(self) -> None:
+        """The Diff, Pct Diff and Contribution of the boxes below Customers and Price / Unit add up to theirs."""
+        cols = ColumnHelper()
+        sales = pd.DataFrame(
+            [
+                (Q1, 61627, 120001, 3101, 10, 40.0),
+                (Q1, 61348, 120002, 3102, 10, 60.0),
+                (Q2, 61627, 120003, 3101, 10, 50.0),
+                (Q2, 61350, 120004, 3105, 10, 110.0),
+            ],
+            columns=["period", cols.customer_id, cols.transaction_id, cols.product_id, cols.unit_qty, cols.unit_spend],
+        )
+
+        tree = RevenueTree(sales, period_col="period", p1_value=Q1, p2_value=Q2)
+        texts = [t.get_text() for t in tree.draw_tree(value_labels=("Q2", "Q1"), customer_id_label="Shoppers").texts]
+
+        # Average price 5 to 8: 3101's rise of 1 on half the units adds 0.5, and 3102 and 3105 the other 2.5
+        expected_boxes = [
+            ["Shoppers", "Q2", "2", "Q1", "2", "Diff", "0", "Pct Diff", "0.0%", "Contribution", "0"],
+            # A customer is worth 65, the average of 50 in Q1 and 80 in Q2
+            ["New", "Q2", "1", "Q1", "0", "Diff", "1", "Pct Diff", "50.0%", "Contribution", "65"],
+            ["Repeating", "Q2", "1", "Q1", "1", "Diff", "0", "Pct Diff", "0.0%", "Contribution", "0"],
+            ["Lapsed", "Q2", "0", "Q1", "1", "Diff", "-1", "Pct Diff", "-50.0%", "Contribution", "-65"],
+            ["Price / Unit", "Q2", "8", "Q1", "5", "Diff", "3", "Pct Diff", "60.0%", "Contribution", "60"],
+            ["Price Paid", "Q2", "5.5", "Q1", "5", "Diff", "0.5", "Pct Diff", "10.0%", "Contribution", "10"],
+            ["Mix of Products", "Q2", "5", "Q1", "5", "Diff", "0", "Pct Diff", "0.0%", "Contribution", "0"],
+            ["New/Dropped Products", "Q2", "7.5", "Q1", "5", "Diff", "2.5", "Pct Diff", "50.0%", "Contribution", "50"],
+        ]
+        for box in expected_boxes:
+            start = texts.index(box[0])
+            assert texts[start : start + len(box)] == box
+
+    @pytest.mark.parametrize(
+        ("hidden_breakdown", "hidden_boxes"),
+        [
+            ("show_customer_breakdown", {"New", "Repeating", "Lapsed"}),
+            ("show_price_per_unit_breakdown", {"Price Paid", "Mix of Products", "New/Dropped Products"}),
+            (
+                "show_spend_per_transaction_breakdown",
+                {"Units / Visit", "Price / Unit", "Price Paid", "Mix of Products", "New/Dropped Products"},
+            ),
+        ],
+    )
+    def test_draw_tree_hides_a_breakdown(self, hidden_breakdown: str, hidden_boxes: set[str]) -> None:
+        """Hiding a breakdown removes every box below it and no other, and the tree still starts at the left edge."""
+        sales = _basket_sales([(Q1, 3101, 10, 40.0), (Q2, 3101, 12, 60.0)])
+        tree = RevenueTree(sales, period_col="period", p1_value=Q1, p2_value=Q2)
+
+        full, partial = tree.draw_tree(), tree.draw_tree(**{hidden_breakdown: False})
+
+        full_headers, partial_headers = (
+            {t.get_text() for t in ax.texts if t.get_color() == "white"} for ax in (full, partial)
+        )
+        assert hidden_boxes < full_headers
+        assert partial_headers == full_headers - hidden_boxes
+        full_left, partial_left = (min(t.get_position()[0] for t in ax.texts) for ax in (full, partial))
+        assert partial_left == full_left

@@ -154,9 +154,24 @@ from openretailscience.analysis.haversine import haversine_distance
 - `RevenueTree(df, period_col, p1_value, p2_value, group_col=None)` — `period_col` holds a
   caller-assigned period label per row (not a raw date); both values must exist and differ. `.df` is the
   KPI table, one row per group, `group_col` columns first (`_pct_diff` columns are fractions);
-  `.draw_tree(row_index=0, ...)` → tree diagram. `calc_tree_kpis(p1_df, p2_df, group_col=None)` computes the
+  `.draw_tree(row_index=0, ...)` → tree diagram; `show_customer_breakdown=False`,
+  `show_spend_per_transaction_breakdown=False` and `show_price_per_unit_breakdown=False` leave out the boxes below
+  that one. `calc_tree_kpis(p1_df, p2_df, group_col=None)` computes the
   same table from pre-aggregated per-period frames (customers/transactions/spend[/units] columns, one row per
   group), pairing rows on `group_col`; for an ungrouped comparison give each one row.
+  `RevenueTree` (not `calc_tree_kpis`) also adds:
+    - Customers: `customers_new` (bought only in p2), `customers_repeating` (both), `customers_lapsed` (only p1),
+      `customers_new_contrib` and `customers_lapsed_contrib` (sum to `customers_contrib`, at the average spend per
+      customer), and what each group really spent: `spend_new_p2`, `spend_repeating_p1`/`_p2`, `spend_lapsed_p1`.
+      New means not bought in p1, not a first purchase ever. With `group_col`, a customer who moved group is lapsed
+      in one and new in the other.
+    - Price against mix, when the data has `unit_quantity` and `product_id`: `price_paid`, `product_mix` and
+      `product_new_dropped`, each with `_diff` and `_contrib` columns summing to those of `price_per_unit`.
+      `price_paid_pct_diff` is the price change on products sold in both periods, after discounts; don't read
+      `price_per_unit_pct_diff` as a price rise. Check `matched_spend_pct_p1`/`_p2`, the share of spend it covers. A
+      relaunch under a new `product_id` counts as new. If prices differ by store, point the `column.product_id`
+      option at a column combining store and product.
+
   With the `data.unknown_customer_value` option set, plain metrics cover identified customers only, and
   `_unknown` and `_total` sets of transactions, spend[, units] and their per-transaction ratios follow, each
   with its own `_contrib` columns; `draw_tree` splits Revenue into Unidentified and Identified Revenue.

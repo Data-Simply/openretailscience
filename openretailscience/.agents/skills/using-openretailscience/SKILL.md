@@ -95,7 +95,7 @@ Prefer reading the relevant script over assembling calls from signatures alone.
 | Group over/under-representation in a subset vs all (index) | `analysis.index_analysis.IndexAnalysis` |
 | Retention by acquisition cohort | `analysis.cohort.CohortAnalysis` |
 | Market-basket / co-purchase rules | `analysis.product_association.ProductAssociation` |
-| KPI decomposition tree (spend = customers × visits × ...) | `analysis.revenue_tree.RevenueTree` |
+| KPI tree (spend = customers × visits × ...), new/lapsed customers, price/mix | `analysis.revenue_tree.RevenueTree` |
 | Closest substitutes, substitute groups, loyalty | `analysis.customer_decision_hierarchy.CustomerDecisionHierarchy` |
 | Per-customer purchase / recency / churn metrics | `analysis.customer` (Purchases/Days/Churn classes) |
 | BTYD summary (frequency/recency/T/monetary) for pymc-marketing CLV models | `experimental.clv.CLVStats` |

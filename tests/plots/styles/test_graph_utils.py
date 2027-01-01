@@ -55,6 +55,9 @@ def cleanup_figures():
         (-1234567, 3, "", "-1.235M"),
         (-1000000000, 0, "", "-1B"),
         (-1000000000, 2, "", "-1B"),
+        # A negative number that rounds to zero loses its sign.
+        (-0.0, 0, "", "0"),
+        (-0.001, 2, "£", "£0"),
         # Values that round up to the next magnitude get promoted.
         (999.999, 0, "", "1K"),
         (999.999, 2, "", "1K"),

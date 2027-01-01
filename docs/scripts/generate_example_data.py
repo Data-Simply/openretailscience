@@ -363,6 +363,7 @@ def _pet_food(rng: np.random.Generator) -> pd.DataFrame:
                     "visit": np.repeat(np.arange(len(visit_customer)), n_lines),
                     "transaction_date": np.repeat(visit_date, n_lines),
                     "customer_id": np.repeat(visit_customer, n_lines) + 1,
+                    "product_id": product + 1,
                     "product_name": names[product],
                     "unit_quantity": quantity,
                     "unit_spend": np.array(prices[i])[product] * quantity,
@@ -372,7 +373,8 @@ def _pet_food(rng: np.random.Generator) -> pd.DataFrame:
     df = pd.concat(years, ignore_index=True)
     visit_keys = ["transaction_date", "customer_id", "visit"]
     # A product picked twice in one visit is one row with a higher quantity.
-    df = df.groupby([*visit_keys, "product_name"], as_index=False)[["unit_quantity", "unit_spend"]].sum()
+    product_keys = ["product_id", "product_name"]
+    df = df.groupby([*visit_keys, *product_keys], as_index=False)[["unit_quantity", "unit_spend"]].sum()
     df = df.assign(year=df["transaction_date"].dt.year).sort_values(["year", "customer_id", *visit_keys], kind="stable")
     df.insert(0, "transaction_id", df.groupby(["year", "customer_id", *visit_keys], sort=False).ngroup() + 1)
     return df.drop(columns=["year", "visit"]).reset_index(drop=True)
@@ -391,7 +393,8 @@ def _number_transactions(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _write(df: pd.DataFrame, name: str) -> None:
-    dtypes = {"transaction_id": "int32", "customer_id": "int32", "unit_quantity": "int32", "unit_spend": "float32"}
+    ints = ("transaction_id", "customer_id", "product_id", "unit_quantity")
+    dtypes = {**dict.fromkeys(ints, "int32"), "unit_spend": "float32"}
     # Delta encoding shrinks the sorted ID columns to almost nothing; the default dictionary encoding doesn't, and
     # makes up most of the file.
     ids = [col for col in ("transaction_id", "customer_id") if col in df.columns]
