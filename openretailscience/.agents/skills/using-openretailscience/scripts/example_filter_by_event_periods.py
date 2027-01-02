@@ -2,17 +2,18 @@
 
 from datetime import timedelta
 
+import ibis
 import numpy as np
 import pandas as pd
 from openretailscience.utils.date import filter_and_label_by_event_periods
 
 rng = np.random.default_rng(7)
-transactions = pd.DataFrame({
+transactions = ibis.memtable(pd.DataFrame({  # stands in for con.table("transactions")
     "transaction_id": range(1, 2001),
     "store_id": rng.choice([101, 102, 103], 2000),
     "transaction_date": pd.Timestamp("2024-01-01") + pd.to_timedelta(rng.integers(0, 730, 2000), unit="D"),
     "unit_spend": rng.uniform(5, 80, 2000).round(2),
-})
+}))
 
 # The date a competitor opened near each store. Store 103 has none, so its rows are dropped.
 openings = pd.DataFrame({

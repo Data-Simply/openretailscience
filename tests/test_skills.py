@@ -12,6 +12,7 @@ from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+import ibis
 import pytest
 
 from openretailscience import skills
@@ -758,4 +759,7 @@ class TestExampleScripts:
     @pytest.mark.parametrize("script", _example_scripts(), ids=lambda p: p.name)
     def test_example_script_runs(self, script: Path) -> None:
         """The example script runs end-to-end against the installed package."""
-        runpy.run_path(str(script), run_name="__main__")
+        results = runpy.run_path(str(script), run_name="__main__")
+        for value in results.values():
+            if isinstance(value, ibis.Table):
+                value.execute()  # Scripts leave large results lazy, which would hide a query that fails

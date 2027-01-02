@@ -5,6 +5,7 @@ monetary_value frame that pymc-marketing's ParetoNBDModel and GammaGammaModel co
 does not fit the models (and does not depend on pymc-marketing); it prepares their input.
 """
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -45,12 +46,13 @@ transactions = pd.DataFrame({
     "store_id": rng.integers(1, 6, size=customer_id.size),
     "signup_channel": signup_channel,
 })
+transactions = ibis.memtable(transactions)  # stands in for con.table("transactions")
 
 # Weekly BTYD summary: one row per customer (customer_id, frequency, recency, T, monetary_value).
 clv = CLVStats(transactions, period="week")
 
 # observation_period_end pins the window instead of defaulting to the latest transaction date.
-summary_asof = CLVStats(transactions, period="week", observation_period_end="2023-12-31").df
+summary_asof = CLVStats(transactions, period="week", observation_period_end="2023-12-31").table
 
 # sample() draws a random customer subset as another CLVStats: fit on it, score everyone from clv.df.
 # Pass n (exact count) or frac (share), never both; the draw is deterministic given random_state.
@@ -66,10 +68,8 @@ time_unit = clv.pymc_time_unit
 
 # customer_attributes (one row per customer) is left-joined onto the summary; one_hot_col encodes one
 # of its columns into 0/1 ParetoNBDModel covariates. Build it with any per-customer aggregation.
-customer_attributes = (
-    transactions.groupby("customer_id")
-    .agg(stores_shopped=("store_id", "nunique"), signup_channel=("signup_channel", "first"))
-    .reset_index()
+customer_attributes = transactions.group_by("customer_id").agg(
+    stores_shopped=transactions.store_id.nunique(), signup_channel=transactions.signup_channel.max()
 )
 clv_covariates = CLVStats(
     transactions,

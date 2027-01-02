@@ -73,8 +73,8 @@ class CustomerDecisionHierarchy:
         >>> from openretailscience.analysis import CustomerDecisionHierarchy
         >>> cdh = CustomerDecisionHierarchy(df=transactions, product_col="product")
         >>> closest = cdh.substitutes.query("buyers_2 >= 50").drop_duplicates("product_1")
-        >>> brands = transactions.drop_duplicates("product").set_index("product")["brand"]
-        >>> brand_loyalty = cdh.partition_strength(brands)
+        >>> brands = transactions.group_by("product").agg(brand=transactions.brand.max()).execute()
+        >>> brand_loyalty = cdh.partition_strength(brands.set_index("product")["brand"])
     """
 
     def __init__(

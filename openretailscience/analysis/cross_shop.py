@@ -64,7 +64,8 @@ class CrossShop:
 
     Examples:
         >>> from openretailscience.analysis import CrossShop
-        >>> cs = CrossShop(transactions[transactions.category.isin(["Dairy", "Bakery"])], label_col="category")
+        >>> dairy_bakery = transactions.filter(transactions.category.isin(["Dairy", "Bakery"]))
+        >>> cs = CrossShop(dairy_bakery, label_col="category")
         >>> cs.labels
         ['Bakery', 'Dairy']
         >>> cs.df

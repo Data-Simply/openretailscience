@@ -1,5 +1,6 @@
 """Example script demonstrating Revenue Tree analysis with openretailscience."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -34,13 +35,14 @@ def generate_sample_data():
         "period": ["2023-Q2"] * 250,
     }
 
-    df = pd.concat([pd.DataFrame(p1_data), pd.DataFrame(p2_data)], ignore_index=True)
-    return df
+    return ibis.memtable(  # stands in for con.table("transactions")
+        pd.concat([pd.DataFrame(p1_data), pd.DataFrame(p2_data)], ignore_index=True)
+    )
 
 
 # Example 1: Basic Period Comparison
-df = generate_sample_data()
-revenue_tree = RevenueTree(df=df, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2")
+transactions = generate_sample_data()
+revenue_tree = RevenueTree(transactions, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2")
 # revenue_tree.df has *_p1/_p2/_diff/_pct_diff columns per driver, plus *_contrib columns giving each
 # driver's spend contribution; sibling drivers sum to their parent, the top pair to spend_diff.
 # unit_quantity in the input adds units, units_per_transaction and price_per_unit.
@@ -54,7 +56,7 @@ price_split = revenue_tree.df[["price_paid_contrib", "product_mix_contrib", "pro
 # Example 2: Category-Level Analysis
 categories = ["Electronics", "Clothing", "Home & Garden"]
 n_trans_by_period = {"2023-Q1": 150, "2023-Q2": 180}
-category_df = pd.concat(
+category_transactions = pd.concat(
     [
         pd.DataFrame({
             "customer_id": rng.integers(1, 100, size=n_trans),
@@ -67,17 +69,15 @@ category_df = pd.concat(
     ],
     ignore_index=True,
 )
-category_df["transaction_id"] = np.arange(1, len(category_df) + 1)
+category_transactions["transaction_id"] = np.arange(1, len(category_transactions) + 1)
+category_transactions = ibis.memtable(category_transactions)
 
 revenue_tree_cat = RevenueTree(
-    df=category_df, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2", group_col="product_category"
+    category_transactions, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2", group_col="product_category"
 )
 
 # Example 3: Drawing Revenue Tree Visualization
-df_simple = generate_sample_data()
-revenue_tree_viz = RevenueTree(df=df_simple, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2")
-
-revenue_tree_viz.draw_tree(
+revenue_tree.draw_tree(
     # value_labels is (current, previous); current is p2_value ("2023-Q2"), previous is p1_value ("2023-Q1").
     value_labels=("Q2 2023", "Q1 2023"),
     unit_spend_label="Revenue",

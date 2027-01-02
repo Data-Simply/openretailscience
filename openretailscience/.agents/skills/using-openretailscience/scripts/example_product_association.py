@@ -1,5 +1,6 @@
 """Example script demonstrating Product Association analysis with openretailscience."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -26,15 +27,16 @@ for items, category_prob in categories.values():
         "product": np.tile(items, len(active_transactions)),
     }))
 
-df = pd.concat(category_frames, ignore_index=True).drop_duplicates(ignore_index=True)
-df["customer_id"] = rng.integers(1, 200, size=len(df))
-pa = ProductAssociation(df=df, value_col="product", group_col="transaction_id")
+transactions = pd.concat(category_frames, ignore_index=True).drop_duplicates(ignore_index=True)
+transactions["customer_id"] = rng.integers(1, 200, size=len(transactions))
+transactions = ibis.memtable(transactions)  # stands in for con.table("transactions")
+pa = ProductAssociation(transactions, value_col="product", group_col="transaction_id")
 
-top_assoc = pa.df.nlargest(10, "uplift")
+top_assoc = pa.table.order_by(ibis.desc("uplift")).limit(10).execute()
 
 # Example 2: Filtered Analysis - Strong Associations Only
 pa_filtered = ProductAssociation(
-    df=df,
+    transactions,
     value_col="product",
     group_col="transaction_id",
     min_occurrences=20,  # Product in at least 20 transactions
@@ -46,25 +48,23 @@ pa_filtered = ProductAssociation(
 
 # Example 3: Targeted Analysis - What Goes With Milk?
 pa_milk = ProductAssociation(
-    df=df, value_col="product", group_col="transaction_id", target_item="Milk", min_confidence=0.15
+    transactions, value_col="product", group_col="transaction_id", target_item="Milk", min_confidence=0.15
 )
 
 # Example 4: Customer-Level vs Transaction-Level Analysis
 # Transaction-level: same basket
 pa_transaction = ProductAssociation(
-    df=df, value_col="product", group_col="transaction_id", target_item="Coffee", min_confidence=0.15
+    transactions, value_col="product", group_col="transaction_id", target_item="Coffee", min_confidence=0.15
 )
 
 # Customer-level: same customer across all purchases
 pa_customer = ProductAssociation(
-    df=df, value_col="product", group_col="customer_id", target_item="Coffee", min_confidence=0.15
+    transactions, value_col="product", group_col="customer_id", target_item="Coffee", min_confidence=0.15
 )
 
 # Example 5: Deep Dive - Specific Product Pair
-pa_all = ProductAssociation(df=df, value_col="product", group_col="transaction_id")
+pa_all = ProductAssociation(transactions, value_col="product", group_col="transaction_id")
 
 # Find a specific pair regardless of column order
-bread_butter = pa_all.df[
-    ((pa_all.df["product_1"] == "Bread") & (pa_all.df["product_2"] == "Butter"))
-    | ((pa_all.df["product_1"] == "Butter") & (pa_all.df["product_2"] == "Bread"))
-]
+pair = ["Bread", "Butter"]
+bread_butter = pa_all.table.filter(pa_all.table.product_1.isin(pair), pa_all.table.product_2.isin(pair)).execute()

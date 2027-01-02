@@ -1,5 +1,6 @@
 """Example script demonstrating Segment Transaction Statistics."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -18,17 +19,18 @@ transactions = pd.DataFrame({
     "store_id": rng.choice(["Store_A", "Store_B", "Store_C"], size=num_transactions),
     "category": rng.choice(["Electronics", "Clothing", "Home"], size=num_transactions),
     "product_id": rng.integers(100, 200, size=num_transactions),
+    "week_id": rng.integers(202601, 202605, size=num_transactions),
 })
+transactions = ibis.memtable(transactions)  # stands in for con.table("transactions")
 
 # Example 1: Basic HML Segment Statistics
-seg = HMLSegmentation(df=transactions)
-df_with_segments = transactions.merge(
-    seg.df[["customer_id", "segment_name"]],
-    on="customer_id",
-    how="left",
-)
+seg = HMLSegmentation(transactions)
+# A left join keeps sales with no segment, such as guest sales
+with_segments = transactions.left_join(
+    seg.table.select("customer_id", "segment_name"), "customer_id"
+).drop("customer_id_right")
 
-stats = SegTransactionStats(data=df_with_segments, segment_col="segment_name", grouping_sets="total")
+stats = SegTransactionStats(data=with_segments, segment_col="segment_name", grouping_sets="total")
 results = stats.df
 # results columns include segment_name, spend, transactions, customers,
 # spend_per_customer, transactions_per_customer
@@ -44,7 +46,7 @@ results_multi = stats_multi.df
 
 # Example 3: Add Custom Aggregations
 stats_custom = SegTransactionStats(
-    data=df_with_segments,
+    data=with_segments,
     segment_col="segment_name",
     extra_aggs={
         "unique_products": ("product_id", "nunique"),
@@ -67,22 +69,20 @@ results_rollup = stats_rollup.df
 # rolled-up dimension
 
 # Example 5: Separate Metrics for Unknown/Guest Customers
-# Add some unknown customers (customer_id = -1)
-transactions_with_unknown = transactions.copy()
-unknown_mask = rng.random(len(transactions_with_unknown)) < 0.2  # 20% unknown
-transactions_with_unknown.loc[unknown_mask, "customer_id"] = -1
+# A fifth of transactions have no known customer (customer_id = -1)
+transactions_with_unknown = transactions.mutate(
+    customer_id=(transactions.transaction_id % 5 == 0).ifelse(-1, transactions.customer_id)
+)
 
 # Set once per dataset (in openretailscience.toml for a project); option_context scopes it here
 with option_context("data.unknown_customer_value", -1):
-    # Unknown customers get no segment, so a left join keeps their sales under a null segment_name
-    seg_unknown = HMLSegmentation(df=transactions_with_unknown)
-    df_with_segments_unknown = transactions_with_unknown.merge(
-        seg_unknown.df[["customer_id", "segment_name"]],
-        on="customer_id",
-        how="left",
-    )
+    # Unknown customers get a null segment_name
+    seg_unknown = HMLSegmentation(transactions_with_unknown)
+    with_segments_unknown = transactions_with_unknown.left_join(
+        seg_unknown.table.select("customer_id", "segment_name"), "customer_id"
+    ).drop("customer_id_right")
     stats_unknown = SegTransactionStats(
-        data=df_with_segments_unknown,
+        data=with_segments_unknown,
         segment_col="segment_name",
         grouping_sets="total"
     )
@@ -91,12 +91,12 @@ results_unknown = stats_unknown.df
 # columns alongside the regular (known-customer) spend/transactions columns
 
 # Example 6: Segment Stats Without Total Row (the default)
-stats_no_total = SegTransactionStats(data=df_with_segments, segment_col="segment_name")
+stats_no_total = SegTransactionStats(data=with_segments, segment_col="segment_name")
 results_no_total = stats_no_total.df
 
 # Example 7: Weekly Trend With Every Week Present
 # A week with no sales has no row unless it's listed; take the weeks from a calendar, not the data
-weekly = transactions.assign(week_id=rng.choice([202601, 202602, 202604], size=num_transactions))
+weekly = transactions.filter(transactions.week_id != 202603)
 weeks = pd.DataFrame({"week_id": [202601, 202602, 202603, 202604]})
 categories = pd.DataFrame({"category": ["Electronics", "Clothing", "Home"]})
 stats_weekly = SegTransactionStats(

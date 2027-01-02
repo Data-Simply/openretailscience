@@ -1,5 +1,6 @@
 """Example script demonstrating RFM (Recency, Frequency, Monetary) segmentation."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -30,13 +31,15 @@ transactions = pd.DataFrame({
     "transaction_date": transaction_dates,
     "unit_spend": unit_spends,
 })
+transactions = ibis.memtable(transactions)  # stands in for con.table("transactions")
 
 # Example 1: Basic RFM Segmentation (10 bins per dimension)
 rfm_basic = RFMSegmentation(
     df=transactions,
     current_date="2024-07-01"
 )
-results_basic = rfm_basic.df
+# .table is lazy; .df would load one row per customer into memory
+results_basic = rfm_basic.table
 
 # Example 2: Custom Bin Counts (5 bins per dimension)
 rfm_5bins = RFMSegmentation(
@@ -46,7 +49,7 @@ rfm_5bins = RFMSegmentation(
     f_segments=5,
     m_segments=5
 )
-results_5bins = rfm_5bins.df
+results_5bins = rfm_5bins.table
 # r_score/f_score/m_score now range 0-4 (5 bins instead of the default 10)
 
 # Example 3: Custom Percentile Cut Points
@@ -56,7 +59,7 @@ rfm_custom = RFMSegmentation(
     current_date="2024-07-01",
     m_segments=[0.50, 0.80, 0.95]  # Creates 4 segments
 )
-results_custom = rfm_custom.df
+results_custom = rfm_custom.table
 
 # Example 4: Filter to Focus on High-Value Customers
 rfm_filtered = RFMSegmentation(
@@ -64,7 +67,7 @@ rfm_filtered = RFMSegmentation(
     current_date="2024-07-01",
     min_monetary=500.0
 )
-results_filtered = rfm_filtered.df
+results_filtered = rfm_filtered.table
 
 # Example 5: Filter to Repeat Customers Only
 rfm_repeat = RFMSegmentation(
@@ -72,7 +75,7 @@ rfm_repeat = RFMSegmentation(
     current_date="2024-07-01",
     min_frequency=5
 )
-results_repeat = rfm_repeat.df
+results_repeat = rfm_repeat.table
 
 # Example 6: Combined Filters with Custom Bins
 rfm_midtier = RFMSegmentation(
@@ -86,4 +89,4 @@ rfm_midtier = RFMSegmentation(
     f_segments=3,
     m_segments=3
 )
-results_midtier = rfm_midtier.df
+results_midtier = rfm_midtier.table

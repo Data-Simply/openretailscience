@@ -23,7 +23,12 @@ using the same call pattern as the matching `example_*.py` script. Keep it to ab
 user does next with the result, with no display-only steps (`.iloc`, column listings, rounding to fit). Show at most a
 few rows of a printed table and end it with a `...` line. Put a class's example in the class docstring, not
 `__init__`'s; that is the one `__doc__` returns. `tests/test_docstring_examples.py` fails if one is missing,
-and runs each with ELLIPSIS and with `pd`, `ibis` and a sample `transactions` frame in scope.
+and runs each with ELLIPSIS and with `pd`, `ibis` and sample `transactions` in scope: an Ibis table, or a DataFrame for
+the plots.
+
+Except for plots, examples and scripts start from an Ibis table named for what it holds (`transactions`, never `df`),
+and keep joins, filters and per-customer results in the database with `.table`. Call `.df` or `.execute()` only on small
+results.
 
 ## Build & Test Commands
 
