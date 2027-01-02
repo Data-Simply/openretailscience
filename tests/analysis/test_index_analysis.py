@@ -43,10 +43,10 @@ def _with_unknown_ages(df: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([df, unknown], ignore_index=True)
 
 
-def _meadow_farm_index(df: pd.DataFrame | ibis.Table, **kwargs: str) -> IndexAnalysis:
+def _meadow_farm_index(data: pd.DataFrame | ibis.Table, **kwargs: str) -> IndexAnalysis:
     """Index each age band's customer count among Meadow Farm buyers against all customers."""
     return IndexAnalysis(
-        df,
+        data,
         value_col=cols.customer_id,
         group_col=AGE_BAND_COL,
         index_col=BRAND_COL,

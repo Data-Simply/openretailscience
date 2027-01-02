@@ -55,7 +55,7 @@ the gap that nine in ten repeat customers stay within on average.
 ```python exec="on" source="above" session="retention" workdir="docs/examples/data"
 from openretailscience.analysis import DaysBetweenPurchases
 
-gaps = DaysBetweenPurchases(df=orders)
+gaps = DaysBetweenPurchases(data=orders)
 lapse_days = round(gaps.purchases_percentile(0.9))
 lapse_days
 show_value(lapse_days)  # markdown-exec: hide
@@ -96,7 +96,7 @@ second, and so on.
 ```python exec="on" source="above" session="retention" workdir="docs/examples/data"
 from openretailscience.analysis import TransactionChurn
 
-churn = TransactionChurn(df=orders, churn_period=lapse_days).df
+churn = TransactionChurn(data=orders, churn_period=lapse_days).df
 churn.head(6)
 show_table(churn.head(6).round(3))  # markdown-exec: hide
 ```

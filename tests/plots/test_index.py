@@ -237,7 +237,7 @@ class TestIndexPlot:
 
     def test_rejects_data_that_is_not_a_table_with_series_col(self, department_spend):
         """Data that is neither a DataFrame nor an Ibis Table raises a TypeError, also when series_col is set."""
-        with pytest.raises(TypeError, match="df must be either a pandas DataFrame or an Ibis Table"):
+        with pytest.raises(TypeError, match="data must be either a pandas DataFrame or an Ibis Table"):
             _plot_loyalty_index(department_spend.to_dict("list"), series_col="store_format")
 
 

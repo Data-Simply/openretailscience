@@ -24,7 +24,7 @@ class TestLabelByCondition:
         table = ibis.memtable(df)
 
         result = label_by_condition(
-            table=table,
+            data=table,
             condition=table["product_category"] == "toys",
             labeling_strategy="binary",
         )
@@ -52,7 +52,7 @@ class TestLabelByCondition:
         table = ibis.memtable(df)
 
         result = label_by_condition(
-            table=table,
+            data=table,
             label_col="transaction_id",
             condition=table["on_promotion"],
             labeling_strategy="extended",
@@ -88,7 +88,7 @@ class TestLabelByCondition:
         table = ibis.memtable(df)
 
         result = label_by_condition(
-            table=table,
+            data=table,
             label_col="group_id",
             condition=table["has_condition"],
             labeling_strategy=strategy,
@@ -109,7 +109,7 @@ class TestLabelByCondition:
     def test_pandas_table_raises(self):
         """A pandas DataFrame is rejected with the conversion to apply, not a missing-attribute error."""
         df = pd.DataFrame({cols.customer_id: [101, 102], "category": ["Hot Drinks", "Bakery"]})
-        with pytest.raises(TypeError, match=r"table must be an Ibis Table\. Got DataFrame\..*ibis\.memtable\("):
+        with pytest.raises(TypeError, match=r"data must be an Ibis Table\. Got DataFrame\..*ibis\.memtable\("):
             label_by_condition(df, condition=df["category"] == "Hot Drinks")
 
     def test_unknown_labeling_strategy_raises(self):
@@ -119,7 +119,7 @@ class TestLabelByCondition:
         )
 
         with pytest.raises(ValueError, match="labeling_strategy must be one of"):
-            label_by_condition(table=table, condition=table["on_promotion"], labeling_strategy="binray")
+            label_by_condition(data=table, condition=table["on_promotion"], labeling_strategy="binray")
 
     def test_custom_labels_and_column_names(self):
         """Test custom label names and return column name."""
@@ -132,7 +132,7 @@ class TestLabelByCondition:
         table = ibis.memtable(df)
 
         result = label_by_condition(
-            table=table,
+            data=table,
             label_col="store_id",
             condition=table["high_value"],
             return_col="value_segment",
@@ -172,7 +172,7 @@ class TestLabelByCondition:
         table = ibis.memtable(df)
 
         result = label_by_condition(
-            table=table,
+            data=table,
             label_col="customer_id",
             condition=table["premium_product"],
             labeling_strategy="extended",

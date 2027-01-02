@@ -33,14 +33,14 @@ transactions = pd.DataFrame({
 
 # Example 1: Basic RFM Segmentation (10 bins per dimension)
 rfm_basic = RFMSegmentation(
-    df=transactions,
+    data=transactions,
     current_date="2024-07-01"
 )
 results_basic = rfm_basic.df
 
 # Example 2: Custom Bin Counts (5 bins per dimension)
 rfm_5bins = RFMSegmentation(
-    df=transactions,
+    data=transactions,
     current_date="2024-07-01",
     r_segments=5,
     f_segments=5,
@@ -52,7 +52,7 @@ results_5bins = rfm_5bins.df
 # Example 3: Custom Percentile Cut Points
 # Create 4 monetary segments: bottom 50%, 50-80%, 80-95%, top 5%
 rfm_custom = RFMSegmentation(
-    df=transactions,
+    data=transactions,
     current_date="2024-07-01",
     m_segments=[0.50, 0.80, 0.95]  # Creates 4 segments
 )
@@ -60,7 +60,7 @@ results_custom = rfm_custom.df
 
 # Example 4: Filter to Focus on High-Value Customers
 rfm_filtered = RFMSegmentation(
-    df=transactions,
+    data=transactions,
     current_date="2024-07-01",
     min_monetary=500.0
 )
@@ -68,7 +68,7 @@ results_filtered = rfm_filtered.df
 
 # Example 5: Filter to Repeat Customers Only
 rfm_repeat = RFMSegmentation(
-    df=transactions,
+    data=transactions,
     current_date="2024-07-01",
     min_frequency=5
 )
@@ -76,7 +76,7 @@ results_repeat = rfm_repeat.df
 
 # Example 6: Combined Filters with Custom Bins
 rfm_midtier = RFMSegmentation(
-    df=transactions,
+    data=transactions,
     current_date="2024-07-01",
     min_frequency=3,
     max_frequency=10,

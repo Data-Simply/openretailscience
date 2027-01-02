@@ -52,7 +52,7 @@ _PCT_ACV = "__orsm_pct_acv__"
 
 
 def _flagged_cells(
-    df: ibis.Table,
+    data: ibis.Table,
     group_cols: list[str],
     category_cols: list[str],
     category_value: str | float | None,
@@ -62,7 +62,7 @@ def _flagged_cells(
     """Aggregates to group x store cells with weights, the selling flag and one flag per store in each geography."""
     store_col = get_option("column.store_id")
     cell_keys = unique([*group_cols, store_col])
-    cells = weighted_cells(df, cell_keys, store_col, get_option("column.unit_spend"), category_cols, store_acv_col)
+    cells = weighted_cells(data, cell_keys, store_col, get_option("column.unit_spend"), category_cols, store_acv_col)
     has_store = cells[store_col].notnull()  # noqa: PD004 (ibis API)
     columns = {
         _SELLS: selling(cells, cell_keys, cell_keys, store_col),
@@ -178,7 +178,7 @@ class StoreDistributionMetrics:
     denominator includes them. A group no store sells has zero distribution. A zero or NULL denominator gives NaN.
 
     Args:
-        df (pd.DataFrame | ibis.Table): Transaction data. Filter it first to restrict every column to a subset.
+        data (pd.DataFrame | ibis.Table): Transaction data. Filter it first to restrict every column to a subset.
         group_col (str | list[str] | None, optional): Column(s) defining the group measured, e.g. ``"brand_name"``
             or ``["brand_name", "product_id"]``. May include the store or category column. Defaults to None for one
             total row.
@@ -192,7 +192,7 @@ class StoreDistributionMetrics:
             store. Defaults to None.
 
     Raises:
-        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``category_col`` or ``store_acv_col`` is
+        TypeError: If ``data`` is not a pandas DataFrame or an ibis Table, ``category_col`` or ``store_acv_col`` is
             not a string, or ``store_acv_col`` is not numeric.
         ValueError: If a required column or a named column is missing, a ``geography_cols`` column or
             ``category_col`` is not in ``group_col``, or ``category_value`` is given without ``category_col``.
@@ -207,7 +207,7 @@ class StoreDistributionMetrics:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         *,
         group_col: str | list[str] | None = None,
         category_col: str | None = None,
@@ -217,23 +217,23 @@ class StoreDistributionMetrics:
     ) -> None:
         """Builds the lazy metric query."""
         self.table: ibis.Table
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
 
-        group_cols = ensure_columns(df, group_col, "group_col") if group_col is not None else []
-        geo_cols = ensure_columns(df, geography_cols, "geography_cols") if geography_cols is not None else []
+        group_cols = ensure_columns(data, group_col, "group_col") if group_col is not None else []
+        geo_cols = ensure_columns(data, geography_cols, "geography_cols") if geography_cols is not None else []
         ensure_columns_within(geo_cols, group_cols, "geography_cols", "group_col")
         if category_col is not None:
-            ensure_single_column(df, category_col, "category_col")
+            ensure_single_column(data, category_col, "category_col")
             ensure_columns_within([category_col], group_cols, "category_col", "group_col")
         category_cols = [category_col] if category_col is not None else []
         if category_value is not None and len(category_cols) == 0:
             raise ValueError("category_value requires category_col.")
         if store_acv_col is not None:
-            ensure_single_column(df, store_acv_col, "store_acv_col")
-            ensure_numeric_column(df, store_acv_col, "store_acv_col")
-        ensure_data_has_columns(df, [get_option("column.unit_spend"), get_option("column.store_id")])
+            ensure_single_column(data, store_acv_col, "store_acv_col")
+            ensure_numeric_column(data, store_acv_col, "store_acv_col")
+        ensure_data_has_columns(data, [get_option("column.unit_spend"), get_option("column.store_id")])
 
-        cells = _flagged_cells(df, group_cols, category_cols, category_value, geo_cols, store_acv_col)
+        cells = _flagged_cells(data, group_cols, category_cols, category_value, geo_cols, store_acv_col)
         per_group = _per_group(cells, group_cols, category_cols, geo_cols)
         outputs = _outputs(has_category=len(category_cols) > 0, has_category_value=category_value is not None)
         self.table = per_group.select(*group_cols, **outputs)

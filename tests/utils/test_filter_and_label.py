@@ -35,5 +35,5 @@ def test_filter_and_label_by_condition(kwargs, label_col):
 def test_pandas_table_raises():
     """A pandas DataFrame is rejected with the conversion to apply, not a missing-attribute error."""
     df = pd.DataFrame({"product_id": [1, 2], "category": ["toys", "books"]})
-    with pytest.raises(TypeError, match=r"table must be an Ibis Table\. Got DataFrame\..*ibis\.memtable\("):
+    with pytest.raises(TypeError, match=r"data must be an Ibis Table\. Got DataFrame\..*ibis\.memtable\("):
         filter_and_label_by_condition(df, {"Toys": df["category"] == "toys"})

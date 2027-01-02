@@ -54,14 +54,14 @@ class ProductAssociation:
     Examples:
         >>> from openretailscience.analysis import ProductAssociation
         >>> pa = ProductAssociation(
-        ...     df=transactions, value_col="product", group_col="transaction_id", target_item="Whole Milk 2L"
+        ...     data=transactions, value_col="product", group_col="transaction_id", target_item="Whole Milk 2L"
         ... )
         >>> bought_with_milk = pa.df.nlargest(3, "uplift")
     """
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         value_col: str,
         group_col: str | None = None,
         target_item: str | int | list[str | int] | None = None,
@@ -74,7 +74,7 @@ class ProductAssociation:
         """Initialize the ProductAssociation and compute the rules lazily.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data with one row per (group, product) occurrence.
+            data (pd.DataFrame | ibis.Table): Transaction data with one row per (group, product) occurrence.
             value_col (str): Column containing the product identifiers.
             group_col (str | None): Column defining a basket. The default, option
                 ``column.customer_id``, pools everything a customer ever bought into one basket;
@@ -98,15 +98,15 @@ class ProductAssociation:
                 ``data.unknown_customer_value`` option can't be compared with it.
             ValueError: If ``group_col`` or ``value_col`` columns are missing from the data.
         """
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
         group_col = group_col or get_option("column.customer_id")
         required_cols = [group_col, value_col]
-        ensure_data_has_columns(df, required_cols)
+        ensure_data_has_columns(data, required_cols)
         if group_col == get_option("column.customer_id"):
-            df = df.filter(identified_customer_flag(df))
+            data = data.filter(identified_customer_flag(data))
 
         self.table = self._calc_association(
-            df=df,
+            data=data,
             value_col=value_col,
             group_col=group_col,
             target_item=target_item,
@@ -154,7 +154,7 @@ class ProductAssociation:
 
     @staticmethod
     def _calc_association(
-        df: ibis.Table,
+        data: ibis.Table,
         value_col: str,
         group_col: str,
         target_item: str | int | list[str | int] | None = None,
@@ -201,13 +201,13 @@ class ProductAssociation:
                 raise ValueError("target_item cannot be an empty list")
 
             # A str ID fits any non-numeric column (string, uuid, ...); an integer ID needs a numeric one.
-            value_type = df[value_col].type()
+            value_type = data[value_col].type()
             mismatched = [item for item in target_item if isinstance(item, str) == value_type.is_numeric()]
             if len(mismatched) > 0:
                 msg = f"target_item {mismatched[0]!r} doesn't match value_col {value_col!r} ({value_type})."
                 raise ValueError(msg)
 
-        unique_transactions = df.select(_[group_col], _[value_col]).distinct()
+        unique_transactions = data.select(_[group_col], _[value_col]).distinct()
         total_transactions = unique_transactions.alias("t")[group_col].nunique().name("total_count")
 
         product_occurrences = (

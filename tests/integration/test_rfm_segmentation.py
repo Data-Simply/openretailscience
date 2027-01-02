@@ -56,7 +56,7 @@ def test_rfm_segmentation_integration(
     limited_table = transactions_table.limit(1000)
 
     rfm_segmentation = RFMSegmentation(
-        df=limited_table,
+        data=limited_table,
         current_date=current_date,
         r_segments=r_segments,
         f_segments=f_segments,

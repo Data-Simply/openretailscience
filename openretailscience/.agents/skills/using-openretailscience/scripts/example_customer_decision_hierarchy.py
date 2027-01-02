@@ -45,7 +45,7 @@ for category, items in beverages.items():
     product_col[mask] = rng.choice(items, size=mask.sum())
 
 beverage_df = pd.DataFrame({"customer_id": customer_id_col, "transaction_id": transaction_id_col, "product": product_col})
-cdh = CustomerDecisionHierarchy(df=beverage_df, product_col="product", exclude_same_transaction_products=True)
+cdh = CustomerDecisionHierarchy(data=beverage_df, product_col="product", exclude_same_transaction_products=True)
 
 # Example 2: Plotting Vertical Dendrogram
 cdh.plot(title="Beverage Product Substitutability Hierarchy", orientation="top", x_label="Products", y_label="Distance")
@@ -90,7 +90,7 @@ yogurt_extra_df = pd.DataFrame({
     "product": other_type_col[extra_mask] + " " + other_flavor_col[extra_mask],
 })
 yogurt_df = pd.concat([yogurt_df, yogurt_extra_df], ignore_index=True)
-cdh_yogurt = CustomerDecisionHierarchy(df=yogurt_df, product_col="product")
+cdh_yogurt = CustomerDecisionHierarchy(data=yogurt_df, product_col="product")
 
 # What do shoppers stay loyal to? The label that scores highest. Labels are often read from the product name.
 names = pd.Series(yogurt_df["product"].unique(), index=yogurt_df["product"].unique())
@@ -100,7 +100,7 @@ loyalty_to_flavor = cdh_yogurt.partition_strength(names.str.split().str[1])
 # Example 5: Comparing With and Without Transaction Exclusion
 # Only yogurt_df has multi-item transactions, so exclude_same_transaction_products changes nothing on beverage_df.
 cdh_no_exclusion = CustomerDecisionHierarchy(
-    df=yogurt_df, product_col="product", exclude_same_transaction_products=False
+    data=yogurt_df, product_col="product", exclude_same_transaction_products=False
 )
 
 # Example 6: Closest Substitutes and Groups

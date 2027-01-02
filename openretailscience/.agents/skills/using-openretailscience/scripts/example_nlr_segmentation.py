@@ -40,7 +40,7 @@ transactions["units"] = rng.integers(1, 10, size=len(transactions))
 
 # Example 1: Basic NLR Segmentation (default value_col=unit_spend, agg_func=sum)
 nlr_basic = NLRSegmentation(
-    df=transactions,
+    data=transactions,
     period_col="period",
     p1_value="P1",
     p2_value="P2",
@@ -50,7 +50,7 @@ results_basic = nlr_basic.df
 
 # Example 2: Segment by Visit Count (value_col=transaction_id, agg_func=nunique)
 nlr_visits = NLRSegmentation(
-    df=transactions,
+    data=transactions,
     period_col="period",
     p1_value="P1",
     p2_value="P2",
@@ -61,7 +61,7 @@ results_visits = nlr_visits.df
 
 # Example 3: NLR Flow Broken Down by Store (group_col=store_id)
 nlr_grouped = NLRSegmentation(
-    df=transactions,
+    data=transactions,
     period_col="period",
     p1_value="P1",
     p2_value="P2",

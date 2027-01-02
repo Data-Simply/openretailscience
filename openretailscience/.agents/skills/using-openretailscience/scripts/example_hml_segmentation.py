@@ -28,27 +28,27 @@ transactions = pd.concat([transactions, zero_customers], ignore_index=True)
 
 # Example 1: Basic HML Segmentation (Heavy/Medium/Light/Zero)
 seg_basic = HMLSegmentation(
-    df=transactions,
+    data=transactions,
     zero_value_customers="separate_segment"
 )
 results_basic = seg_basic.df
 
 # Example 2: Include Zero-Spend Customers with Light
 seg_include = HMLSegmentation(
-    df=transactions,
+    data=transactions,
     zero_value_customers="include_with_light"
 )
 results_include = seg_include.df
 
 # Example 3: Exclude Zero-Spend Customers
 seg_exclude = HMLSegmentation(
-    df=transactions,
+    data=transactions,
     zero_value_customers="exclude"
 )
 results_exclude = seg_exclude.df
 
 # Example 4: Add Segments Back to Transaction Data
-seg = HMLSegmentation(df=transactions, zero_value_customers="include_with_light")
+seg = HMLSegmentation(data=transactions, zero_value_customers="include_with_light")
 
 transactions_with_segments = transactions.merge(
     seg.df[["customer_id", "segment_name"]],
@@ -61,7 +61,7 @@ transactions_with_id = transactions.copy()
 transactions_with_id["transaction_id"] = range(1, len(transactions_with_id) + 1)
 
 seg_frequency = HMLSegmentation(
-    df=transactions_with_id,
+    data=transactions_with_id,
     value_col="transaction_id",
     agg_func="count"
 )

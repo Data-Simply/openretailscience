@@ -108,7 +108,7 @@ class TestHMLSegmentationGroupCol:
     def test_hml_segments_calculated_within_each_store(self, store_transaction_df):
         """Test that HML segments are calculated independently within each store."""
         hml = HMLSegmentation(
-            df=store_transaction_df,
+            data=store_transaction_df,
             value_col=cols.unit_spend,
             group_col=cols.store_id,
             zero_value_customers="exclude",
@@ -173,7 +173,7 @@ class TestHMLSegmentationGroupCol:
         )
 
         hml = HMLSegmentation(
-            df=df,
+            data=df,
             value_col=cols.unit_spend,
             group_col=cols.store_id,
             zero_value_customers="separate_segment",

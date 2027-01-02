@@ -27,7 +27,7 @@ def test_hml_segmentation_integration(
     limited_table = transactions_table.limit(5000)
 
     hml_segmentation = HMLSegmentation(
-        df=limited_table,
+        data=limited_table,
         value_col="unit_cost",
         agg_func="mean",
         zero_value_customers=zero_value_customers,

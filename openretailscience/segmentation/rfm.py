@@ -41,13 +41,15 @@ class RFMSegmentation:
 
     Examples:
         >>> from openretailscience.segmentation import RFMSegmentation
-        >>> rfm = RFMSegmentation(df=transactions, current_date="2025-07-01", r_segments=5, f_segments=5, m_segments=5)
+        >>> rfm = RFMSegmentation(
+        ...     data=transactions, current_date="2025-07-01", r_segments=5, f_segments=5, m_segments=5
+        ... )
         >>> best_customers = rfm.df[rfm.df["rfm_segment"] == 444]
     """
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         current_date: str | dt.date | None = None,
         r_segments: int | list[float] = 10,
         f_segments: int | list[float] = 10,
@@ -60,7 +62,7 @@ class RFMSegmentation:
         """Computes RFM scores and the composite segment for each customer.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data. Must contain the customer_id,
+            data (pd.DataFrame | ibis.Table): Transaction data. Must contain the customer_id,
                 transaction_date, unit_spend and transaction_id columns.
             current_date (str | datetime.date | None): Reference date for recency, as a
                 "YYYY-MM-DD" string, a date or datetime (its date part), or None (today, UTC).
@@ -79,7 +81,7 @@ class RFMSegmentation:
                 current_date is not an ISO date string, a segment parameter is invalid
                 (out of range, non-numeric, duplicate or unsorted cut points), or a filter
                 bound is out of range.
-            TypeError: If df is not a DataFrame or ibis Table, transaction_date is not a date or
+            TypeError: If data is not a DataFrame or ibis Table, transaction_date is not a date or
                 datetime column, current_date has an invalid type, a segment is neither an int
                 nor a list, a filter bound has the wrong type, or the
                 ``data.unknown_customer_value`` option can't be compared with customer_id.
@@ -91,10 +93,10 @@ class RFMSegmentation:
             cols.unit_spend,
             cols.transaction_id,
         ]
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
 
-        ensure_data_has_columns(df, required_cols)
-        ensure_tznaive_datetime(df, cols.transaction_date)
+        ensure_data_has_columns(data, required_cols)
+        ensure_tznaive_datetime(data, cols.transaction_date)
 
         current_date = (
             dt.datetime.now(dt.UTC).date() if current_date is None else ensure_date(current_date, "current_date")
@@ -114,7 +116,7 @@ class RFMSegmentation:
         self.min_frequency = min_frequency
         self.max_frequency = max_frequency
 
-        self.table = self._compute_rfm(df.filter(identified_customer_flag(df)), current_date)
+        self.table = self._compute_rfm(data.filter(identified_customer_flag(data)), current_date)
 
     def _validate_segments(self, segments: int | list[float], param_name: str) -> None:
         """Validates segment parameters.
@@ -213,11 +215,11 @@ class RFMSegmentation:
             )
             raise ValueError(msg)
 
-    def _compute_rfm(self, df: ibis.Table, current_date: dt.date) -> ibis.Table:
+    def _compute_rfm(self, data: ibis.Table, current_date: dt.date) -> ibis.Table:
         """Computes the RFM metrics and scores customers accordingly.
 
         Args:
-            df (ibis.Table): The transaction data table.
+            data (ibis.Table): The transaction data table.
             current_date (datetime.date): The reference date for calculating recency.
 
         Returns:
@@ -228,12 +230,12 @@ class RFMSegmentation:
         cols = ColumnHelper()
         current_date_expr = ibis.literal(current_date)
 
-        customer_metrics = df.group_by(cols.customer_id).aggregate(
-            recency_days=current_date_expr.delta(df[cols.transaction_date].max().cast("date"), unit="day").cast(
+        customer_metrics = data.group_by(cols.customer_id).aggregate(
+            recency_days=current_date_expr.delta(data[cols.transaction_date].max().cast("date"), unit="day").cast(
                 "int32",
             ),
-            frequency=df[cols.transaction_id].nunique(),
-            monetary=df[cols.unit_spend].sum(),
+            frequency=data[cols.transaction_id].nunique(),
+            monetary=data[cols.unit_spend].sum(),
         )
 
         customer_metrics = decimals_to_float(customer_metrics, keys=[cols.customer_id])
@@ -280,7 +282,7 @@ class RFMSegmentation:
 
     def _compute_score(
         self,
-        table: ibis.Table,
+        data: ibis.Table,
         column: str,
         segments: int | list[float],
         ascending: bool = True,
@@ -293,7 +295,7 @@ class RFMSegmentation:
         are cast to int64 so both branches share a dtype.
 
         Args:
-            table (ibis.Table): The table containing the data.
+            data (ibis.Table): The table containing the data.
             column (str): The column name to compute scores for.
             segments (int | list[float]): Either number of bins or list of cut points.
             ascending (bool): Order the scoring window by value ascending.
@@ -303,7 +305,7 @@ class RFMSegmentation:
         """
         order_fn = ibis.asc if ascending else ibis.desc
         window = ibis.window(
-            order_by=[order_fn(table[column]), ibis.asc(table[ColumnHelper().customer_id])],
+            order_by=[order_fn(data[column]), ibis.asc(data[ColumnHelper().customer_id])],
         )
 
         if isinstance(segments, numbers.Integral):

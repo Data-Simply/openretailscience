@@ -62,7 +62,7 @@ class TestCohortAnalysis:
     def test_cohort_computation(self, transactions_df, expected_results_df):
         """Tests cohort computation logic and compares output with expected DataFrame."""
         cohort = CohortAnalysis(
-            df=transactions_df,
+            data=transactions_df,
             aggregation_column="unit_spend",
             agg_func="nunique",
             period="month",
@@ -90,7 +90,7 @@ class TestCohortAnalysis:
             },
         )
         result = CohortAnalysis(
-            df=transactions_df,
+            data=transactions_df,
             aggregation_column="customer_id",
             agg_func="nunique",
             period="week",
@@ -112,7 +112,7 @@ class TestCohortAnalysis:
         df = pd.DataFrame({"customer_id": [1, 2, 3], "unit_spend": [10, 20, 30]})
         with pytest.raises(ValueError, match="Input data is missing required columns"):
             CohortAnalysis(
-                df=df,
+                data=df,
                 aggregation_column="unit_spend",
             )
 
@@ -137,14 +137,14 @@ class TestCohortAnalysis:
                 "unit_spend": [12.50, 30.00],
             },
         )
-        with pytest.raises(ValueError, match="no rows with an identified customer_id"):
-            CohortAnalysis(df=df, aggregation_column="unit_spend")
+        with pytest.raises(ValueError, match="data has no rows with an identified customer_id"):
+            CohortAnalysis(data=df, aggregation_column="unit_spend")
 
     def test_invalid_period(self, transactions_df):
         """Test if an invalid period raises an error."""
         with pytest.raises(ValueError, match=r"period must be one of .*'fortnight'"):
             CohortAnalysis(
-                df=transactions_df,
+                data=transactions_df,
                 aggregation_column="unit_spend",
                 period="fortnight",
             )
@@ -155,8 +155,8 @@ class TestCohortAnalysis:
         The full alias/case matrix is owned by tests/core/test_validation.py::TestEnsurePeriod; this only
         checks CohortAnalysis threads the canonical word downstream rather than the raw input.
         """
-        variant = CohortAnalysis(df=transactions_df, aggregation_column="unit_spend", period="MoNtH").df
-        expected = CohortAnalysis(df=transactions_df, aggregation_column="unit_spend", period="month").df
+        variant = CohortAnalysis(data=transactions_df, aggregation_column="unit_spend", period="MoNtH").df
+        expected = CohortAnalysis(data=transactions_df, aggregation_column="unit_spend", period="month").df
         pdt.assert_frame_equal(variant, expected)
 
     def test_cohort_percentage_normalizes_each_cohort_to_own_period_zero(self, transactions_df):
@@ -165,7 +165,7 @@ class TestCohortAnalysis:
         Rows for months with no first-time customers (2023-03, 2023-04) are 0 up to the end of the data.
         """
         cohort = CohortAnalysis(
-            df=transactions_df,
+            data=transactions_df,
             aggregation_column="unit_spend",
             agg_func="nunique",
             period="month",
@@ -206,7 +206,7 @@ class TestCohortAnalysis:
         )
 
         cohort = CohortAnalysis(
-            df=df,
+            data=df,
             aggregation_column="unit_spend",
             agg_func="sum",
             period="month",
@@ -238,7 +238,7 @@ class TestCohortAnalysis:
 
         with option_context("column.customer_id", "cust_id", "column.transaction_date", "txn_date"):
             result = CohortAnalysis(
-                df=custom_transactions_df,
+                data=custom_transactions_df,
                 aggregation_column="spend_amount",
                 agg_func="nunique",
                 period="month",

@@ -34,7 +34,7 @@ VALID_SORT_BY = ("group", "value")
 
 
 def plot(  # noqa: PLR0913, PLR0917
-    df: pd.DataFrame | ibis.Table,
+    data: pd.DataFrame | ibis.Table,
     value_col: str,
     group_col: str,
     index_col: str,
@@ -71,7 +71,7 @@ def plot(  # noqa: PLR0913, PLR0917
     ``value_to_index`` row has it. Rows with a null ``group_col`` are left out of both totals.
 
     Args:
-        df (pd.DataFrame | ibis.Table): The data to plot.
+        data (pd.DataFrame | ibis.Table): The data to plot.
         value_col (str): The column to aggregate.
         group_col (str): The column whose values get a bar each.
         index_col (str): The column that defines the subset (e.g., "brand").
@@ -125,7 +125,7 @@ def plot(  # noqa: PLR0913, PLR0917
 
     Raises:
         ValueError: If sort_by is not "group", "value", or None.
-        TypeError: If df is not a pandas DataFrame or an Ibis Table.
+        TypeError: If data is not a pandas DataFrame or an Ibis Table.
         ValueError: If a column is missing or series_col is group_col.
         ValueError: If agg_func is not one of "sum", "mean", "max", "min", or "nunique", or has no numeric
             result for value_col.
@@ -145,13 +145,14 @@ def plot(  # noqa: PLR0913, PLR0917
     Examples:
         >>> from openretailscience.plots import index
         >>> ax = index.plot(
-        ...     df=transactions, value_col="unit_spend", group_col="category", index_col="store_id", value_to_index=101,
+        ...     data=transactions, value_col="unit_spend", group_col="category", index_col="store_id",
+        ...     value_to_index=101,
         ...     eyebrow="Store 101", title="Category mix against the chain", subtitle="Index, 100 = chain average",
         ... )
     """
-    table = ensure_ibis_table(df)
+    table = ensure_ibis_table(data)
     sort_by, sort_order = _validate_display_args(
-        table=table,
+        data=table,
         group_col=group_col,
         series_col=series_col,
         sort_by=sort_by,
@@ -265,7 +266,7 @@ def plot(  # noqa: PLR0913, PLR0917
 
 def _validate_display_args(
     *,
-    table: ibis.Table,
+    data: ibis.Table,
     group_col: str,
     series_col: str | None,
     sort_by: str | None,
@@ -282,7 +283,7 @@ def _validate_display_args(
     """Check plot's display arguments before any query runs, and return the canonical sort options.
 
     Args:
-        table (ibis.Table): The plot's data, for checking that ``series_col`` exists.
+        data (ibis.Table): The plot's data, for checking that ``series_col`` exists.
         group_col (str): plot's ``group_col``.
         series_col (str | None): plot's ``series_col``.
         sort_by (str | None): plot's ``sort_by``, any case.
@@ -305,7 +306,7 @@ def _validate_display_args(
     sort_by = None if sort_by is None else ensure_value_choice(sort_by, VALID_SORT_BY, "sort_by")
     sort_order = ensure_value_choice(sort_order, VALID_SORT_ORDERS, "sort_order")
     if series_col is not None:
-        ensure_columns(table, series_col, "series_col")
+        ensure_columns(data, series_col, "series_col")
         if series_col == group_col:
             raise ValueError("series_col must differ from group_col")
         if sort_by == "value":

@@ -50,7 +50,7 @@ bought is treated as one basket.
 from openretailscience.analysis import ProductAssociation
 
 companions = ProductAssociation(
-    df=groceries,
+    data=groceries,
     value_col="product_name",
     group_col="transaction_id",
     target_item="Tortilla Wraps",
@@ -90,7 +90,7 @@ example uses 100, about two a week.
 
 ```python exec="on" source="above" session="product_association" workdir="docs/examples/data"
 companions = ProductAssociation(
-    df=groceries,
+    data=groceries,
     value_col="product_name",
     group_col="transaction_id",
     target_item="Tortilla Wraps",

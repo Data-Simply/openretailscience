@@ -47,7 +47,7 @@ To run the same analysis on a table in your data warehouse rather than a pandas 
 ```python exec="on" source="above" session="brand_affinity" workdir="docs/examples/data"
 from openretailscience.analysis import ProductAssociation
 
-pairs = ProductAssociation(df=jeans, value_col="brand_name").df
+pairs = ProductAssociation(data=jeans, value_col="brand_name").df
 pairs.head(3)
 show_table(pairs.head(3).round(3))  # markdown-exec: hide
 ```

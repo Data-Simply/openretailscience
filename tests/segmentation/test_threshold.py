@@ -24,7 +24,7 @@ class TestThresholdSegmentation:
         thresholds = [0.5, 1]
         segments = ["Low", "High"]
         seg = ThresholdSegmentation(
-            df=df,
+            data=df,
             thresholds=thresholds,
             segments=segments,
             value_col=cols.unit_spend,
@@ -45,7 +45,7 @@ class TestThresholdSegmentation:
         agg_func = "nunique"
 
         my_seg = ThresholdSegmentation(
-            df=df,
+            data=df,
             value_col=value_col,
             agg_func=agg_func,
             thresholds=[0.2, 0.8, 1],
@@ -131,7 +131,7 @@ class TestThresholdSegmentation:
 
         with option_context("column.customer_id", "buyer_id", "column.unit_spend", "spend_amount"):
             seg = ThresholdSegmentation(
-                df=df,
+                data=df,
                 thresholds=thresholds,
                 segments=segments,
             )
@@ -153,7 +153,7 @@ class TestThresholdSegmentation:
         segments = ["Low", "High"]
 
         seg = ThresholdSegmentation(
-            df=df,
+            data=df,
             thresholds=thresholds,
             segments=segments,
             zero_value_customers="exclude",
@@ -243,7 +243,7 @@ class TestThresholdSegmentationGroupCol:
     def test_segments_calculated_within_each_group(self, store_transaction_df):
         """Test that segments are calculated independently within each store group."""
         seg = ThresholdSegmentation(
-            df=store_transaction_df,
+            data=store_transaction_df,
             value_col=cols.unit_spend,
             thresholds=[0.5, 1.0],
             segments=["Low", "High"],
@@ -272,7 +272,7 @@ class TestThresholdSegmentationGroupCol:
         store_transaction_df["category_id"] = [301, 301, 301, 301, 301, 301]
 
         seg = ThresholdSegmentation(
-            df=store_transaction_df,
+            data=store_transaction_df,
             value_col=cols.unit_spend,
             thresholds=[0.5, 1.0],
             segments=["Low", "High"],
@@ -300,7 +300,7 @@ class TestThresholdSegmentationGroupCol:
         )
 
         seg = ThresholdSegmentation(
-            df=df,
+            data=df,
             value_col=cols.unit_spend,
             thresholds=[0.5, 1.0],
             segments=["Low", "High"],
@@ -332,7 +332,7 @@ class TestThresholdSegmentationGroupCol:
 
         with pytest.raises(ValueError, match="group_col references columns not present in the data"):
             ThresholdSegmentation(
-                df=df,
+                data=df,
                 value_col=cols.unit_spend,
                 thresholds=[0.5, 1.0],
                 segments=["Low", "High"],

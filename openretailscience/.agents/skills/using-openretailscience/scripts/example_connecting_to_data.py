@@ -144,7 +144,7 @@ def example_pandas_path():
     """Every module also accepts a plain pandas DataFrame for small extracts."""
     from openretailscience.segmentation.rfm import RFMSegmentation
 
-    rfm = RFMSegmentation(df=sample_transactions, current_date="2024-01-01")
+    rfm = RFMSegmentation(data=sample_transactions, current_date="2024-01-01")
     return rfm
 
 

@@ -45,7 +45,7 @@ class TestNLRSegmentation:
     def test_basic_segmentation(self, transaction_df, expected_df):
         """Test customers are classified as New, Repeating, or Lapsed with correct aggregated values."""
         seg = NLRSegmentation(
-            df=transaction_df,
+            data=transaction_df,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -55,7 +55,7 @@ class TestNLRSegmentation:
     def test_segment_names_are_exhaustive(self, transaction_df):
         """Test that every customer receives a known segment — no NULLs or unknown values."""
         seg = NLRSegmentation(
-            df=transaction_df,
+            data=transaction_df,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -76,7 +76,7 @@ class TestNLRSegmentation:
             },
         )
         seg = NLRSegmentation(
-            df=df,
+            data=df,
             period_col="quarter",
             p1_value="Q1",
             p2_value="Q2",
@@ -104,7 +104,7 @@ class TestNLRSegmentation:
             },
         )
         seg = NLRSegmentation(
-            df=df,
+            data=df,
             period_col="period",
             p1_value="P1",
             p2_value="P2",
@@ -132,7 +132,7 @@ class TestNLRSegmentation:
             },
         )
         seg = NLRSegmentation(
-            df=df,
+            data=df,
             period_col="period",
             p1_value="P1",
             p2_value="P2",
@@ -163,7 +163,7 @@ class TestNLRSegmentation:
         """Test that ValueError naming required_cols is raised when a required column is missing."""
         df = pd.DataFrame(columns)
         with pytest.raises(ValueError, match="Input data is missing required columns"):
-            NLRSegmentation(df=df, period_col="year", p1_value=2023, p2_value=2024)
+            NLRSegmentation(data=df, period_col="year", p1_value=2023, p2_value=2024)
 
     @pytest.mark.parametrize(
         ("p1_value", "p2_value"),
@@ -178,7 +178,7 @@ class TestNLRSegmentation:
     def test_raises_when_p1_equals_p2(self, transaction_df, p1_value, p2_value):
         """Test that ValueError is raised when p1_value and p2_value are the same."""
         with pytest.raises(ValueError, match="must be different"):
-            NLRSegmentation(df=transaction_df, period_col="year", p1_value=p1_value, p2_value=p2_value)
+            NLRSegmentation(data=transaction_df, period_col="year", p1_value=p1_value, p2_value=p2_value)
 
     def test_empty_result_when_no_transactions_match_periods(self):
         """Test that an empty DataFrame is returned when no transactions match the given periods."""
@@ -190,7 +190,7 @@ class TestNLRSegmentation:
             },
         )
         seg = NLRSegmentation(
-            df=df,
+            data=df,
             period_col="quarter",
             p1_value="Q3",
             p2_value="Q4",
@@ -214,17 +214,17 @@ class TestNLRSegmentation:
         df = transaction_df.assign(store_name=["Camden", "Leeds", "Camden", "York", "Leeds", "York", "York", "Camden"])
         with pytest.raises(ValueError, match=match):
             NLRSegmentation(
-                df=df, period_col="year", p1_value=2023, p2_value=2024, value_col=value_col, agg_func=agg_func
+                data=df, period_col="year", p1_value=2023, p2_value=2024, value_col=value_col, agg_func=agg_func
             )
 
     @pytest.mark.parametrize("agg_func", ["SUM", "Sum", "MEAN", "MAX", "Count", "NUnique"])
     def test_agg_func_case_insensitive(self, transaction_df, agg_func):
         """Mixed-case agg_func produces identical output to the lowercase form."""
         lower = NLRSegmentation(
-            df=transaction_df, period_col="year", p1_value=2023, p2_value=2024, agg_func=agg_func.lower()
+            data=transaction_df, period_col="year", p1_value=2023, p2_value=2024, agg_func=agg_func.lower()
         ).df.sort_values(cols.customer_id, ignore_index=True)
         upper = NLRSegmentation(
-            df=transaction_df, period_col="year", p1_value=2023, p2_value=2024, agg_func=agg_func
+            data=transaction_df, period_col="year", p1_value=2023, p2_value=2024, agg_func=agg_func
         ).df.sort_values(cols.customer_id, ignore_index=True)
         assert_frame_equal(upper, lower)
 
@@ -238,7 +238,7 @@ class TestNLRSegmentation:
             },
         )
         seg = NLRSegmentation(
-            df=df,
+            data=df,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -266,7 +266,7 @@ class TestNLRSegmentation:
             },
         )
         seg = NLRSegmentation(
-            df=df,
+            data=df,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -291,7 +291,7 @@ class TestNLRSegmentation:
         """Test that the original DataFrame is not modified."""
         original_df = transaction_df.copy()
         seg = NLRSegmentation(
-            df=transaction_df,
+            data=transaction_df,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -302,7 +302,7 @@ class TestNLRSegmentation:
     def test_table_property_returns_ibis_table_with_expected_columns(self, transaction_df):
         """Test that the table property returns an ibis Table with the expected schema."""
         seg = NLRSegmentation(
-            df=transaction_df,
+            data=transaction_df,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -318,7 +318,7 @@ class TestNLRSegmentation:
         """Test that an ibis Table can be passed directly as input."""
         table = ibis.memtable(transaction_df)
         seg = NLRSegmentation(
-            df=table,
+            data=table,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -338,7 +338,7 @@ class TestNLRSegmentation:
     def test_ibis_scalar_period_values(self, transaction_df, expected_df, p1_value, p2_value):
         """Test that ibis Scalar and mixed ibis/plain period values produce correct segments."""
         seg = NLRSegmentation(
-            df=transaction_df,
+            data=transaction_df,
             period_col="year",
             p1_value=p1_value,
             p2_value=p2_value,
@@ -394,7 +394,7 @@ class TestNLRSegmentationGroupCol:
     def test_segments_calculated_within_each_group(self, store_transaction_df, group_col):
         """Test that NLR segments are calculated independently within each group."""
         seg = NLRSegmentation(
-            df=store_transaction_df,
+            data=store_transaction_df,
             period_col="year",
             p1_value=2023,
             p2_value=2024,
@@ -435,7 +435,7 @@ class TestNLRSegmentationGroupCol:
         )
         with pytest.raises(ValueError, match="group_col references columns not present in the data"):
             NLRSegmentation(
-                df=df,
+                data=df,
                 period_col="year",
                 p1_value=2023,
                 p2_value=2024,

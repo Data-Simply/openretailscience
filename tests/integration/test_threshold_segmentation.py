@@ -30,7 +30,7 @@ def test_threshold_segmentation_integration(
     limited_table = transactions_table.limit(1000)
 
     threshold_segmentation = ThresholdSegmentation(
-        df=limited_table,
+        data=limited_table,
         thresholds=[0.5, 1.0],
         segments=["Low", "High"],
         value_col=cols.unit_spend,

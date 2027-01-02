@@ -28,13 +28,13 @@ for items, category_prob in categories.values():
 
 df = pd.concat(category_frames, ignore_index=True).drop_duplicates(ignore_index=True)
 df["customer_id"] = rng.integers(1, 200, size=len(df))
-pa = ProductAssociation(df=df, value_col="product", group_col="transaction_id")
+pa = ProductAssociation(data=df, value_col="product", group_col="transaction_id")
 
 top_assoc = pa.df.nlargest(10, "uplift")
 
 # Example 2: Filtered Analysis - Strong Associations Only
 pa_filtered = ProductAssociation(
-    df=df,
+    data=df,
     value_col="product",
     group_col="transaction_id",
     min_occurrences=20,  # Product in at least 20 transactions
@@ -46,22 +46,22 @@ pa_filtered = ProductAssociation(
 
 # Example 3: Targeted Analysis - What Goes With Milk?
 pa_milk = ProductAssociation(
-    df=df, value_col="product", group_col="transaction_id", target_item="Milk", min_confidence=0.15
+    data=df, value_col="product", group_col="transaction_id", target_item="Milk", min_confidence=0.15
 )
 
 # Example 4: Customer-Level vs Transaction-Level Analysis
 # Transaction-level: same basket
 pa_transaction = ProductAssociation(
-    df=df, value_col="product", group_col="transaction_id", target_item="Coffee", min_confidence=0.15
+    data=df, value_col="product", group_col="transaction_id", target_item="Coffee", min_confidence=0.15
 )
 
 # Customer-level: same customer across all purchases
 pa_customer = ProductAssociation(
-    df=df, value_col="product", group_col="customer_id", target_item="Coffee", min_confidence=0.15
+    data=df, value_col="product", group_col="customer_id", target_item="Coffee", min_confidence=0.15
 )
 
 # Example 5: Deep Dive - Specific Product Pair
-pa_all = ProductAssociation(df=df, value_col="product", group_col="transaction_id")
+pa_all = ProductAssociation(data=df, value_col="product", group_col="transaction_id")
 
 # Find a specific pair regardless of column order
 bread_butter = pa_all.df[

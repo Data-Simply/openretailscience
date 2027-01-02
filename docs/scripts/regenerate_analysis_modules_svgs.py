@@ -102,7 +102,7 @@ def regenerate_hml_segmentation(transactions: pd.DataFrame) -> None:
 
 def regenerate_threshold_segmentation(transactions: pd.DataFrame) -> None:
     thresh = ThresholdSegmentation(
-        df=transactions,
+        data=transactions,
         thresholds=[0.25, 0.50, 0.75, 1.0],
         segments=["Bronze", "Silver", "Gold", "Platinum"],
         zero_value_customers="separate_segment",
@@ -274,7 +274,7 @@ def regenerate_gain_loss() -> None:
     gl_df = pd.DataFrame(rows, columns=["customer_id", "unit_spend", "brand", "period"])
 
     gain_loss = GainLoss(
-        df=gl_df,
+        data=gl_df,
         period_col="period",
         p1_value="p1",
         p2_value="p2",

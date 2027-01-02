@@ -19,7 +19,7 @@ df = pd.DataFrame({
 
 # Example 1: Product Range Review
 ranker = CompositeRank(
-    df=df,
+    data=df,
     rank_cols=[
         ("weekly_sales", "desc"),  # Higher is better
         ("margin_pct", "desc"),  # Higher is better
@@ -31,5 +31,5 @@ ranker = CompositeRank(
 
 # Example 2: Conservative Ranking (Min Aggregation)
 ranker_min = CompositeRank(
-    df=df, rank_cols=[("weekly_sales", "desc"), ("margin_pct", "desc")], agg_func="min", ignore_ties=False
+    data=df, rank_cols=[("weekly_sales", "desc"), ("margin_pct", "desc")], agg_func="min", ignore_ties=False
 )

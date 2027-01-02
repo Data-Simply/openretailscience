@@ -59,7 +59,7 @@ class IndexAnalysis:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         value_col: str,
         group_col: str,
         index_col: str,
@@ -70,7 +70,7 @@ class IndexAnalysis:
         """Build the index query; it runs when ``df`` is read.
 
         Args:
-            df (pd.DataFrame | ibis.Table): The data, e.g. one row per transaction line or per customer.
+            data (pd.DataFrame | ibis.Table): The data, e.g. one row per transaction line or per customer.
             value_col (str): The column to aggregate, e.g. ``unit_spend``, or ``customer_id`` with
                 ``agg_func="nunique"`` to count customers.
             group_col (str): The column whose values are indexed, e.g. ``age_band``.
@@ -82,14 +82,14 @@ class IndexAnalysis:
                 e.g. ``region``. Defaults to None.
 
         Raises:
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, or ``value_col`` is the customer column
+            TypeError: If ``data`` is not a pandas DataFrame or an Ibis Table, or ``value_col`` is the customer column
                 and the ``data.unknown_customer_value`` option can't be compared with it.
             ValueError: If a column is missing, ``subgroup_col`` is ``group_col``, or ``agg_func`` is not one
                 of the valid options or has no numeric result for ``value_col`` (e.g. "sum" of a text column).
             ibis.common.exceptions.IbisTypeError: If ``value_to_index`` can't be compared with ``index_col``
                 (e.g. an int on a text column).
         """
-        table = ensure_ibis_table(df)
+        table = ensure_ibis_table(data)
         ensure_columns(table, value_col, "value_col")
         ensure_columns(table, group_col, "group_col")
         ensure_columns(table, index_col, "index_col")

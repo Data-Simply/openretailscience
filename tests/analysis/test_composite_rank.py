@@ -73,7 +73,7 @@ class TestCompositeRank:
         )
 
         # Create instance with mean aggregation
-        cr = CompositeRank(df=df, rank_cols=rank_cols, agg_func="mean", ignore_ties=False)
+        cr = CompositeRank(data=df, rank_cols=rank_cols, agg_func="mean", ignore_ties=False)
 
         # Extract only the relevant columns for comparison
         result_subset = cr.df.sort_values("product_id").reset_index(drop=True)
@@ -83,7 +83,7 @@ class TestCompositeRank:
     def test_string_column_specs(self, simple_df):
         """Test that the class accepts string column specifications."""
         # Test with just column names (should default to ascending)
-        cr = CompositeRank(df=simple_df, rank_cols=["spend", "customers"], agg_func="mean", ignore_ties=False)
+        cr = CompositeRank(data=simple_df, rank_cols=["spend", "customers"], agg_func="mean", ignore_ties=False)
 
         result = cr.df.sort_values("product_id").reset_index(drop=True)
 
@@ -109,7 +109,7 @@ class TestCompositeRank:
             },
         )
 
-        cr_with_ties = CompositeRank(df=df, rank_cols=[("spend", "desc")], agg_func="mean", ignore_ties=False)
+        cr_with_ties = CompositeRank(data=df, rank_cols=[("spend", "desc")], agg_func="mean", ignore_ties=False)
 
         result_with_ties = cr_with_ties.df.sort_values("product_id").reset_index(drop=True)
 
@@ -141,7 +141,7 @@ class TestCompositeRank:
             expected[f"{col}_rank"] = values.rank(method="min", ascending=ascending, na_option="bottom").astype("int64")
         expected["composite_rank"] = expected[rank_names].agg(agg_func, axis=1)
 
-        result = CompositeRank(df=lines, rank_cols=rank_cols, agg_func=agg_func, group_col=group_col).df
+        result = CompositeRank(data=lines, rank_cols=rank_cols, agg_func=agg_func, group_col=group_col).df
 
         pd.testing.assert_frame_equal(
             result[[LINE_COL, *rank_names, "composite_rank"]].sort_values(LINE_COL, ignore_index=True),
@@ -154,7 +154,9 @@ class TestCompositeRank:
         group_cols = [] if group_col is None else [group_col] if isinstance(group_col, str) else group_col
         rank_names = [f"{col}_rank" for col, _ in rank_cols]
 
-        result = CompositeRank(df=lines, rank_cols=rank_cols, agg_func="mean", ignore_ties=True, group_col=group_col).df
+        result = CompositeRank(
+            data=lines, rank_cols=rank_cols, agg_func="mean", ignore_ties=True, group_col=group_col
+        ).df
 
         for col, sort_order in rank_cols:
             values = result[col] if group_col is None else result.groupby(group_col, dropna=False)[col]
@@ -187,7 +189,7 @@ class TestCompositeRank:
         rank_cols = [("spend", "desc"), ("customers", "desc"), ("profit", "desc")]
 
         # Create instance with specified aggregation function
-        cr = CompositeRank(df=df, rank_cols=rank_cols, agg_func=agg_func, ignore_ties=False)
+        cr = CompositeRank(data=df, rank_cols=rank_cols, agg_func=agg_func, ignore_ties=False)
         result = cr.df.sort_values("product_id").reset_index(drop=True)
 
         # Create expected results DataFrame
@@ -243,12 +245,12 @@ class TestCompositeRank:
     def test_invalid_inputs(self, simple_df, rank_cols, agg_func, expected_error_pattern):
         """Test behavior with various invalid inputs."""
         with pytest.raises(ValueError, match=expected_error_pattern):
-            CompositeRank(df=simple_df, rank_cols=rank_cols, agg_func=agg_func, ignore_ties=False)
+            CompositeRank(data=simple_df, rank_cols=rank_cols, agg_func=agg_func, ignore_ties=False)
 
     @pytest.mark.parametrize("sort_order", ["ASC", "Asc", "ASCENDING"])
     def test_sort_order_case_insensitive_ascending(self, simple_df, sort_order):
         """Uppercase ascending sort_order values produce true ascending ranks (regression for #429 bug)."""
-        cr = CompositeRank(df=simple_df, rank_cols=[("spend", sort_order)], agg_func="mean")
+        cr = CompositeRank(data=simple_df, rank_cols=[("spend", sort_order)], agg_func="mean")
         result = cr.df.sort_values("product_id").reset_index(drop=True)
         # spend = [100, 150, 75] → ascending ranks are [2, 3, 1]
         assert result["spend_rank"].tolist() == [2, 3, 1]
@@ -257,8 +259,8 @@ class TestCompositeRank:
     def test_agg_func_case_insensitive(self, simple_df, agg_func):
         """Mixed-case agg_func produces identical output to the lowercase form (regression for #429 bug)."""
         rank_cols = [("spend", "desc"), ("customers", "desc")]
-        upper = CompositeRank(df=simple_df, rank_cols=rank_cols, agg_func=agg_func).df
-        lower = CompositeRank(df=simple_df, rank_cols=rank_cols, agg_func=agg_func.lower()).df
+        upper = CompositeRank(data=simple_df, rank_cols=rank_cols, agg_func=agg_func).df
+        lower = CompositeRank(data=simple_df, rank_cols=rank_cols, agg_func=agg_func.lower()).df
         pd.testing.assert_frame_equal(upper, lower)
 
     def test_ibis_table_input(self, simple_df):
@@ -268,7 +270,7 @@ class TestCompositeRank:
 
         # Create CompositeRank instance
         cr = CompositeRank(
-            df=ibis_table,
+            data=ibis_table,
             rank_cols=[("spend", "desc"), ("customers", "desc")],
             agg_func="mean",
             ignore_ties=False,
@@ -288,7 +290,7 @@ class TestCompositeRank:
 
         # Global ranking
         global_ranker = CompositeRank(
-            df=df,
+            data=df,
             rank_cols=[("sales", "desc")],
             agg_func="mean",
             group_col=None,
@@ -297,7 +299,7 @@ class TestCompositeRank:
 
         # Group-based ranking
         group_ranker = CompositeRank(
-            df=df,
+            data=df,
             rank_cols=[("sales", "desc")],
             agg_func="mean",
             group_col="category",
@@ -342,7 +344,7 @@ class TestCompositeRank:
         """Test behavior with an invalid group column."""
         with pytest.raises(ValueError, match=r"\['non_existent_group'\]"):
             CompositeRank(
-                df=simple_df,
+                data=simple_df,
                 rank_cols=[("spend", "desc")],
                 agg_func="mean",
                 group_col="non_existent_group",
@@ -356,7 +358,7 @@ class TestCompositeRank:
         """Test behavior with invalid group_col type."""
         with pytest.raises(TypeError, match="group_col must be a string or list of strings"):
             CompositeRank(
-                df=simple_df,
+                data=simple_df,
                 rank_cols=[("spend", "desc")],
                 agg_func="mean",
                 group_col=invalid_group_col,
@@ -373,7 +375,7 @@ class TestCompositeRank:
         """Test behavior with invalid group_col values."""
         with pytest.raises(ValueError, match=expected_error_message):
             CompositeRank(
-                df=simple_df,
+                data=simple_df,
                 rank_cols=[("spend", "desc")],
                 agg_func="mean",
                 group_col=invalid_group_col,
@@ -392,7 +394,7 @@ class TestCompositeRank:
         )
 
         ranker = CompositeRank(
-            df=df,
+            data=df,
             rank_cols=[("sales", "desc"), ("margin", "desc")],
             agg_func="mean",
             group_col="category",
@@ -439,7 +441,7 @@ class TestCompositeRank:
         )
 
         ranker = CompositeRank(
-            df=df,
+            data=df,
             rank_cols=[("sales", "desc"), ("margin", "desc")],
             agg_func=agg_func,
             group_col="category",
@@ -477,7 +479,7 @@ class TestCompositeRank:
         )
 
         ranker = CompositeRank(
-            df=df,
+            data=df,
             rank_cols=[("sales", "desc")],
             agg_func="mean",
             group_col="category",
@@ -513,7 +515,7 @@ class TestCompositeRank:
         ibis_table = ibis.memtable(df)
 
         ranker = CompositeRank(
-            df=ibis_table,
+            data=ibis_table,
             rank_cols=[("sales", "desc")],
             agg_func="mean",
             group_col="category",
@@ -557,7 +559,7 @@ class TestCompositeRank:
         )
 
         ranker = CompositeRank(
-            df=df,
+            data=df,
             rank_cols=[("sales", "desc")],
             agg_func="mean",
             group_col=["region", "category"],  # Group by both region and category

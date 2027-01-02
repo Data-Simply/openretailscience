@@ -36,7 +36,7 @@ class ThresholdSegmentation:
     Examples:
         >>> from openretailscience.segmentation import ThresholdSegmentation
         >>> quartiles = ThresholdSegmentation(
-        ...     df=transactions, thresholds=[0.25, 0.5, 0.75, 1.0], segments=["Q1_Bottom", "Q2", "Q3", "Q4_Top"]
+        ...     data=transactions, thresholds=[0.25, 0.5, 0.75, 1.0], segments=["Q1_Bottom", "Q2", "Q3", "Q4_Top"]
         ... )
         >>> quartiles.df
              customer_id  unit_spend segment_name
@@ -47,7 +47,7 @@ class ThresholdSegmentation:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         thresholds: list[float],
         segments: list[str],
         value_col: str | None = None,
@@ -64,7 +64,7 @@ class ThresholdSegmentation:
         different segments.
 
         Args:
-            df (pd.DataFrame | ibis.Table): A dataframe with the transaction data. The dataframe must contain a
+            data (pd.DataFrame | ibis.Table): A dataframe with the transaction data. The dataframe must contain a
                 customer_id column.
             thresholds (list[float]): The percentile thresholds for segmentation, one per segment;
                 strictly ascending in (0, 1] and ending at 1.0 so every customer gets a segment.
@@ -116,59 +116,61 @@ class ThresholdSegmentation:
         # Initialize column helper
         cols = ColumnHelper()
 
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
 
         if group_col is not None:
-            group_col = ensure_columns(df, group_col, "group_col")
+            group_col = ensure_columns(data, group_col, "group_col")
             ensure_excludes_customer_col(group_col, "group_col")
 
         value_col = cols.unit_spend if value_col is None else value_col
 
         # group_col is already validated above; only the function's hard-coded requirements remain.
-        ensure_data_has_columns(df, [cols.customer_id, value_col])
-        ensure_agg_func(df, value_col, agg_func, numeric=True)
+        ensure_data_has_columns(data, [cols.customer_id, value_col])
+        ensure_agg_func(data, value_col, agg_func, numeric=True)
 
-        df = df.filter(identified_customer_flag(df))
+        data = data.filter(identified_customer_flag(data))
 
         # Build group_by columns: customer_id + optional group columns
         group_by_cols = [cols.customer_id]
         if group_col is not None:
             group_by_cols.extend(group_col)
 
-        df = df.group_by(*group_by_cols).aggregate(
-            **{value_col: get_aggregation(df[value_col], agg_func)()},
+        data = data.group_by(*group_by_cols).aggregate(
+            **{value_col: get_aggregation(data[value_col], agg_func)()},
         )
 
-        df = decimals_to_float(df, keys=group_by_cols)
+        data = decimals_to_float(data, keys=group_by_cols)
 
         # Separate customers with zero spend
         zero_df = None
         if zero_value_customers == "exclude":
-            df = df.filter(df[value_col] != 0)
+            data = data.filter(data[value_col] != 0)
         elif zero_value_customers == "separate_segment":
-            zero_df = df.filter(df[value_col] == 0).mutate(segment_name=ibis.literal(zero_segment_name))
-            df = df.filter(df[value_col] != 0)
+            zero_df = data.filter(data[value_col] == 0).mutate(segment_name=ibis.literal(zero_segment_name))
+            data = data.filter(data[value_col] != 0)
 
         # Create window function, partitioned by group columns if specified
         # Order by value_col first, then customer_id to ensure deterministic ordering when values are tied
         window = (
-            ibis.window(order_by=[ibis.asc(df[value_col]), ibis.asc(df[cols.customer_id])])
+            ibis.window(order_by=[ibis.asc(data[value_col]), ibis.asc(data[cols.customer_id])])
             if group_col is None
             else ibis.window(
-                order_by=[ibis.asc(df[value_col]), ibis.asc(df[cols.customer_id])],
+                order_by=[ibis.asc(data[value_col]), ibis.asc(data[cols.customer_id])],
                 group_by=group_col,
             )
         )
-        df = df.mutate(ptile=ibis.percent_rank().over(window))
+        data = data.mutate(ptile=ibis.percent_rank().over(window))
 
-        case_args = [(df["ptile"] <= quantile, segment) for quantile, segment in zip(thresholds, segments, strict=True)]
+        case_args = [
+            (data["ptile"] <= quantile, segment) for quantile, segment in zip(thresholds, segments, strict=True)
+        ]
 
-        df = df.mutate(segment_name=ibis.cases(*case_args)).drop(["ptile"])
+        data = data.mutate(segment_name=ibis.cases(*case_args)).drop(["ptile"])
 
         if zero_value_customers == "separate_segment":
-            df = ibis.union(df, zero_df)
+            data = ibis.union(data, zero_df)
 
-        self.table = df
+        self.table = data
 
     @functools.cached_property
     def df(self) -> pd.DataFrame:

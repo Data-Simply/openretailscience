@@ -64,7 +64,7 @@ class SalesMetrics:
     ``table`` is the lazy ibis result; ``df`` executes it.
 
     Args:
-        df (pd.DataFrame | ibis.Table): Transaction data with ``unit_spend`` and optionally ``unit_quantity``
+        data (pd.DataFrame | ibis.Table): Transaction data with ``unit_spend`` and optionally ``unit_quantity``
             and ``unit_discount`` (per-line discount, 0 when not promoted).
         group_col (str | list[str] | None, optional): Column(s) to group by. Defaults to None for a single
             total row.
@@ -73,7 +73,7 @@ class SalesMetrics:
             place and period. Defaults to None for a share of the whole input.
 
     Raises:
-        TypeError: If df is not a pandas DataFrame or an Ibis Table, or group_col or geography_cols is not a str
+        TypeError: If data is not a pandas DataFrame or an Ibis Table, or group_col or geography_cols is not a str
             or list of str.
         ValueError: If ``unit_spend`` or a ``group_col`` column is missing from the data, or a ``geography_cols``
             column is not in ``group_col``.
@@ -86,14 +86,14 @@ class SalesMetrics:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         *,
         group_col: str | list[str] | None = None,
         geography_cols: str | list[str] | None = None,
     ) -> None:
         """Initializes the sales metrics calculation."""
         self.table: ibis.Table
-        table = ensure_ibis_table(df)
+        table = ensure_ibis_table(data)
 
         spend_col = get_option("column.unit_spend")
         qty_col = get_option("column.unit_quantity")
