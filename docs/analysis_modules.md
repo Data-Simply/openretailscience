@@ -309,7 +309,7 @@ ax = cdh.plot(
 
 <div class="clear" markdown>
 
-![Revenue Tree](assets/images/analysis_modules/revenue_tree.svg){ align=right loading=lazy width="768" height="669"}
+![Revenue Tree](assets/images/analysis_modules/revenue_tree.svg){ align=right loading=lazy width="1331" height="846"}
 
 The Revenue Tree is a hierarchical breakdown of factors contributing to overall revenue, allowing for
 detailed analysis of sales performance and identification of areas for improvement.
@@ -330,6 +330,12 @@ Key Components of the Revenue Tree:
 
 6. Price per Item: Average price of each item sold.
 
+7. New, Repeating and Lapsed: The customers who bought only in the second period, in both, and only in the first.
+
+8. Price Paid, Mix of Products and New/Dropped Products: How much of the change in Price per Item came from what each
+   product cost, from buying more of some products and less of others, and from products sold in only one period. These
+   need a `product_id` column.
+
 </div>
 
 Example:
@@ -346,6 +352,7 @@ df = pd.DataFrame({
     "group_id": np.random.choice([1, 2], size=n),
     "customer_id": np.random.randint(1, 31, size=n),
     "transaction_id": np.arange(1, n + 1),
+    "product_id": np.random.randint(3101, 3106, size=n),
     "unit_spend": np.random.uniform(50, 500, size=n).round(2),
     "unit_quantity": np.random.randint(1, 6, size=n),
     "transaction_date": pd.to_datetime(

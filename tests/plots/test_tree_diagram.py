@@ -468,6 +468,13 @@ class TestTreeGrid:
         expected_patches = num_nodes * patches_per_node + num_connections
         assert len(ax.patches) == expected_patches
 
+    def test_child_directly_below_its_parent_gets_a_straight_connector(self, ax):
+        """The connector to a middle child has no sideways kink."""
+        node_center = 2.0
+        TreeGrid._draw_connection(ax, x1=node_center, y1=3.0, x2=node_center, y2=1.0)
+
+        assert (ax.patches[0].get_path().vertices[:, 0] == node_center).all()
+
     def test_invalid_child_reference(self):
         """Test that referencing a non-existent child raises ValueError."""
         tree_structure = {
@@ -761,6 +768,19 @@ class TestDetailedTreeNode:
         with pytest.raises(KeyError):
             node.render(ax)
 
+    def test_percent_that_rounds_to_zero_has_no_sign(self, ax):
+        """Float noise below zero doesn't print as -0.0%."""
+        data = {
+            "header": "Price Paid",
+            "percent": -4.4e-14,
+            "current_period": "£5.20",
+            "previous_period": "£5.20",
+            "diff": "£0",
+        }
+        DetailedTreeNode(data=data, x=0, y=0).render(ax)
+
+        assert "0.0%" in [t.get_text() for t in ax.texts]
+
 
 class TestDetailedTreeNodeIntegration:
     """Integration tests for DetailedTreeNode with TreeGrid."""
@@ -825,3 +845,11 @@ class TestDetailedTreeNodeIntegration:
             facecolor = title_box.get_facecolor()
             hex_color = f"#{int(facecolor[0] * 255):02x}{int(facecolor[1] * 255):02x}{int(facecolor[2] * 255):02x}"
             assert hex_color == expected_colors[i]
+
+        # The plot area holds the edge nodes' whole borders, not just the inner half
+        for box in ax.patches:
+            border = box.get_window_extent().padded(box.get_linewidth() / 2 * ax.figure.dpi / 72)
+            assert ax.bbox.x0 <= border.x0
+            assert ax.bbox.y0 <= border.y0
+            assert border.x1 <= ax.bbox.x1
+            assert border.y1 <= ax.bbox.y1

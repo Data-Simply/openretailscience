@@ -108,7 +108,7 @@ tree.draw_tree(value_labels=("Q3 2023", "Q2 2023"))
   <img
     src="https://raw.githubusercontent.com/Data-Simply/openretailscience/main/readme_assets/revenue_tree.png"
     alt="Revenue tree: revenue fell 4.5% from Q2 to Q3 2023; customers fell 9.1% while spend per customer rose 5.1%"
-    width="680"
+    width="100%"
   />
 </div>
 

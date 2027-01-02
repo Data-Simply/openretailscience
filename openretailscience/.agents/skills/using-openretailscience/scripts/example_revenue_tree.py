@@ -19,6 +19,7 @@ def generate_sample_data():
         "transaction_id": range(1, 201),
         "unit_spend": rng.uniform(20, 200, size=200),
         "unit_quantity": rng.integers(1, 10, size=200),
+        "product_id": rng.integers(3101, 3106, size=200),
         "period": ["2023-Q1"] * 200,
     }
 
@@ -29,6 +30,7 @@ def generate_sample_data():
         "transaction_id": range(201, 451),
         "unit_spend": rng.uniform(25, 210, size=250),
         "unit_quantity": rng.integers(1, 12, size=250),
+        "product_id": rng.integers(3101, 3107, size=250),
         "period": ["2023-Q2"] * 250,
     }
 
@@ -42,6 +44,12 @@ revenue_tree = RevenueTree(df=df, period_col="period", p1_value="2023-Q1", p2_va
 # revenue_tree.df has *_p1/_p2/_diff/_pct_diff columns per driver, plus *_contrib columns giving each
 # driver's spend contribution; sibling drivers sum to their parent, the top pair to spend_diff.
 # unit_quantity in the input adds units, units_per_transaction and price_per_unit.
+
+# customers_new - customers_lapsed is customers_diff; repeating customers bought in both periods
+customer_split = revenue_tree.df[["customers_new", "customers_repeating", "customers_lapsed"]]
+# With product_id too, these three sum to price_per_unit_contrib. price_paid_pct_diff is the price change on the
+# products sold in both periods; price_per_unit_pct_diff also moves with what customers buy.
+price_split = revenue_tree.df[["price_paid_contrib", "product_mix_contrib", "product_new_dropped_contrib"]]
 
 # Example 2: Category-Level Analysis
 categories = ["Electronics", "Clothing", "Home & Garden"]

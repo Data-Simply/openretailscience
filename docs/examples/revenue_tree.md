@@ -60,7 +60,7 @@ tree.draw_tree(value_labels=("2025", "2024"))
 show_figure(  # markdown-exec: hide
     "Revenue tree for July to September 2025 against 2024. Revenue rose 2.5%. Price per unit "  # markdown-exec: hide
     "rose 8.6%, visits per customer fell 6.1%, and customers and units per visit changed by "  # markdown-exec: hide
-    "less than 1%."  # markdown-exec: hide
+    "less than 1%. Customers paid 9.6% more for the same products."  # markdown-exec: hide
 )  # markdown-exec: hide
 ```
 
@@ -70,10 +70,13 @@ Customers paid 8.6% more per unit and came in 6.1% less often, an average of 4.5
 year earlier. The number of customers and the units in each basket both changed by less than 1%, which is effectively
 flat.
 
-## Fewer visits cost £12,827 of the £16,767 that higher prices added
+The steady number of customers hides some turnover. Between the two quarters 376 customers stopped buying and 370
+others started, and their sales almost cancel out. The 1,484 customers who bought in both spent 2.4% more.
 
-Each driver's contribution is the amount it added to sales or took away. The contributions of the four drivers at the
-ends of the tree add up to the total change in sales. `transactions_per_customer` is the Visits / Customer box.
+## Fewer visits cost £12,827 of the £16,767 that a higher price per unit added
+
+Each driver's contribution is the amount it added to sales or took away. The contributions of these four drivers add up
+to the total change in sales. `transactions_per_customer` is the Visits / Customer box.
 
 ```python exec="on" source="above" session="revenue_tree" workdir="docs/examples/data"
 drivers = [
@@ -86,9 +89,9 @@ tree.df[drivers]
 show_table(tree.df[drivers].round(0).astype(int))  # markdown-exec: hide
 ```
 
-Sales rose by £5,017, from £199,468 to £204,485. Higher prices added £16,767 and slightly larger baskets £1,730, while
-fewer visits took away £12,827 and slightly fewer customers £653. Apart from price, the drivers together reduced sales
-by £11,750.
+Sales rose by £5,017, from £199,468 to £204,485. A higher price per unit added £16,767 and slightly larger baskets
+£1,730, while fewer visits took away £12,827 and slightly fewer customers £653. Apart from price, the drivers together
+reduced sales by £11,750.
 
 Each contribution values the change in one driver with the others held at their average across the two periods. It shows
 how much of the change in sales sits with that driver, not what caused the driver to move. The tree cannot show whether
@@ -96,18 +99,25 @@ customers came less often because prices rose.
 
 ## The price increase is real, not a change in what customers buy
 
-Price per unit is the average across everything sold, so it also rises when customers switch to more expensive
-products. Pass `group_col` to compare each product with itself.
+Price per unit is the average across everything sold, so it also moves when customers switch between cheaper and more
+expensive products. The three boxes below Price / Unit separate the two.
 
 ```python exec="on" source="above" session="revenue_tree" workdir="docs/examples/data"
-products = RevenueTree(df=sales, period_col="year", p1_value=2024, p2_value=2025, group_col="product_name").df
-prices = products[["product_name", "price_per_unit_p1", "price_per_unit_p2", "price_per_unit_pct_diff"]]
-prices
-show_table(prices.round(3))  # markdown-exec: hide
+price_drivers = [
+    "price_paid_pct_diff",
+    "price_paid_contrib",
+    "product_mix_contrib",
+    "product_new_dropped_contrib",
+]
+tree.df[price_drivers]
+show_table(tree.df[price_drivers].round(3))  # markdown-exec: hide
 ```
 
-Customers paid between 7% and 12% more for every one of the seven products, so the 8.6% rise in the tree comes from
-prices rather than from customers choosing dearer products.
+Customers paid 9.6% more for the same products, which added £18,513 to sales. They also moved slightly towards cheaper
+products, which took away £1,746 and is why the average price rose by only 8.6%. No product was introduced or dropped
+between the two quarters.
+
+`price_paid` is the price after discounts, so fewer promotions raise it in the same way as a higher shelf price.
 
 !!! success "Recommendation"
     Do not read the 2.5% as growth in demand. Spend the campaign budget on bringing existing customers back more often,
@@ -122,7 +132,7 @@ The same call answers related questions:
   Rows from any other period are ignored.
 - To find where the change happened, set `group_col` to a region, store or category column. `draw_tree(row_index=0)`
   draws the first group's tree.
-- To see whether a steady customer count hides customers leaving and being replaced, use
+- To see whether the customers who stopped buying one product moved to another, use
   [gain loss analysis](gain_loss.md).
 
 See also the [revenue tree gallery](../gallery/plots/revenue_tree.md) for labels and layouts, and the

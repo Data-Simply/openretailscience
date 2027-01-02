@@ -93,7 +93,7 @@ def format_shorthand(
         suffix = _MAGNITUDE_SUFFIXES[-1]
 
     # Format the number and remove trailing zeros
-    formatted_num = f"{prefix}%.{decimals}f" % num
+    formatted_num = f"{prefix}{num:z.{decimals}f}"
     formatted_num = formatted_num.rstrip("0").rstrip(".") if "." in formatted_num else formatted_num
 
     return f"{formatted_num}{suffix}"
