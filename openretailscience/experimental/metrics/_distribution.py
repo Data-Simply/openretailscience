@@ -42,17 +42,17 @@ def unique(columns: list[str]) -> list[str]:
 
 
 def weighted_cells(
-    table: ibis.Table,
+    data: ibis.Table,
     keys: list[str],
     store_col: str,
     unit_spend_col: str,
     category_cols: list[str],
     store_acv_col: str | None = None,
 ) -> ibis.Table:
-    """Aggregates ``table`` to one cell per ``keys`` value with its spend, its store's weight and category spend.
+    """Aggregates ``data`` to one cell per ``keys`` value with its spend, its store's weight and category spend.
 
     Args:
-        table (ibis.Table): Transaction-level data.
+        data (ibis.Table): Transaction-level data.
         keys (list[str]): Cell keys; must include ``store_col`` and ``category_cols``.
         store_col (str): Store identifier column.
         unit_spend_col (str): Spend column.
@@ -69,11 +69,11 @@ def weighted_cells(
     # Float from the first sum: a DECIMAL spend would otherwise keep the engine's decimal scale through the ratios.
     aggs = {SPEND: _[unit_spend_col].sum().cast("float64")}
     quantity_col = get_option("column.unit_quantity")
-    if quantity_col in table.columns:
+    if quantity_col in data.columns:
         aggs[NET_QUANTITY] = _[quantity_col].sum(where=_[unit_spend_col].notnull())
     if store_acv_col is not None:
         aggs[STORE_ACV] = _[store_acv_col].max().cast("float64")
-    cells = table.group_by(keys).aggregate(**aggs)
+    cells = data.group_by(keys).aggregate(**aggs)
     if store_acv_col is None:
         store_spend = cells[SPEND].sum().over(group_by=store_col)
         # A store whose returns outweigh its sales would otherwise shrink the all-store total below the selling stores'.

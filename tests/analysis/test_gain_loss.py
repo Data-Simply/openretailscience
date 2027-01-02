@@ -50,8 +50,8 @@ def _two_quarters(q1: pd.DataFrame, q2: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def _gain_loss(df: pd.DataFrame | ibis.Table, **kwargs: str | None) -> GainLoss:
-    return GainLoss(df=df, **{**SELECTION, **kwargs})
+def _gain_loss(data: pd.DataFrame | ibis.Table, **kwargs: str | None) -> GainLoss:
+    return GainLoss(data=data, **{**SELECTION, **kwargs})
 
 
 def _customers(gl: GainLoss) -> pd.DataFrame:

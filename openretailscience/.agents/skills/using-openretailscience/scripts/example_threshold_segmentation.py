@@ -22,7 +22,7 @@ transactions = pd.concat([transactions, zero_customers], ignore_index=True)
 
 # Example 1: Quartile Segmentation (25% splits)
 seg_quartile = ThresholdSegmentation(
-    df=transactions,
+    data=transactions,
     thresholds=[0.25, 0.50, 0.75, 1.0],
     segments=["Q1_Bottom", "Q2", "Q3", "Q4_Top"],
     zero_value_customers="exclude"
@@ -34,7 +34,7 @@ transactions_with_id = transactions.copy()
 transactions_with_id["transaction_id"] = range(1, len(transactions_with_id) + 1)
 
 seg_frequency = ThresholdSegmentation(
-    df=transactions_with_id,
+    data=transactions_with_id,
     value_col="transaction_id",
     agg_func="count",
     thresholds=[0.33, 0.67, 1.0],
@@ -47,7 +47,7 @@ transactions_with_product = transactions.copy()
 transactions_with_product["product_id"] = rng.integers(1, 20, size=len(transactions))
 
 seg_variety = ThresholdSegmentation(
-    df=transactions_with_product,
+    data=transactions_with_product,
     value_col="product_id",
     agg_func="nunique",
     thresholds=[0.50, 1.0],
@@ -58,7 +58,7 @@ results = seg_variety.df
 # Example 4: Handling Zero-Spend Customers
 # Option 1: Separate segment
 seg_separate = ThresholdSegmentation(
-    df=transactions,
+    data=transactions,
     thresholds=[0.50, 0.80, 1.0],
     segments=["Low", "Medium", "High"],
     zero_value_customers="separate_segment"
@@ -66,7 +66,7 @@ seg_separate = ThresholdSegmentation(
 
 # Option 2: Exclude
 seg_exclude = ThresholdSegmentation(
-    df=transactions,
+    data=transactions,
     thresholds=[0.50, 0.80, 1.0],
     segments=["Low", "Medium", "High"],
     zero_value_customers="exclude"
@@ -74,7 +74,7 @@ seg_exclude = ThresholdSegmentation(
 
 # Option 3: Include with lowest
 seg_include = ThresholdSegmentation(
-    df=transactions,
+    data=transactions,
     thresholds=[0.50, 0.80, 1.0],
     segments=["Low", "Medium", "High"],
     zero_value_customers="include_with_light"
@@ -82,7 +82,7 @@ seg_include = ThresholdSegmentation(
 
 # Example 5: Add Segments Back to Transactions
 seg = ThresholdSegmentation(
-    df=transactions,
+    data=transactions,
     thresholds=[0.33, 0.67, 1.0],
     segments=["Low", "Medium", "High"]
 )

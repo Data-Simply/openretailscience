@@ -334,12 +334,12 @@ def calc_tree_kpis(p1_df: pd.DataFrame, p2_df: pd.DataFrame, group_col: str | li
 
 
 def _label_periods(
-    table: ibis.Table, period_col: str, p1_value: str | int | date, p2_value: str | int | date
+    data: ibis.Table, period_col: str, p1_value: str | int | date, p2_value: str | int | date
 ) -> ibis.Table:
     """Keep the two periods' rows, with ``period_col`` relabelled to the period suffixes.
 
     Args:
-        table (ibis.Table): Transaction data.
+        data (ibis.Table): Transaction data.
         period_col (str): Column name for the period.
         p1_value (str | int | date): Value representing period 1.
         p2_value (str | int | date): Value representing period 2.
@@ -350,7 +350,7 @@ def _label_periods(
     p1, p2 = get_option("column.suffix.period_1"), get_option("column.suffix.period_2")
     # Relabel in the backend, whose comparison the filter used: pandas may read the values back as another
     # type (a date column returns Timestamps, which never equal a date)
-    return table.filter(table[period_col].isin([p1_value, p2_value])).mutate(
+    return data.filter(data[period_col].isin([p1_value, p2_value])).mutate(
         **{period_col: (ibis._[period_col] == p1_value).ifelse(p1, p2)},
     )
 
@@ -373,12 +373,12 @@ def _join_to_kpis(kpis: pd.DataFrame, extra: ibis.Table, keys: list[str]) -> pd.
     return kpis.merge(extra_df.astype({key: kpis[key].dtype for key in keys}), on=keys, how="left")
 
 
-def _add_customer_split(kpis: pd.DataFrame, df: ibis.Table, period_col: str, keys: list[str]) -> pd.DataFrame:
+def _add_customer_split(kpis: pd.DataFrame, data: ibis.Table, period_col: str, keys: list[str]) -> pd.DataFrame:
     """Add the new, repeating and lapsed customers, their spend, and what new and lapsed contribute.
 
     Args:
         kpis (pd.DataFrame): The ``calc_tree_kpis`` table.
-        df (ibis.Table): Transactions from ``_label_periods``.
+        data (ibis.Table): Transactions from ``_label_periods``.
         period_col (str): Column name for the period.
         keys (list[str]): Group columns; empty when ungrouped.
 
@@ -387,13 +387,13 @@ def _add_customer_split(kpis: pd.DataFrame, df: ibis.Table, period_col: str, key
     """
     cols = ColumnHelper()
     p1, p2 = get_option("column.suffix.period_1"), get_option("column.suffix.period_2")
-    in_p1, in_p2 = df[period_col] == p1, df[period_col] == p2
-    customers = df.aggregate(
+    in_p1, in_p2 = data[period_col] == p1, data[period_col] == p2
+    customers = data.aggregate(
         by=list(dict.fromkeys([*keys, cols.customer_id])),
-        lines_p1=df.count(where=in_p1),
-        lines_p2=df.count(where=in_p2),
-        spend_p1=df[cols.unit_spend].sum(where=in_p1),
-        spend_p2=df[cols.unit_spend].sum(where=in_p2),
+        lines_p1=data.count(where=in_p1),
+        lines_p2=data.count(where=in_p2),
+        spend_p1=data[cols.unit_spend].sum(where=in_p1),
+        spend_p2=data[cols.unit_spend].sum(where=in_p2),
     )
     # Unidentified rows are left out here, not filtered, so that a group with no others still gets a row of zeros
     identified = identified_customer_flag(customers)
@@ -423,11 +423,11 @@ def _add_customer_split(kpis: pd.DataFrame, df: ibis.Table, period_col: str, key
     return pd.concat([kpis, pd.DataFrame(contribs)], axis=1)
 
 
-def _agg_products(df: ibis.Table, period_col: str, keys: list[str]) -> ibis.Table:
+def _agg_products(data: ibis.Table, period_col: str, keys: list[str]) -> ibis.Table:
     """Aggregate each group's units and spend, apart for products with a price in both periods and the rest.
 
     Args:
-        df (ibis.Table): Transactions from ``_label_periods``.
+        data (ibis.Table): Transactions from ``_label_periods``.
         period_col (str): Column name for the period.
         keys (list[str]): Group columns; empty when ungrouped.
 
@@ -436,18 +436,18 @@ def _agg_products(df: ibis.Table, period_col: str, keys: list[str]) -> ibis.Tabl
             matched units of each period at the other period's prices.
     """
     cols = ColumnHelper()
-    in_p1 = df[period_col] == get_option("column.suffix.period_1")
-    in_p2 = df[period_col] == get_option("column.suffix.period_2")
+    in_p1 = data[period_col] == get_option("column.suffix.period_1")
+    in_p2 = data[period_col] == get_option("column.suffix.period_2")
     unknown_customer_value = get_option("data.unknown_customer_value")
     if unknown_customer_value is not None:
-        identified = ~unknown_customer_flag(df, unknown_customer_value)
+        identified = ~unknown_customer_flag(data, unknown_customer_value)
         in_p1, in_p2 = in_p1 & identified, in_p2 & identified
-    products = df.aggregate(
+    products = data.aggregate(
         by=list(dict.fromkeys([*keys, cols.product_id])),
-        units_p1=df[cols.unit_qty].sum(where=in_p1).coalesce(0),
-        units_p2=df[cols.unit_qty].sum(where=in_p2).coalesce(0),
-        spend_p1=df[cols.unit_spend].sum(where=in_p1).coalesce(0),
-        spend_p2=df[cols.unit_spend].sum(where=in_p2).coalesce(0),
+        units_p1=data[cols.unit_qty].sum(where=in_p1).coalesce(0),
+        units_p2=data[cols.unit_qty].sum(where=in_p2).coalesce(0),
+        spend_p1=data[cols.unit_spend].sum(where=in_p1).coalesce(0),
+        spend_p2=data[cols.unit_spend].sum(where=in_p2).coalesce(0),
     )
     # Lines with no product ID can be different products, so their average price says nothing about a price change
     matched = (
@@ -467,7 +467,7 @@ def _agg_products(df: ibis.Table, period_col: str, keys: list[str]) -> ibis.Tabl
     )
 
 
-def _add_price_split(kpis: pd.DataFrame, df: ibis.Table, period_col: str, keys: list[str]) -> pd.DataFrame:
+def _add_price_split(kpis: pd.DataFrame, data: ibis.Table, period_col: str, keys: list[str]) -> pd.DataFrame:
     """Add the parts of the change in price per unit: price paid, product mix, and new or dropped products.
 
     With w = a product's share of units, p = its price, P = price per unit, and d and m the difference and midpoint
@@ -476,7 +476,7 @@ def _add_price_split(kpis: pd.DataFrame, df: ibis.Table, period_col: str, keys: 
 
     Args:
         kpis (pd.DataFrame): The ``calc_tree_kpis`` table, with units.
-        df (ibis.Table): Transactions from ``_label_periods``.
+        data (ibis.Table): Transactions from ``_label_periods``.
         period_col (str): Column name for the period.
         keys (list[str]): Group columns; empty when ungrouped.
 
@@ -486,7 +486,7 @@ def _add_price_split(kpis: pd.DataFrame, df: ibis.Table, period_col: str, keys: 
     cols = ColumnHelper()
     p1, p2 = get_option("column.suffix.period_1"), get_option("column.suffix.period_2")
     diff, contrib = get_option("column.suffix.difference"), get_option("column.suffix.contribution")
-    df = _join_to_kpis(kpis, _agg_products(df, period_col, keys), keys)
+    df = _join_to_kpis(kpis, _agg_products(data, period_col, keys), keys)
 
     units_p1, units_p2 = (
         df[col].where(df[col].abs() > MIN_NET_UNITS) for col in (cols.agg.unit_qty_p1, cols.agg.unit_qty_p2)
@@ -565,14 +565,14 @@ class RevenueTree:
 
     Examples:
         >>> from openretailscience.analysis import RevenueTree
-        >>> tree = RevenueTree(df=transactions, period_col="period", p1_value="2025Q1", p2_value="2025Q2")
+        >>> tree = RevenueTree(data=transactions, period_col="period", p1_value="2025Q1", p2_value="2025Q2")
         >>> ax = tree.draw_tree(value_labels=("Q2 2025", "Q1 2025"))
         >>> churn = tree.df[["customers_new", "customers_repeating", "customers_lapsed"]]
     """
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         period_col: str,
         p1_value: str | int | date,
         p2_value: str | int | date,
@@ -584,7 +584,7 @@ class RevenueTree:
         units and price per unit metrics are added, and with ``column.product_id`` too, the price split.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data with the option-derived
+            data (pd.DataFrame | ibis.Table): Transaction data with the option-derived
                 customer_id, transaction_id, unit_spend, and (optional) unit_quantity and product_id columns.
                 An Ibis table is queried more than once, so ``.cache()`` one whose rows can change between queries
                 (e.g. an unseeded ``.sample()``), or the splits won't add up to the tree.
@@ -596,7 +596,7 @@ class RevenueTree:
             group_col (str | list[str] | None): Column(s) to break the analysis down by.
 
         Raises:
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, or if the
+            TypeError: If ``data`` is not a pandas DataFrame or an Ibis Table, or if the
                 data.unknown_customer_value option can't be compared with customer_id.
             ValueError: If the required columns are not present in the data, if
                 ``p1_value`` equals ``p2_value``, or if either matches no rows of ``period_col``.
@@ -605,31 +605,31 @@ class RevenueTree:
         """
         cols = ColumnHelper()
 
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
         if p1_value == p2_value:
             msg = f"p1_value and p2_value must be different, got {p1_value!r} for both."
             raise ValueError(msg)
         if group_col is not None:
-            group_col = ensure_columns(df, group_col, "group_col")
+            group_col = ensure_columns(data, group_col, "group_col")
 
         required_cols = [cols.customer_id, cols.transaction_id, cols.unit_spend, period_col]
-        if cols.unit_qty in df.columns:
+        if cols.unit_qty in data.columns:
             required_cols.append(cols.unit_qty)
         # group_col is already validated above; only the function's hard-coded requirements remain.
-        ensure_data_has_columns(df, required_cols)
+        ensure_data_has_columns(data, required_cols)
 
-        kpis = calc_tree_kpis(*self._agg_data(df, period_col, p1_value, p2_value, group_col), group_col=group_col)
+        kpis = calc_tree_kpis(*self._agg_data(data, period_col, p1_value, p2_value, group_col), group_col=group_col)
 
-        labelled = _label_periods(df, period_col, p1_value, p2_value)
+        labelled = _label_periods(data, period_col, p1_value, p2_value)
         keys = [] if group_col is None else group_col
         kpis = _add_customer_split(kpis, labelled, period_col, keys)
-        if cols.unit_qty in df.columns and cols.product_id in df.columns:
+        if cols.unit_qty in data.columns and cols.product_id in data.columns:
             kpis = _add_price_split(kpis, labelled, period_col, keys)
         self.df = kpis
 
     @staticmethod
     def _agg_data(
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         period_col: str,
         p1_value: str | int | date,
         p2_value: str | int | date,
@@ -638,7 +638,7 @@ class RevenueTree:
         """Aggregate data by period and optional grouping columns in the Ibis engine.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Input data.
+            data (pd.DataFrame | ibis.Table): Input data.
             period_col (str): Column name for the period.
             p1_value (str | int | date): Value representing period 1.
             p2_value (str | int | date): Value representing period 2.
@@ -651,7 +651,7 @@ class RevenueTree:
         """
         cols = ColumnHelper()
 
-        table = ensure_ibis_table(df)
+        table = ensure_ibis_table(data)
         p1, p2 = get_option("column.suffix.period_1"), get_option("column.suffix.period_2")
         df = _label_periods(table, period_col, p1_value, p2_value)
 

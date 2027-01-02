@@ -51,7 +51,7 @@ _TOTAL_ACV = "__orsm_total_acv__"
 
 
 def _per_group_week(
-    table: ibis.Table,
+    data: ibis.Table,
     group_cols: list[str],
     category_cols: list[str],
     geography_cols: list[str],
@@ -60,7 +60,7 @@ def _per_group_week(
     """Sums group x store x week cells to one row per group and week with distribution numerators."""
     store_col = get_option("column.store_id")
     cell_keys = unique([*group_cols, store_col, WEEK_COL])
-    cells = weighted_cells(table, cell_keys, store_col, get_option("column.unit_spend"), category_cols, store_acv_col)
+    cells = weighted_cells(data, cell_keys, store_col, get_option("column.unit_spend"), category_cols, store_acv_col)
     has_store = cells[store_col].notnull()  # noqa: PD004 (ibis API)
     cells = cells.mutate(
         **{
@@ -120,7 +120,7 @@ class WeeklyDistributionMetrics:
     gives NaN.
 
     Args:
-        df (pd.DataFrame | ibis.Table): Transaction data.
+        data (pd.DataFrame | ibis.Table): Transaction data.
         group_col (str | list[str] | None, optional): Column(s) defining the group measured, e.g.
             ``"product_id"`` or ``["brand_name", "product_id"]``. May include the store column.
             Defaults to None for one total row.
@@ -134,7 +134,7 @@ class WeeklyDistributionMetrics:
             store. Defaults to None.
 
     Raises:
-        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``category_col``, ``store_acv_col`` or
+        TypeError: If ``data`` is not a pandas DataFrame or an ibis Table, ``category_col``, ``store_acv_col`` or
             ``period`` is not a string, ``store_acv_col`` is not numeric, or ``transaction_date`` is not a date or
             datetime.
         ValueError: If a required column or a named column is missing, ``category_col`` or a ``geography_cols``
@@ -153,7 +153,7 @@ class WeeklyDistributionMetrics:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         *,
         group_col: str | list[str] | None = None,
         category_col: str | None = None,
@@ -163,24 +163,24 @@ class WeeklyDistributionMetrics:
     ) -> None:
         """Builds the lazy metric query."""
         self.table: ibis.Table
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
 
-        group_cols = ensure_columns(df, group_col, "group_col") if group_col is not None else []
-        geo_cols = ensure_columns(df, geography_cols, "geography_cols") if geography_cols is not None else []
+        group_cols = ensure_columns(data, group_col, "group_col") if group_col is not None else []
+        geo_cols = ensure_columns(data, geography_cols, "geography_cols") if geography_cols is not None else []
         ensure_columns_within(geo_cols, group_cols, "geography_cols", "group_col")
         if category_col is not None:
-            ensure_single_column(df, category_col, "category_col")
+            ensure_single_column(data, category_col, "category_col")
             ensure_columns_within([category_col], group_cols, "category_col", "group_col")
         category_cols = [category_col] if category_col is not None else []
         if store_acv_col is not None:
-            ensure_single_column(df, store_acv_col, "store_acv_col")
-            ensure_numeric_column(df, store_acv_col, "store_acv_col")
+            ensure_single_column(data, store_acv_col, "store_acv_col")
+            ensure_numeric_column(data, store_acv_col, "store_acv_col")
         period = ensure_period(period, self.VALID_PERIODS)
         date_col = get_option("column.transaction_date")
-        ensure_data_has_columns(df, [get_option("column.unit_spend"), get_option("column.store_id"), date_col])
-        ensure_tznaive_datetime(df, date_col)
+        ensure_data_has_columns(data, [get_option("column.unit_spend"), get_option("column.store_id"), date_col])
+        ensure_tznaive_datetime(data, date_col)
 
-        dated = df.filter(df[date_col].notnull())  # noqa: PD004 (ibis API)
+        dated = data.filter(data[date_col].notnull())  # noqa: PD004 (ibis API)
         per_week = _per_group_week(
             dated.mutate(**{WEEK_COL: dated[date_col].truncate(period)}),
             group_cols,

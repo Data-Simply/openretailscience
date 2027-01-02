@@ -81,7 +81,7 @@ class CohortAnalysis:
     Examples:
         >>> from openretailscience.analysis import CohortAnalysis
         >>> cohorts = CohortAnalysis(
-        ...     df=transactions, aggregation_column="customer_id", period="quarter", percentage=True
+        ...     data=transactions, aggregation_column="customer_id", period="quarter", percentage=True
         ... )
         >>> cohorts.df
         period_since min_period_shopped    0     1     2     3     4     5
@@ -94,7 +94,7 @@ class CohortAnalysis:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         aggregation_column: str,
         agg_func: str = "nunique",
         period: str = "month",
@@ -103,7 +103,7 @@ class CohortAnalysis:
         """Initialize the CohortAnalysis object.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data. ``transaction_date`` must be a
+            data (pd.DataFrame | ibis.Table): Transaction data. ``transaction_date`` must be a
                 date or datetime column; strings are rejected.
             aggregation_column (str): The column to aggregate. For customer retention use
                 ``customer_id`` with ``agg_func="nunique"``.
@@ -117,21 +117,21 @@ class CohortAnalysis:
                 every period the data covers.
 
         Raises:
-            TypeError: If `df` is not a pandas DataFrame or an Ibis Table.
+            TypeError: If `data` is not a pandas DataFrame or an Ibis Table.
             TypeError: If `period` is not a string.
             TypeError: If `transaction_date` is not a date or datetime column.
             TypeError: If the `data.unknown_customer_value` option can't be compared with `customer_id`.
             ValueError: If `period` is not one of the allowed values.
-            ValueError: If `df` is missing required columns
+            ValueError: If `data` is missing required columns
                 (`customer_id`, `transaction_date`, or `aggregation_column`).
             ValueError: If `agg_func` is not an aggregation available for `aggregation_column`
                 with a numeric result.
             ValueError: If `transaction_date` is timezone-aware.
-            ValueError: If `df` has no rows with an identified `customer_id` (e.g. empty or anonymous-only data).
+            ValueError: If `data` has no rows with an identified `customer_id` (e.g. empty or anonymous-only data).
         """
         cols = ColumnHelper()
 
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
         period = ensure_period(period, self.VALID_PERIODS, "period")
 
         required_cols = [
@@ -139,12 +139,12 @@ class CohortAnalysis:
             cols.transaction_date,
             aggregation_column,
         ]
-        ensure_data_has_columns(df, required_cols)
-        ensure_tznaive_datetime(df, cols.transaction_date)
-        ensure_agg_func(df, aggregation_column, agg_func, numeric=True)
+        ensure_data_has_columns(data, required_cols)
+        ensure_tznaive_datetime(data, cols.transaction_date)
+        ensure_agg_func(data, aggregation_column, agg_func, numeric=True)
 
         self.df = self._calculate_cohorts(
-            df=df.filter(identified_customer_flag(df)),
+            data=data.filter(identified_customer_flag(data)),
             agg_func=agg_func,
             period=period,
             aggregation_column=aggregation_column,
@@ -185,7 +185,7 @@ class CohortAnalysis:
 
     def _calculate_cohorts(
         self,
-        df: ibis.Table,
+        data: ibis.Table,
         aggregation_column: str,
         agg_func: str = "nunique",
         period: str = "month",
@@ -194,7 +194,7 @@ class CohortAnalysis:
         """Computes the cohort matrix described on the class.
 
         Args:
-            df (ibis.Table): The dataset containing transaction data.
+            data (ibis.Table): The dataset containing transaction data.
             aggregation_column (str): The column to aggregate.
             agg_func (str, optional): Ibis aggregation name. Defaults to "nunique".
             period (str): Period for cohort analysis: "year", "quarter", "month", "week", or "day".
@@ -205,9 +205,9 @@ class CohortAnalysis:
         """
         cols = ColumnHelper()
 
-        filtered_table = df.mutate(
-            period_shopped=df[cols.transaction_date].truncate(period),
-            period_value=df[aggregation_column],
+        filtered_table = data.mutate(
+            period_shopped=data[cols.transaction_date].truncate(period),
+            period_value=data[aggregation_column],
         )
 
         customer_cohort = filtered_table.group_by(cols.customer_id).aggregate(
@@ -222,7 +222,7 @@ class CohortAnalysis:
 
         cohort_df = decimals_to_float(cohort_table, keys=[]).execute()
         if len(cohort_df) == 0:
-            msg = f"df has no rows with an identified {cols.customer_id}, so there are no cohorts to build."
+            msg = f"data has no rows with an identified {cols.customer_id}, so there are no cohorts to build."
             raise ValueError(msg)
         cohort_df["period_since"] = _periods_between(
             cohort_df["min_period_shopped"],

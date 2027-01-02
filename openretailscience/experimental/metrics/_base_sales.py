@@ -50,25 +50,25 @@ _LEVEL = "__orsm_level__"
 _UNIT_LEVEL = "__orsm_unit_level__"
 
 
-def series_keys(table: ibis.Table, category_cols: list[str]) -> list[str]:
+def series_keys(data: ibis.Table, category_cols: list[str]) -> list[str]:
     """Returns the columns of one series: the category and whichever of store and product the table has.
 
     Args:
-        table (ibis.Table): Transaction-level data.
+        data (ibis.Table): Transaction-level data.
         category_cols (list[str]): The category column, or empty.
 
     Returns:
         list[str]: The series columns, category first.
     """
     stores_products = [get_option("column.store_id"), get_option("column.product_id")]
-    return unique([*category_cols, *[col for col in stores_products if col in table.columns]])
+    return unique([*category_cols, *[col for col in stores_products if col in data.columns]])
 
 
-def week_cells(table: ibis.Table, keys: list[str], **aggs: ir.Value) -> ibis.Table:
+def week_cells(data: ibis.Table, keys: list[str], **aggs: ir.Value) -> ibis.Table:
     """Aggregates the rows with a date and a spend to one cell per ``keys`` and week.
 
     Args:
-        table (ibis.Table): Transaction-level data.
+        data (ibis.Table): Transaction-level data.
         keys (list[str]): The group and series columns.
         **aggs (ir.Value): Further per-cell aggregates.
 
@@ -77,7 +77,7 @@ def week_cells(table: ibis.Table, keys: list[str], **aggs: ir.Value) -> ibis.Tab
     """
     date_col = get_option("column.transaction_date")
     spend_col = get_option("column.unit_spend")
-    recorded = table.filter(table[date_col].notnull(), table[spend_col].notnull())
+    recorded = data.filter(data[date_col].notnull(), data[spend_col].notnull())
     weekly = recorded.mutate(**{WEEK_COL: recorded[date_col].truncate(WEEK_UNIT)})
     return weekly.group_by([*keys, WEEK_COL]).aggregate(**{SPEND: _[spend_col].sum().cast("float64")}, **aggs)
 

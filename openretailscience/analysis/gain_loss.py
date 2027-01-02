@@ -77,7 +77,7 @@ class GainLoss:
     Examples:
         >>> from openretailscience.analysis import GainLoss
         >>> gl = GainLoss(
-        ...     df=transactions, period_col="period", p1_value="2025Q1", p2_value="2025Q2",
+        ...     data=transactions, period_col="period", p1_value="2025Q1", p2_value="2025Q2",
         ...     compare_col="brand", focus_value="Meadow Farm", comparison_value="Greenvale",
         ... )
         >>> ax = gl.plot(
@@ -87,7 +87,7 @@ class GainLoss:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         period_col: str,
         p1_value: str | int | dt.date,
         p2_value: str | int | dt.date,
@@ -106,7 +106,7 @@ class GainLoss:
         ranges for ``period_col`` with ``openretailscience.utils.filter_and_label_by_periods``.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transactions with the option-derived customer_id column,
+            data (pd.DataFrame | ibis.Table): Transactions with the option-derived customer_id column,
                 ``value_col``, ``period_col`` and ``compare_col``.
             period_col (str): Column holding a period label per row (e.g. "2025Q1").
             p1_value (str | int | dt.date): Label of the first (base) period.
@@ -119,12 +119,12 @@ class GainLoss:
             agg_func (str): "sum", "count" or "nunique". Defaults to "sum".
 
         Raises:
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, if ``agg_func`` is not a string, or
+            TypeError: If ``data`` is not a pandas DataFrame or an Ibis Table, if ``agg_func`` is not a string, or
                 if the ``data.unknown_customer_value`` option can't be compared with customer_id.
             ValueError: If ``p1_value`` equals ``p2_value``, ``focus_value`` equals ``comparison_value``, or
                 ``period_col`` equals ``compare_col``.
             ValueError: If the option-derived customer_id, ``value_col``, ``period_col`` or ``compare_col``
-                columns are missing, or if a given ``group_col`` is not a single column of ``df``, or is the
+                columns are missing, or if a given ``group_col`` is not a single column of ``data``, or is the
                 customer column, ``period_col`` or ``compare_col``.
             ValueError: If ``agg_func`` is not one of the valid options or has no numeric result for ``value_col``.
             ibis.common.exceptions.IbisTypeError: If a period value can't be compared with ``period_col``, or a
@@ -132,7 +132,7 @@ class GainLoss:
         """
         cols = ColumnHelper()
         value_col = cols.unit_spend if value_col is None else value_col
-        table = ensure_ibis_table(df)
+        table = ensure_ibis_table(data)
 
         if p1_value == p2_value:
             msg = f"p1_value and p2_value must be different, got {p1_value!r} for both."

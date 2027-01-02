@@ -136,7 +136,7 @@ class TestRevenueTree:
             },
         ).drop(columns=getattr(cols, dropped_col, dropped_col))
         with pytest.raises(ValueError, match="Input data is missing required columns"):
-            RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2")
+            RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2")
 
     def test_dataframe_missing_group_col(self, cols: ColumnHelper):
         """Test that an error naming group_col is raised when a single group_col is missing."""
@@ -149,7 +149,7 @@ class TestRevenueTree:
         df = pd.DataFrame(data)
 
         with pytest.raises(ValueError) as excinfo:
-            RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2", group_col="group_id")
+            RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2", group_col="group_id")
         assert "group_col references columns not present in the data" in str(excinfo.value)
         assert "group_id" in str(excinfo.value)
 
@@ -166,7 +166,7 @@ class TestRevenueTree:
         df = pd.DataFrame(data)
 
         with pytest.raises(ValueError) as excinfo:
-            RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2", group_col=["region", "store"])
+            RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2", group_col=["region", "store"])
         assert "group_col references columns not present in the data" in str(excinfo.value)
         assert "store" in str(excinfo.value)
 
@@ -202,7 +202,7 @@ class TestRevenueTree:
             expected_p1[cols.agg.unit_qty] = [9]
             expected_p2[cols.agg.unit_qty] = [12]
 
-        p1_df, p2_df = RevenueTree._agg_data(df=df, period_col="period", p1_value="P1", p2_value="P2")
+        p1_df, p2_df = RevenueTree._agg_data(data=df, period_col="period", p1_value="P1", p2_value="P2")
 
         pd.testing.assert_frame_equal(p1_df, expected_p1)
         pd.testing.assert_frame_equal(p2_df, expected_p2)
@@ -298,7 +298,7 @@ class TestRevenueTree:
         df = _two_quarters(q1, q2, include_quantity)
 
         with option_context("data.unknown_customer_value", unknown_customer_value):
-            tree = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col).df
+            tree = RevenueTree(data=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col).df
 
         p1, p2, diff, contrib = (
             get_option(f"column.suffix.{s}") for s in ("period_1", "period_2", "difference", "contribution")
@@ -380,7 +380,7 @@ class TestRevenueTree:
         df = _two_quarters(q1, q2, include_quantity=True)
 
         with option_context("data.unknown_customer_value", unknown_customer_value):
-            rt = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col)
+            rt = RevenueTree(data=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col)
 
         unknown, total = get_option("column.suffix.unknown_customer"), get_option("column.suffix.total")
         spend = cols.agg.unit_spend if unknown_customer_value is None else f"{cols.agg.unit_spend}_{total}"
@@ -422,7 +422,7 @@ class TestRevenueTree:
         df = _two_quarters(q1, q2, include_quantity)
 
         with option_context("data.unknown_customer_value", unknown_customer_value):
-            rt = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col)
+            rt = RevenueTree(data=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col)
 
         p1, p2, diff, pct_diff = (
             get_option(f"column.suffix.{s}") for s in ("period_1", "period_2", "difference", "percent_difference")
@@ -462,8 +462,8 @@ class TestRevenueTree:
         df = _two_quarters(q1, q2, include_quantity)
 
         with option_context("data.unknown_customer_value", unknown_customer_value):
-            forward = RevenueTree(df=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col).df
-            swapped = RevenueTree(df=df, period_col="period", p1_value=Q2, p2_value=Q1, group_col=group_col).df
+            forward = RevenueTree(data=df, period_col="period", p1_value=Q1, p2_value=Q2, group_col=group_col).df
+            swapped = RevenueTree(data=df, period_col="period", p1_value=Q2, p2_value=Q1, group_col=group_col).df
 
         contrib_cols = [col for col in forward.columns if col.endswith(f"_{get_option('column.suffix.contribution')}")]
         # The other way round, a new customer is a lapsed one
@@ -695,7 +695,7 @@ class TestRevenueTree:
         )
 
         with option_context("data.unknown_customer_value", unknown_customer_value):
-            rt = RevenueTree(df=df, period_col="period", p1_value="2025Q1", p2_value="2025Q2")
+            rt = RevenueTree(data=df, period_col="period", p1_value="2025Q1", p2_value="2025Q2")
 
         p1, p2 = get_option("column.suffix.period_1"), get_option("column.suffix.period_2")
         expected = pd.DataFrame(
@@ -737,7 +737,7 @@ class TestRevenueTree:
             },
         )
 
-        rt = RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2", group_col=cols.store_id)
+        rt = RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2", group_col=cols.store_id)
 
         # Store_102 opened in P2 ($300); Store_103 closed after P1 ($80)
         expected = pd.DataFrame(
@@ -773,7 +773,7 @@ class TestRevenueTree:
 
         with pytest.raises(ValueError, match=match):
             RevenueTree(
-                df=df,
+                data=df,
                 period_col="period",
                 p1_value=p1_value,
                 p2_value=p2_value,
@@ -791,7 +791,7 @@ class TestRevenueTree:
             },
         )
 
-        rt = RevenueTree(df=df, period_col="month", p1_value=dt.date(2023, 1, 1), p2_value=dt.date(2023, 2, 1))
+        rt = RevenueTree(data=df, period_col="month", p1_value=dt.date(2023, 1, 1), p2_value=dt.date(2023, 2, 1))
 
         expected = pd.DataFrame({cols.agg.unit_spend_p1: [250.0], cols.agg.unit_spend_p2: [200.0]})
         pd.testing.assert_frame_equal(rt.df[[cols.agg.unit_spend_p1, cols.agg.unit_spend_p2]], expected)
@@ -815,7 +815,7 @@ class TestRevenueTree:
             cols.unit_qty: "qty",
             cols.product_id: "sku",
         }
-        expected = RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2").df
+        expected = RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2").df
 
         with option_context(
             "column.customer_id",
@@ -830,7 +830,7 @@ class TestRevenueTree:
             "sku",
         ):
             result = RevenueTree(
-                df=df.rename(columns=custom_names),
+                data=df.rename(columns=custom_names),
                 period_col="period",
                 p1_value="P1",
                 p2_value="P2",
@@ -905,7 +905,7 @@ class TestRevenueTree:
         )
 
         rt = RevenueTree(
-            df=df,
+            data=df,
             period_col="period",
             p1_value="P1",
             p2_value="P2",
@@ -959,7 +959,7 @@ class TestRevenueTree:
         )
         group_col = ["region", cols.store_id] if group_by_region else cols.store_id
 
-        rt = RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2", group_col=group_col)
+        rt = RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2", group_col=group_col)
 
         groups = (
             {"region": ["North"] * len(expected_stores), cols.store_id: expected_stores}
@@ -983,7 +983,7 @@ class TestRevenueTree:
             },
         )
 
-        rt = RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2", group_col=cols.store_id)
+        rt = RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2", group_col=cols.store_id)
 
         expected = pd.DataFrame(
             {
@@ -1016,7 +1016,7 @@ class TestRevenueTree:
         df = pd.DataFrame(data)
 
         with option_context("data.unknown_customer_value", unknown_customer_value):
-            rt = RevenueTree(df=df, period_col="period", p1_value="P1", p2_value="P2")
+            rt = RevenueTree(data=df, period_col="period", p1_value="P1", p2_value="P2")
 
         # Test with default parameters
         ax = rt.draw_tree()
@@ -1073,7 +1073,7 @@ class TestRevenueTree:
         df = pd.DataFrame(data)
 
         rt = RevenueTree(
-            df=df,
+            data=df,
             period_col="period",
             p1_value="P1",
             p2_value="P2",

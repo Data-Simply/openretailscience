@@ -81,19 +81,19 @@ class CrossShop:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         label_col: str,
         group_col: str | None = None,
         max_groups: int = DEFAULT_MAX_GROUPS,
     ) -> None:
         """Build the cross-shop query; it runs when ``labels``, ``table``, ``df`` or ``member_table`` is first read.
 
-        Filter the rows to the groups wanted first (``df[df.brand.isin([...])]``), or label them with
+        Filter the rows to the groups wanted first (``data[data.brand.isin([...])]``), or label them with
         ``openretailscience.utils.filter_and_label_by_condition`` when a group is a set of products. A row has one
         label, so a product in two of those sets counts only in the first matching one.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction lines with ``label_col``, ``group_col``, transaction_id
+            data (pd.DataFrame | ibis.Table): Transaction lines with ``label_col``, ``group_col``, transaction_id
                 and unit_spend, and optionally unit_quantity.
             label_col (str): Column holding each row's group, e.g. "brand".
             group_col (str, optional): Column whose values are overlapped. Defaults to option
@@ -101,14 +101,14 @@ class CrossShop:
             max_groups (int, optional): Most distinct labels allowed. Defaults to 25.
 
         Raises:
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, ``label_col`` or ``group_col`` is not
+            TypeError: If ``data`` is not a pandas DataFrame or an Ibis Table, ``label_col`` or ``group_col`` is not
                 a string, ``max_groups`` is not an integer, or ``group_col`` is the customer column and the
                 ``data.unknown_customer_value`` ID can't be compared with it.
             ValueError: If a column is missing, ``label_col`` is ``group_col``, ``group_col`` is named like a
                 flag, ``group_labels`` or a measure, or ``max_groups`` is less than 2.
         """
         cols = ColumnHelper()
-        table = ensure_ibis_table(df)
+        table = ensure_ibis_table(data)
         group_col = cols.customer_id if group_col is None else group_col
         for name, column in (("label_col", label_col), ("group_col", group_col)):
             if not isinstance(column, str):
@@ -246,11 +246,11 @@ class CrossShop:
         return filled.astype(result.dtypes.to_dict())
 
 
-def _group_labels(table: ibis.Table, flags: list[str], labels: list[str | int | float | bool | dt.date]) -> StringValue:
+def _group_labels(data: ibis.Table, flags: list[str], labels: list[str | int | float | bool | dt.date]) -> StringValue:
     """Join the labels of the flagged groups with ", ", in ``labels`` order.
 
     Args:
-        table (ibis.Table): Table with the 0/1 ``flags`` columns.
+        data (ibis.Table): Table with the 0/1 ``flags`` columns.
         flags (list[str]): The flag columns, ``group_1`` onwards.
         labels (list[str | int | float | bool | dt.date]): The label of each flag, in the same order.
 
@@ -261,6 +261,6 @@ def _group_labels(table: ibis.Table, flags: list[str], labels: list[str | int | 
     # pieces, and + turns them into NULL. Groups not in the region are "", not NULL, because Snowflake's CONCAT_WS
     # returns NULL if any piece is NULL.
     prefixed = [
-        (table[flag] == 1).ifelse(f"{LABEL_SEPARATOR}{label}", "") for flag, label in zip(flags, labels, strict=True)
+        (data[flag] == 1).ifelse(f"{LABEL_SEPARATOR}{label}", "") for flag, label in zip(flags, labels, strict=True)
     ]
     return ibis.literal("").join(prefixed).substr(len(LABEL_SEPARATOR))

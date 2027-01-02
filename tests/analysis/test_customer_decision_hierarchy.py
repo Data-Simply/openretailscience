@@ -483,7 +483,7 @@ class TestPlot:
             purchase_pattern,
             columns=[cols.customer_id, cols.transaction_id, "product_name"],
         )
-        return CustomerDecisionHierarchy(df=df, product_col="product_name", min_buyers=1)
+        return CustomerDecisionHierarchy(data=df, product_col="product_name", min_buyers=1)
 
     @pytest.fixture
     def long_label_cdh(self):

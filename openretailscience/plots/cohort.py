@@ -63,7 +63,7 @@ def plot(
         >>> from openretailscience.analysis import CohortAnalysis
         >>> from openretailscience.plots import cohort
         >>> cohorts = CohortAnalysis(
-        ...     df=transactions, aggregation_column="customer_id", period="quarter", percentage=True
+        ...     data=transactions, aggregation_column="customer_id", period="quarter", percentage=True
         ... )
         >>> ax = cohort.plot(
         ...     df=cohorts.df, cbar_label="Customers retained",

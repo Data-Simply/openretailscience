@@ -21,7 +21,7 @@ transactions = pd.DataFrame({
 })
 
 # Example 1: Basic HML Segment Statistics
-seg = HMLSegmentation(df=transactions)
+seg = HMLSegmentation(data=transactions)
 df_with_segments = transactions.merge(
     seg.df[["customer_id", "segment_name"]],
     on="customer_id",
@@ -75,7 +75,7 @@ transactions_with_unknown.loc[unknown_mask, "customer_id"] = -1
 # Set once per dataset (in openretailscience.toml for a project); option_context scopes it here
 with option_context("data.unknown_customer_value", -1):
     # Unknown customers get no segment, so a left join keeps their sales under a null segment_name
-    seg_unknown = HMLSegmentation(df=transactions_with_unknown)
+    seg_unknown = HMLSegmentation(data=transactions_with_unknown)
     df_with_segments_unknown = transactions_with_unknown.merge(
         seg_unknown.df[["customer_id", "segment_name"]],
         on="customer_id",

@@ -55,7 +55,7 @@ of the same length and season, or the calendar will show up as a change in visit
 from openretailscience.analysis import RevenueTree
 
 sales = df.assign(year=df["transaction_date"].dt.year)
-tree = RevenueTree(df=sales, period_col="year", p1_value=2024, p2_value=2025)
+tree = RevenueTree(data=sales, period_col="year", p1_value=2024, p2_value=2025)
 tree.draw_tree(value_labels=("2025", "2024"))
 show_figure(  # markdown-exec: hide
     "Revenue tree for July to September 2025 against 2024. Revenue rose 2.5%. Price per unit "  # markdown-exec: hide

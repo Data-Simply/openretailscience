@@ -45,9 +45,9 @@ def transactions() -> pd.DataFrame:
     )
 
 
-def _gain_loss(df: pd.DataFrame, **kwargs: str) -> GainLoss:
+def _gain_loss(data: pd.DataFrame, **kwargs: str) -> GainLoss:
     return GainLoss(
-        df=df,
+        data=data,
         period_col="quarter",
         p1_value="2024Q1",
         p2_value="2024Q3",
@@ -228,5 +228,5 @@ class TestNonDataFrameInput:
     )
     def test_rejects_list(self, construct):
         """A plain list of spend values raises TypeError naming the DataFrame requirement."""
-        with pytest.raises(TypeError, match=r"df must be .*DataFrame"):
+        with pytest.raises(TypeError, match=r"data must be .*DataFrame"):
             construct([24.99, 61.50])

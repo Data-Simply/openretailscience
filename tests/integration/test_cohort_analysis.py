@@ -17,7 +17,7 @@ def test_cohort_analysis_integration(transactions_table):
     limited_table = transactions_table.limit(5000)
 
     cohort_analysis = CohortAnalysis(
-        df=limited_table,
+        data=limited_table,
         aggregation_column="unit_spend",
         agg_func="sum",
         period="week",

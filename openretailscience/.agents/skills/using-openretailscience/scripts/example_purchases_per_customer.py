@@ -28,15 +28,15 @@ df = pd.DataFrame(
 df["transaction_id"] = np.arange(1, len(df) + 1)
 
 # Example 1: Purchases per customer
-ppc = PurchasesPerCustomer(df=df)
+ppc = PurchasesPerCustomer(data=df)
 median = ppc.purchases_percentile(0.5)
 pct_one_time = ppc.find_purchase_percentile(1, comparison="equal_to")
 
 # Example 2: Days between purchases
-dbp = DaysBetweenPurchases(df=df)
+dbp = DaysBetweenPurchases(data=df)
 median_days = dbp.purchases_percentile(0.5)
 p25 = dbp.purchases_percentile(0.25)
 p75 = dbp.purchases_percentile(0.75)
 
 # Example 3: Transaction churn
-tc = TransactionChurn(df=df, churn_period=90)
+tc = TransactionChurn(data=df, churn_period=90)

@@ -61,37 +61,37 @@ _STORE_SALES = "__orsm_store_sales__"
 _STORE_BASE = "__orsm_store_base__"
 
 
-def _cells(table: ibis.Table, keys: list[str], store_acv_col: str | None, has_base: bool) -> ibis.Table:
+def _cells(data: ibis.Table, keys: list[str], store_acv_col: str | None, has_base: bool) -> ibis.Table:
     """Aggregates to cells per ``keys`` and week, with their price-cut flag and markdown when ``has_base``."""
     quantity_col = get_option("column.unit_quantity")
     store_col = get_option("column.store_id")
     aggs = {}
-    if quantity_col in table.columns:
-        aggs[NET_QUANTITY] = table[quantity_col].sum().cast("float64")
+    if quantity_col in data.columns:
+        aggs[NET_QUANTITY] = data[quantity_col].sum().cast("float64")
     if has_base:
-        if quantity_col in table.columns:
+        if quantity_col in data.columns:
             # Strict: a line with no quantity leaves its cell's units unknown, whichever group the line falls in.
-            aggs[UNITS] = strict_sum(table[quantity_col]).cast("float64")
-        discount = table[get_option("column.unit_discount")]
-        price_cut = is_price_cut(table[get_option("column.unit_spend")], discount)
+            aggs[UNITS] = strict_sum(data[quantity_col]).cast("float64")
+        discount = data[get_option("column.unit_discount")]
+        price_cut = is_price_cut(data[get_option("column.unit_spend")], discount)
         aggs[_PRICE_CUT] = (price_cut & (discount > 0)).ifelse(1, 0).max()
         marked_down = price_cut
-        if store_col in table.columns:
-            marked_down &= table[store_col].notnull()  # noqa: PD004 (ibis API)
+        if store_col in data.columns:
+            marked_down &= data[store_col].notnull()  # noqa: PD004 (ibis API)
         aggs[_DISCOUNT] = discount.sum(where=marked_down).cast("float64")
     if store_acv_col is not None:
-        aggs[STORE_ACV] = table[store_acv_col].max().cast("float64")
-    return week_cells(table, keys, **aggs)
+        aggs[STORE_ACV] = data[store_acv_col].max().cast("float64")
+    return week_cells(data, keys, **aggs)
 
 
-def _rollup(table: ibis.Table, keys: list[str], plain: list[str], strict: list[str]) -> ibis.Table:
+def _rollup(data: ibis.Table, keys: list[str], plain: list[str], strict: list[str]) -> ibis.Table:
     """Sums ``plain`` and strictly sums ``strict`` columns to one row per ``keys``, keeping the period and weight."""
-    aggs = {col: table[col].sum() for col in plain} | {col: strict_sum(table[col]) for col in strict}
-    if _PERIOD_START in table.columns:
-        aggs |= {_PERIOD_START: table[_PERIOD_START].min(), _PERIOD_END: table[_PERIOD_END].max()}
-    if STORE_ACV in table.columns:
-        aggs[STORE_ACV] = table[STORE_ACV].max()
-    return (table.group_by(keys) if len(keys) > 0 else table).aggregate(**aggs)
+    aggs = {col: data[col].sum() for col in plain} | {col: strict_sum(data[col]) for col in strict}
+    if _PERIOD_START in data.columns:
+        aggs |= {_PERIOD_START: data[_PERIOD_START].min(), _PERIOD_END: data[_PERIOD_END].max()}
+    if STORE_ACV in data.columns:
+        aggs[STORE_ACV] = data[STORE_ACV].max()
+    return (data.group_by(keys) if len(keys) > 0 else data).aggregate(**aggs)
 
 
 def _store_weights(
@@ -134,7 +134,7 @@ def _store_weights(
 
 
 def _per_group(
-    table: ibis.Table,
+    data: ibis.Table,
     group_cols: list[str],
     category_cols: list[str],
     geography_cols: list[str],
@@ -142,9 +142,9 @@ def _per_group(
 ) -> ibis.Table:
     """Rolls the cells up to one row per group with every total the output columns need."""
     store_col = get_option("column.store_id")
-    has_base = get_option("column.unit_discount") in table.columns and get_option("column.product_id") in table.columns
-    series = series_keys(table, category_cols)
-    cells = _cells(table, unique([*group_cols, *series]), store_acv_col, has_base)
+    has_base = get_option("column.unit_discount") in data.columns and get_option("column.product_id") in data.columns
+    series = series_keys(data, category_cols)
+    cells = _cells(data, unique([*group_cols, *series]), store_acv_col, has_base)
     plain, strict = [SPEND], []
     if NET_QUANTITY in cells.columns:
         plain.append(NET_QUANTITY)
@@ -164,7 +164,7 @@ def _per_group(
         if BASE_UNITS in cells.columns:
             strict.append(BASE_UNITS)
 
-    if store_col in table.columns:
+    if store_col in data.columns:
         cells = _store_weights(cells, group_cols, category_cols, plain, strict)
         stored = cells[store_col].notnull()  # noqa: PD004 (ibis API)
         cells = cells.mutate(**{_STORE_SALES: stored.ifelse(cells[SPEND], 0.0)})
@@ -294,7 +294,7 @@ class BaselineMetrics:
       ``unit_quantity`` there (net spend where no quantity is recorded) is above zero.
 
     Args:
-        df (pd.DataFrame | ibis.Table): Transaction data.
+        data (pd.DataFrame | ibis.Table): Transaction data.
         group_col (str | list[str] | None, optional): Column(s) to group by. Defaults to None for one total row.
         category_col (str | None, optional): Category column bounding the series, the weekly index and the category
             totals. Defaults to None for the whole input.
@@ -304,7 +304,7 @@ class BaselineMetrics:
             a store. Needs ``store_id``. Defaults to None, for the store's spend.
 
     Raises:
-        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, ``group_col`` or ``geography_cols`` is not a
+        TypeError: If ``data`` is not a pandas DataFrame or an ibis Table, ``group_col`` or ``geography_cols`` is not a
             str or list of str, ``category_col`` or ``store_acv_col`` is not a single column name, ``store_acv_col``
             is not numeric, or ``transaction_date`` is not a date or datetime.
         ValueError: If a required or named column is missing, a ``geography_cols`` column is not in ``group_col``,
@@ -323,7 +323,7 @@ class BaselineMetrics:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         *,
         group_col: str | list[str] | None = None,
         category_col: str | None = None,
@@ -332,7 +332,7 @@ class BaselineMetrics:
     ) -> None:
         """Builds the lazy metric query."""
         self.table: ibis.Table
-        table = ensure_ibis_table(df)
+        table = ensure_ibis_table(data)
 
         group_cols = ensure_columns(table, group_col, "group_col") if group_col is not None else []
         geography = ensure_columns(table, geography_cols, "geography_cols") if geography_cols is not None else []

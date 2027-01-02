@@ -21,7 +21,7 @@ class HMLSegmentation(ThresholdSegmentation):
 
     Examples:
         >>> from openretailscience.segmentation import HMLSegmentation
-        >>> hml = HMLSegmentation(df=transactions)
+        >>> hml = HMLSegmentation(data=transactions)
         >>> hml.df
              customer_id  unit_spend segment_name
         0             83        0.85        Light
@@ -31,7 +31,7 @@ class HMLSegmentation(ThresholdSegmentation):
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         value_col: str | None = None,
         agg_func: str = "sum",
         zero_value_customers: Literal["separate_segment", "exclude", "include_with_light"] = "separate_segment",
@@ -45,7 +45,7 @@ class HMLSegmentation(ThresholdSegmentation):
         and ``segment_name``.
 
         Args:
-            df (pd.DataFrame | ibis.Table): A dataframe with the transaction data.
+            data (pd.DataFrame | ibis.Table): A dataframe with the transaction data.
                 The dataframe must contain a customer_id column.
             value_col (str, optional): The column to aggregate for the segmentation. Any
                 spend-like column works (e.g. transaction_id with agg_func="count"). Defaults
@@ -63,7 +63,7 @@ class HMLSegmentation(ThresholdSegmentation):
         thresholds = [0.500, 0.800, 1]
         segments = ["Light", "Medium", "Heavy"]
         super().__init__(
-            df=df,
+            data=data,
             value_col=value_col,
             agg_func=agg_func,
             thresholds=thresholds,

@@ -71,7 +71,7 @@ class CustomerDecisionHierarchy:
 
     Examples:
         >>> from openretailscience.analysis import CustomerDecisionHierarchy
-        >>> cdh = CustomerDecisionHierarchy(df=transactions, product_col="product")
+        >>> cdh = CustomerDecisionHierarchy(data=transactions, product_col="product")
         >>> closest = cdh.substitutes.query("buyers_2 >= 50").drop_duplicates("product_1")
         >>> brands = transactions.drop_duplicates("product").set_index("product")["brand"]
         >>> brand_loyalty = cdh.partition_strength(brands)
@@ -79,7 +79,7 @@ class CustomerDecisionHierarchy:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         product_col: str,
         exclude_same_transaction_products: bool = True,
         method: Literal["yules_q"] = "yules_q",
@@ -89,7 +89,7 @@ class CustomerDecisionHierarchy:
         """Count each pair's buyers in the database, then build the distances and groups from the counts.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction lines with the option-derived customer_id and transaction_id
+            data (pd.DataFrame | ibis.Table): Transaction lines with the option-derived customer_id and transaction_id
                 columns and ``product_col``. Lines with no product are left out. An Ibis table is queried more than
                 once and must give the same rows each time, so call ``.cache()`` on a random sample first.
             product_col (str): Column with the product identifiers to analyze.
@@ -99,7 +99,7 @@ class CustomerDecisionHierarchy:
             min_buyers (int): Fewest buyers a product needs to be placed in a group.
 
         Raises:
-            TypeError: If ``df`` is not a pandas DataFrame or Ibis table, ``method`` is not a string,
+            TypeError: If ``data`` is not a pandas DataFrame or Ibis table, ``method`` is not a string,
                 ``min_buyers`` is not an integer, or the ``data.unknown_customer_value`` option can't be compared with
                 customer_id.
             ValueError: If the required columns are missing from the data.
@@ -112,12 +112,12 @@ class CustomerDecisionHierarchy:
         """
         cols = ColumnHelper()
         required_cols = [cols.customer_id, cols.transaction_id, product_col]
-        if isinstance(df, pd.DataFrame):
+        if isinstance(data, pd.DataFrame):
             # Checked before columns are dropped, so the error lists them all
-            ensure_data_has_columns(df, required_cols)
+            ensure_data_has_columns(data, required_cols)
             # An unused column of mixed types can't be converted to an Ibis table
-            df = df.loc[:, df.columns.isin(required_cols)]
-        table = ensure_ibis_table(df)
+            data = data.loc[:, data.columns.isin(required_cols)]
+        table = ensure_ibis_table(data)
         ensure_data_has_columns(table, required_cols)
         if product_col in ["buyers", "group"] or product_col.startswith("group_level_"):
             msg = f"product_col can't be {product_col!r}, which names a result column. Rename it first."

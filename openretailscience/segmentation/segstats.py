@@ -98,7 +98,7 @@ def _rewrite_to_grouping_sets(
 
 
 def _pad_segments(
-    table: ibis.Table,
+    data: ibis.Table,
     expected_segments: ibis.Table,
     key_cols: list[str],
     fill_cols: list[str],
@@ -107,7 +107,7 @@ def _pad_segments(
     """Add a row for each expected key the aggregated table lacks.
 
     Args:
-        table (ibis.Table): The aggregated rows, one per key.
+        data (ibis.Table): The aggregated rows, one per key.
         expected_segments (ibis.Table): Distinct expected values of every key column; key_cols[0] is never null.
         key_cols (list[str]): The columns to match on.
         fill_cols (list[str]): The aggregates that are 0 on an added row; the others are null.
@@ -119,24 +119,24 @@ def _pad_segments(
     """
     # Spelled out rather than identical_to, which compiles to IS NOT DISTINCT FROM: SQL Server only has it from 2022.
     predicates = [
-        (table[col] == expected_segments[col]) | (table[col].isnull() & expected_segments[col].isnull())  # noqa: PD003
+        (data[col] == expected_segments[col]) | (data[col].isnull() & expected_segments[col].isnull())  # noqa: PD003
         if col in null_safe_cols
-        else table[col] == expected_segments[col]
+        else data[col] == expected_segments[col]
         for col in key_cols
     ]
-    joined = table.outer_join(expected_segments, predicates)
+    joined = data.outer_join(expected_segments, predicates)
     # Only an added row has key_cols[0] null on the table's side but not the other; filling just those keeps an
     # observed null aggregate (e.g. a sum of all-null values) null.
-    added = table[key_cols[0]].isnull() & expected_segments[key_cols[0]].notnull()  # noqa: PD003, PD004 (ibis API)
+    added = data[key_cols[0]].isnull() & expected_segments[key_cols[0]].notnull()  # noqa: PD003, PD004 (ibis API)
     # Selecting through the input tables, not "<col>_right" names, can't collide with an output column.
     return joined.select(
         **{
-            col: ibis.coalesce(table[col], expected_segments[col])
+            col: ibis.coalesce(data[col], expected_segments[col])
             if col in key_cols
-            else ibis.ifelse(added, 0, table[col])
+            else ibis.ifelse(added, 0, data[col])
             if col in fill_cols
-            else table[col]
-            for col in table.columns
+            else data[col]
+            for col in data.columns
         },
     )
 

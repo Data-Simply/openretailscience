@@ -27,7 +27,7 @@ def test_product_association_integration(
     limited_table = transactions_table.limit(5000)
 
     product_association = ProductAssociation(
-        df=limited_table,
+        data=limited_table,
         value_col="brand_name",
         group_col="transaction_id",
         target_item=target_item,

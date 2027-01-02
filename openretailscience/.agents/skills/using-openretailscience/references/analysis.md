@@ -62,20 +62,20 @@ from openretailscience.segmentation.threshold import ThresholdSegmentation
 from openretailscience.segmentation.nlr import NLRSegmentation
 ```
 
-- `RFMSegmentation(df, current_date=None, r_segments=10, f_segments=10, m_segments=10, ...)` —
+- `RFMSegmentation(data, current_date=None, r_segments=10, f_segments=10, m_segments=10, ...)` —
   Recency/Frequency/Monetary; `transaction_date` must be date or datetime (string columns are rejected;
   `current_date` may be an ISO string). `.df` has `customer_id`, `recency_days`, `frequency`, `monetary`,
   `r_score`/`f_score`/`m_score` (0-based, higher is better: 0..n-1 for `*_segments=n`, 0..k for k cut points),
   `rfm_segment` = R*100+F*10+M and `fm_segment` = F*10+M.
-- `HMLSegmentation(df, value_col=None, agg_func="sum", ...)` — Heavy/Medium/Light: bottom 50% / next 30% /
+- `HMLSegmentation(data, value_col=None, agg_func="sum", ...)` — Heavy/Medium/Light: bottom 50% / next 30% /
   top 20% of customers by spend (percentile ranks, not spend values); subclass of `ThresholdSegmentation`.
-- `ThresholdSegmentation(df, thresholds, segments, value_col=None, ...)` — generic
+- `ThresholdSegmentation(data, thresholds, segments, value_col=None, ...)` — generic
   percentile thresholds, strictly ascending and ending at `1.0` (else `ValueError`);
   `.df` has `customer_id` (+ `group_col`), the aggregated `value_col` and `segment_name`. Tied values get
   distinct ranks by `customer_id`, so equal spenders can split across segments. `zero_value_customers`:
   `"separate_segment"` (own segment, unranked), `"exclude"` (dropped), `"include_with_light"` (ranked with
   everyone; tied zeros can spill past the first segment).
-- `NLRSegmentation(df, period_col, p1_value, p2_value, ...)` — New / Lapsed /
+- `NLRSegmentation(data, period_col, p1_value, p2_value, ...)` — New / Lapsed /
   Repeating across two periods. With `count`/`nunique` the positive-value rule measures
   transaction presence, not spend.
 
@@ -94,7 +94,7 @@ from openretailscience.analysis.composite_rank import CompositeRank
 from openretailscience.analysis.haversine import haversine_distance
 ```
 
-- `CrossShop(df, label_col, group_col=None, max_groups=25)` — overlap of the groups in `label_col`. Each row's
+- `CrossShop(data, label_col, group_col=None, max_groups=25)` — overlap of the groups in `label_col`. Each row's
   group is its label; null labels are ignored. Filter the rows to the groups wanted first
   (`df[df.brand.isin([...])]`), or, when a group is a set of products, label them with
   `filter_and_label_by_condition(ibis.memtable(df), {...}, label_col=...)` (a row gets only its first matching
@@ -115,7 +115,7 @@ from openretailscience.analysis.haversine import haversine_distance
     - Plot with `venn.plot(cs.df, labels=cs.labels, value_col="members_share",
       subset_label_formatter=lambda share: f"{share:.0%}")`; there is no `CrossShop.plot`. Without the formatter,
       region labels are raw fractions such as 0.2020202.
-- `GainLoss(df, period_col, p1_value, p2_value, compare_col, focus_value, comparison_value, group_col=None,
+- `GainLoss(data, period_col, p1_value, p2_value, compare_col, focus_value, comparison_value, group_col=None,
   value_col=None, agg_func="sum")` — `agg_func` is "sum", "count" or "nunique". To compare against several
   values (e.g. every other brand in the category) or show display names, label a column first with
   `filter_and_label_by_condition` and pass it as `compare_col`; label date ranges with
@@ -125,7 +125,7 @@ from openretailscience.analysis.haversine import haversine_distance
   if a value matches no rows. Null customer IDs, and the `data.unknown_customer_value` ID when set, are left
   out. Values are netted per customer and period: a return of an item bought outside both periods shows as
   negative `new` or positive `lost`, so drop such returns or move them to the sale's period first. `.plot(...)`.
-- `IndexAnalysis(df, value_col, group_col, index_col, value_to_index, agg_func="sum", subgroup_col=None)` —
+- `IndexAnalysis(data, value_col, group_col, index_col, value_to_index, agg_func="sum", subgroup_col=None)` —
   how over- or under-represented each `group_col` value is among the rows where `index_col == value_to_index`,
   against all rows: `index = 100 * subset_share / baseline_share`. Use it instead of computing shares and
   indexes by hand. For customers, pass `value_col="customer_id", agg_func="nunique"`. `.df` / `.table` have one
@@ -139,7 +139,7 @@ from openretailscience.analysis.haversine import haversine_distance
   `IbisTypeError` on construction. Null `group_col`/`subgroup_col` rows leave both totals; fill
   them with a label first to count them. There is no `.plot()`; chart it with `plots.index.plot` and the same
   arguments (`series_col` for `subgroup_col`).
-- `CohortAnalysis(df, aggregation_column, agg_func="nunique", period="month", percentage=False)` —
+- `CohortAnalysis(data, aggregation_column, agg_func="nunique", period="month", percentage=False)` —
   `period` ∈ year/quarter/month/week/day; `transaction_date` must be date or datetime (string
   columns are rejected). For retention use
   `aggregation_column="customer_id"` (nunique on a value column counts distinct values). `.df` is the cohort
@@ -147,11 +147,11 @@ from openretailscience.analysis.haversine import haversine_distance
   to the first cohort's age at the end of the data. A covered period with no buyers is 0; one past the end of
   the data is NaN, so `.melt(id_vars="min_period_shopped").dropna()` gives one row per covered cohort and period;
   `percentage=True` gives fractions of period 0 rounded to 2 (pair with `plots.cohort.plot`).
-- `ProductAssociation(df, value_col, group_col=None, target_item=None, min_support=0.0, ...)` —
+- `ProductAssociation(data, value_col, group_col=None, target_item=None, min_support=0.0, ...)` —
   `.table` / `.df` with support, confidence, uplift. `group_col` is the basket: the default `customer_id`
   pools all of a customer's purchases; pass `group_col="transaction_id"` for per-transaction baskets.
   `target_item` must match `value_col`'s type: integer IDs for a numeric column, strings otherwise.
-- `RevenueTree(df, period_col, p1_value, p2_value, group_col=None)` — `period_col` holds a
+- `RevenueTree(data, period_col, p1_value, p2_value, group_col=None)` — `period_col` holds a
   caller-assigned period label per row (not a raw date); both values must exist and differ. `.df` is the
   KPI table, one row per group, `group_col` columns first (`_pct_diff` columns are fractions);
   `.draw_tree(row_index=0, ...)` → tree diagram; `show_customer_breakdown=False`,
@@ -177,7 +177,7 @@ from openretailscience.analysis.haversine import haversine_distance
   with its own `_contrib` columns; `draw_tree` splits Revenue into Unidentified and Identified Revenue.
   `calc_tree_kpis` does the same when both frames also have the `_unknown` and `_total` transactions, spend[,
   units] columns.
-- `CustomerDecisionHierarchy(df, product_col, exclude_same_transaction_products=True, *, min_buyers=50)` — substitutes
+- `CustomerDecisionHierarchy(data, product_col, exclude_same_transaction_products=True, *, min_buyers=50)` — substitutes
   within one category (filter to it first). Products the same customers buy on separate trips are close; a customer
   who bought two products in one basket is left out of that pair only.
   `.substitutes`: one row per ordered pair, closest first within each `{product_col}_1` (`{product_col}_1`,
@@ -192,14 +192,14 @@ from openretailscience.analysis.haversine import haversine_distance
   `.partition_strength(label)`: how far shoppers stay within one value of a Series indexed by product (brand, size, a
   format read from the name): 1 = never cross, 0 = as popularity predicts, below 0 = cross more; the highest-scoring
   label is what shoppers hold to most. `.plot(...)` → dendrogram.
-- `PurchasesPerCustomer(df)` — `.df` (`customer_id`, `purchase_count`); `.purchases_percentile(0.5)`,
+- `PurchasesPerCustomer(data)` — `.df` (`customer_id`, `purchase_count`); `.purchases_percentile(0.5)`,
   `.find_purchase_percentile(n, comparison="less_than_equal_to")`.
-- `DaysBetweenPurchases(df)` — `.df` (`customer_id`, `avg_days_between_purchases`);
+- `DaysBetweenPurchases(data)` — `.df` (`customer_id`, `avg_days_between_purchases`);
   `.purchases_percentile(0.5)`.
-- `TransactionChurn(df, churn_period)` — `.df` by 1-based purchase-day number (`transaction_number`, `retained`,
+- `TransactionChurn(data, churn_period)` — `.df` by 1-based purchase-day number (`transaction_number`, `retained`,
   `churned`, `churned_pct` = churned / (churned + retained)); row N counts only customers whose N-th purchase
   day is more than `churn_period` days before the last day in the data. `.n_unique_customers`.
-- `CompositeRank(df, rank_cols, agg_func, ignore_ties=False, group_col=None)` —
+- `CompositeRank(data, rank_cols, agg_func, ignore_ties=False, group_col=None)` —
   `rank_cols` is a list of `(col, "asc"|"desc")`; `.df` ranked. Ranks are 1-based,
   1 = best per sort direction; ties share the lowest rank; nulls rank last (first, i.e. best, in an "asc"
   column on BigQuery); lower `composite_rank` is better. Row order is unspecified, so sort by `composite_rank`.
@@ -257,9 +257,9 @@ from openretailscience.utils.label import label_by_condition
   `filter_and_label_by_event_periods` instead when every key gets the same fixed-length windows.
 - `find_overlapping_periods(start_date, end_date, return_str=True)` — split a range
   into year-aligned `(start, end)` tuples for `plots.period_on_period.plot`.
-- `filter_and_label_by_condition(table, conditions, label_col="label")` — keep rows
+- `filter_and_label_by_condition(data, conditions, label_col="label")` — keep rows
   matching any `{label: ibis boolean expr}` and tag with its label.
-- `label_by_condition(table, condition, label_col=None, labeling_strategy="binary", ...)` —
+- `label_by_condition(data, condition, label_col=None, labeling_strategy="binary", ...)` —
   label each `label_col` group (default customer) by whether its items meet a condition. Returns only
   `label_col` and `return_col` (one row per group); join back for other columns.
 
@@ -298,12 +298,12 @@ Rules the classes share:
 - NULL `store_id` rows count in `sales` only; NULL `transaction_date` rows are dropped by every weekly measure; a
   NULL `unit_spend` line adds no sales, units or selling store, and a NULL `unit_quantity` line adds no units.
 
-- `SalesMetrics(df, *, group_col=None, geography_cols=None)`. Needs `unit_spend`; `unit_quantity`, `unit_discount`
+- `SalesMetrics(data, *, group_col=None, geography_cols=None)`. Needs `unit_spend`; `unit_quantity`, `unit_discount`
   optional. `sales`, `sales_share_of_category` (over all groups' sales: filter to one category first), `units`,
   `avg_price` (`sales / units`), `markdown_spend` (price-cut lines), `weighted_avg_pct_price_cut` /
   `weighted_avg_pct_price_reduction` (currently computed the same way), `weighted_avg_base_price`
   (`(sales + markdown_spend) / units`).
-- `BaselineMetrics(df, *, group_col=None, category_col=None, geography_cols=None, store_acv_col=None)`. Needs
+- `BaselineMetrics(data, *, group_col=None, category_col=None, geography_cols=None, store_acv_col=None)`. Needs
   `unit_spend`, `transaction_date` (tz-naive); uses `store_id` when present. Base is estimated per store, item and
   week: a promoted store-item-week (any price-cut line) takes the store-item's level times that week's index
   (unpromoted store-items against their usual sales, within `category_col` when given); every other
@@ -320,7 +320,7 @@ Rules the classes share:
   columns, `base_sales_per_mm_acv`,
   `avg_weekly_base_sales_per_mm_acv`, `avg_weekly_incremental_sales_per_mm_acv` (per million ACV of the stores
   selling the group). The index is unsteady on a small input. Feature and display flags are not used here.
-- `PromoDecomposition(df, *, promo_flag_cols, group_col=None, category_col=None)`. Needs `unit_spend`,
+- `PromoDecomposition(data, *, promo_flag_cols, group_col=None, category_col=None)`. Needs `unit_spend`,
   `transaction_date` and `product_id`. `promo_flag_cols` takes at most 8 boolean or numeric columns. One row per
   group and
   `promo_condition` (the exact combination of active flag names joined by `_`, or `"none"`; a broader condition
@@ -328,19 +328,19 @@ Rules the classes share:
   `incremental_decomposed_sales`, `share_of_decomposed_base` (sums to 1 per group),
   `pct_base_decomposed_sales_to_total_sales`, `pct_incremental_decomposed_sales`. Estimated as in
   `BaselineMetrics` with flagged store-item-weeks in place of price cuts, so `"none"` has no incremental sales.
-- `StoreDistributionMetrics(df, *, group_col=None, category_col=None, category_value=None, geography_cols=None,
+- `StoreDistributionMetrics(data, *, group_col=None, category_col=None, category_value=None, geography_cols=None,
   store_acv_col=None)`. Needs `unit_spend`, `store_id`. `sales`, `stores`, `stores_pct`, `selling_store_weight` /
   `total_acv` (in millions), `pct_acv`, `pct_cwd` and `sales_per_point_cwd` (need `category_col`, in `group_col`),
   `avg_sales_per_store_selling`, `sales_per_mm_acv` (per million ACV of the stores selling the group),
   `sales_per_point_acv_distribution`, `added_sales_if_100pct_dist`, `sales_per_1k_category_sales` (needs
   `category_col` and `category_value`). The store universe is the stores in the input, so a single-product or
   partial extract overstates distribution. Per product: `group_col="product_id"`.
-- `ItemDistributionMetrics(df, *, group_col=None, product_col=None, category_col=None, period=None,
+- `ItemDistributionMetrics(data, *, group_col=None, product_col=None, category_col=None, period=None,
   geography_cols=None, store_acv_col=None)`. `product_col` (default `product_id`) is the item; `group_col` what
   items are summed over. `tdp`, `avg_items_per_store`, `sales_per_tdp`, and with `category_col` (in `group_col`)
   `tdp_cwd`, `avg_items_per_store_cwd`, `sales_per_tdp_cwd`. With `period="W"` (needs `transaction_date`) the result holds
   only `avg_weekly_items`, `avg_weekly_items_cwd` and `items_moved` (average weekly TDP / 100).
-- `WeeklyDistributionMetrics(df, *, group_col=None, category_col=None, period="week", geography_cols=None,
+- `WeeklyDistributionMetrics(data, *, group_col=None, category_col=None, period="week", geography_cols=None,
   store_acv_col=None)`. Needs `unit_spend`, `store_id`, `transaction_date`. `weeks_in_dist`, `distribution_weeks`
   (weekly % ACV summed), `avg_weekly_share_all_weeks` (that sum over every week from the input's first to its
   last), `avg_weekly_pct_acv` (that sum over `weeks_in_dist`), and with `category_col` (in `group_col`)

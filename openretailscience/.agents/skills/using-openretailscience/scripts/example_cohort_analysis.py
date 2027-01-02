@@ -39,18 +39,18 @@ df = pd.concat([first_purchase_df, additional_purchases_df], ignore_index=True)
 
 # Example 1: Monthly customer retention
 cohort = CohortAnalysis(
-    df=df, aggregation_column="customer_id", agg_func="nunique", period="month", percentage=True
+    data=df, aggregation_column="customer_id", agg_func="nunique", period="month", percentage=True
 )
 results = cohort.df
 
 # Example 2: Revenue by cohort
 cohort_revenue = CohortAnalysis(
-    df=df, aggregation_column="unit_spend", agg_func="sum", period="month", percentage=False
+    data=df, aggregation_column="unit_spend", agg_func="sum", period="month", percentage=False
 )
 results_revenue = cohort_revenue.df
 
 # Example 3: Weekly cohorts
 cohort_weekly = CohortAnalysis(
-    df=df, aggregation_column="customer_id", agg_func="nunique", period="week", percentage=True
+    data=df, aggregation_column="customer_id", agg_func="nunique", period="week", percentage=True
 )
 results_weekly = cohort_weekly.df

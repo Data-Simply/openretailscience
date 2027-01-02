@@ -90,7 +90,7 @@ class PromoDecomposition:
     ``SalesMetrics`` on the unfiltered table.
 
     Args:
-        df (pd.DataFrame | ibis.Table): Transaction data.
+        data (pd.DataFrame | ibis.Table): Transaction data.
         promo_flag_cols (str | list[str]): The boolean or numeric promotion flag column(s), e.g. feature and display.
             At most 8: every combination of flags is a condition of its own.
         group_col (str | list[str] | None, optional): Column(s) to group by, in addition to ``promo_condition``.
@@ -99,7 +99,7 @@ class PromoDecomposition:
             None for the whole input.
 
     Raises:
-        TypeError: If ``df`` is not a pandas DataFrame or an ibis Table, a ``promo_flag_cols`` column is not boolean
+        TypeError: If ``data`` is not a pandas DataFrame or an ibis Table, a ``promo_flag_cols`` column is not boolean
             or numeric, ``category_col`` is not a single column name, or ``transaction_date`` is not a date or
             datetime.
         ValueError: If a required or named column is missing, a ``promo_flag_cols`` column is listed twice, more
@@ -117,7 +117,7 @@ class PromoDecomposition:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         *,
         promo_flag_cols: str | list[str],
         group_col: str | list[str] | None = None,
@@ -125,7 +125,7 @@ class PromoDecomposition:
     ) -> None:
         """Builds the lazy metric query."""
         self.table: ibis.Table
-        table = ensure_ibis_table(df)
+        table = ensure_ibis_table(data)
 
         flag_cols = ensure_columns(table, promo_flag_cols, "promo_flag_cols")
         repeated = sorted({col for col in flag_cols if flag_cols.count(col) > 1})

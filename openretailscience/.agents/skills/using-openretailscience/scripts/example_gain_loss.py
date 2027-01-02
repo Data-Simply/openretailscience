@@ -26,7 +26,7 @@ df = pd.concat(
 )
 
 gl = GainLoss(
-    df=df,
+    data=df,
     period_col="period",
     p1_value="P1",
     p2_value="P2",
@@ -63,7 +63,7 @@ cat_df = pd.concat(
 )
 
 gl_regional = GainLoss(
-    df=cat_df,
+    data=cat_df,
     period_col="period",
     p1_value="P1",
     p2_value="P2",
@@ -75,7 +75,7 @@ gl_regional = GainLoss(
 
 # Example 3: Customer Count Analysis (each customer counts once per group and period)
 gl_count = GainLoss(
-    df=df,
+    data=df,
     period_col="period",
     p1_value="P1",
     p2_value="P2",

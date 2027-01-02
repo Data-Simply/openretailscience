@@ -87,7 +87,7 @@ class TestProductAssociations:
     def test_calc_association_all_single_items(self, transactions_df, expected_results_single_items_df):
         """Test calculating association rules for a single item versus another of item for all items."""
         associations_df = ProductAssociation(
-            df=transactions_df,
+            data=transactions_df,
             value_col="product",
             group_col=cols.transaction_id,
         )
@@ -120,7 +120,7 @@ class TestProductAssociations:
             },
         )
 
-        result = ProductAssociation(df=lines, value_col=cols.product_id).df
+        result = ProductAssociation(data=lines, value_col=cols.product_id).df
 
         pd.testing.assert_frame_equal(result, expected)
 
@@ -128,7 +128,7 @@ class TestProductAssociations:
     @given(lines=transactions(**BASKETS), data=st.data())
     def test_target_item_and_minimum_match_filtering_all_rules(self, param, lines, data):
         """A target item and a minimum keep exactly the unfiltered rules that pass, including those at the minimum."""
-        all_rules = ProductAssociation(df=lines, value_col=cols.product_id).df
+        all_rules = ProductAssociation(data=lines, value_col=cols.product_id).df
         product = st.integers(FIRST_PRODUCT, FIRST_PRODUCT + PRODUCTS - 1)
         target_item = data.draw(st.none() | product | st.lists(product, min_size=1, max_size=3))
         # Drawn from the rules' own values, so a rule whose value ends within 12 decimals (0.2, 0.5, 1.0) sits exactly
@@ -143,7 +143,9 @@ class TestProductAssociations:
         for column in MINIMUM_COLUMNS[param]:
             keep &= all_rules[column] >= minimum
 
-        result = ProductAssociation(df=lines, value_col=cols.product_id, target_item=target_item, **{param: minimum}).df
+        result = ProductAssociation(
+            data=lines, value_col=cols.product_id, target_item=target_item, **{param: minimum}
+        ).df
 
         pd.testing.assert_frame_equal(result, all_rules[keep].reset_index(drop=True))
 
@@ -162,7 +164,9 @@ class TestProductAssociations:
     def test_out_of_range_minimum_names_param_and_value(self, transactions_df, param, value, match):
         """Each out-of-range min_* threshold is rejected naming the parameter and the value passed."""
         with pytest.raises(ValueError, match=match):
-            ProductAssociation(df=transactions_df, value_col="product", group_col=cols.transaction_id, **{param: value})
+            ProductAssociation(
+                data=transactions_df, value_col="product", group_col=cols.transaction_id, **{param: value}
+            )
 
     @pytest.mark.parametrize(
         ("param", "value", "match"),
@@ -175,12 +179,14 @@ class TestProductAssociations:
     def test_wrong_type_minimum_names_param(self, transactions_df, param, value, match):
         """A min_* threshold of the wrong type is rejected naming the parameter, not with a bare comparison error."""
         with pytest.raises(TypeError, match=match):
-            ProductAssociation(df=transactions_df, value_col="product", group_col=cols.transaction_id, **{param: value})
+            ProductAssociation(
+                data=transactions_df, value_col="product", group_col=cols.transaction_id, **{param: value}
+            )
 
     def test_numpy_minimums_match_python_numbers(self, transactions_df):
         """Thresholds read from a DataFrame as numpy scalars filter the same as their Python equivalents."""
         numpy_result = ProductAssociation(
-            df=transactions_df,
+            data=transactions_df,
             value_col="product",
             group_col=cols.transaction_id,
             min_occurrences=np.int64(2),
@@ -188,7 +194,7 @@ class TestProductAssociations:
             min_uplift=np.float64(1.0),
         ).df
         python_result = ProductAssociation(
-            df=transactions_df,
+            data=transactions_df,
             value_col="product",
             group_col=cols.transaction_id,
             min_occurrences=2,
@@ -201,7 +207,7 @@ class TestProductAssociations:
         """Test that empty target item list raises ValueError."""
         with pytest.raises(ValueError, match="target_item cannot be an empty list"):
             ProductAssociation(
-                df=transactions_df,
+                data=transactions_df,
                 value_col="product",
                 group_col=cols.transaction_id,
                 target_item=[],
@@ -212,10 +218,10 @@ class TestProductAssociations:
         """Integer SKUs work as target_item and give the same rules as the matching product names."""
         skus = {"milk": 1001, "bread": 1002, "fruit": 1003, "butter": 1004, "eggs": 1005, "beer": 1006, "diapers": 1007}
         by_name = ProductAssociation(
-            df=transactions_df, value_col="product", group_col=cols.transaction_id, target_item="milk"
+            data=transactions_df, value_col="product", group_col=cols.transaction_id, target_item="milk"
         ).df
         by_sku = ProductAssociation(
-            df=transactions_df.assign(product=transactions_df["product"].map(skus)),
+            data=transactions_df.assign(product=transactions_df["product"].map(skus)),
             value_col="product",
             group_col=cols.transaction_id,
             target_item=target_item,
@@ -230,11 +236,11 @@ class TestProductAssociations:
         """A warehouse uuid SKU column takes its IDs as strings and gives the same rules as the product names."""
         skus = {name: str(uuid.uuid5(uuid.NAMESPACE_URL, name)) for name in transactions_df["product"].unique()}
         by_name = ProductAssociation(
-            df=transactions_df, value_col="product", group_col=cols.transaction_id, target_item="milk"
+            data=transactions_df, value_col="product", group_col=cols.transaction_id, target_item="milk"
         ).df
         uuid_table = ibis.memtable(transactions_df.assign(product=transactions_df["product"].map(skus)))
         by_sku = ProductAssociation(
-            df=uuid_table.mutate(product=uuid_table["product"].cast("uuid")),
+            data=uuid_table.mutate(product=uuid_table["product"].cast("uuid")),
             value_col="product",
             group_col=cols.transaction_id,
             target_item=skus["milk"],
@@ -258,7 +264,7 @@ class TestProductAssociations:
         """A product name looked up in an integer SKU column (or the reverse) is reported, not sent to the backend."""
         df = transactions_df.assign(sku=transactions_df["product"].factorize()[0] + 1001)
         with pytest.raises(ValueError, match=match):
-            ProductAssociation(df=df, value_col=value_col, group_col=cols.transaction_id, target_item=target_item)
+            ProductAssociation(data=df, value_col=value_col, group_col=cols.transaction_id, target_item=target_item)
 
     @pytest.mark.parametrize(
         "target_item",
@@ -268,7 +274,7 @@ class TestProductAssociations:
         """Non-str, non-integer target items raise; floats are rejected because float IDs compare inexactly."""
         with pytest.raises(TypeError, match="target_item must contain only str or integer values"):
             ProductAssociation(
-                df=transactions_df,
+                data=transactions_df,
                 value_col="product",
                 group_col=cols.transaction_id,
                 target_item=target_item,
@@ -279,7 +285,7 @@ class TestProductAssociations:
         custom_df = transactions_df.rename(columns={cols.transaction_id: "basket_id"})
 
         with option_context("column.customer_id", "basket_id"):
-            result = ProductAssociation(df=custom_df, value_col="product").df
+            result = ProductAssociation(data=custom_df, value_col="product").df
 
         pd.testing.assert_frame_equal(result, expected_results_single_items_df)
 

@@ -40,7 +40,7 @@ def generate_sample_data():
 
 # Example 1: Basic Period Comparison
 df = generate_sample_data()
-revenue_tree = RevenueTree(df=df, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2")
+revenue_tree = RevenueTree(data=df, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2")
 # revenue_tree.df has *_p1/_p2/_diff/_pct_diff columns per driver, plus *_contrib columns giving each
 # driver's spend contribution; sibling drivers sum to their parent, the top pair to spend_diff.
 # unit_quantity in the input adds units, units_per_transaction and price_per_unit.
@@ -70,12 +70,12 @@ category_df = pd.concat(
 category_df["transaction_id"] = np.arange(1, len(category_df) + 1)
 
 revenue_tree_cat = RevenueTree(
-    df=category_df, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2", group_col="product_category"
+    data=category_df, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2", group_col="product_category"
 )
 
 # Example 3: Drawing Revenue Tree Visualization
 df_simple = generate_sample_data()
-revenue_tree_viz = RevenueTree(df=df_simple, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2")
+revenue_tree_viz = RevenueTree(data=df_simple, period_col="period", p1_value="2023-Q1", p2_value="2023-Q2")
 
 revenue_tree_viz.draw_tree(
     # value_labels is (current, previous); current is p2_value ("2023-Q2"), previous is p1_value ("2023-Q1").

@@ -10,7 +10,7 @@ from openretailscience.options import get_option
 
 
 def label_by_condition(
-    table: ibis.Table,
+    data: ibis.Table,
     condition: ibis.expr.types.BooleanColumn,
     label_col: str | None = None,
     return_col: str = "label_name",
@@ -26,7 +26,7 @@ def label_by_condition(
     ``not_contains`` (none do).
 
     Args:
-        table (ibis.Table): The ibis table to label.
+        data (ibis.Table): The ibis table to label.
         condition (ibis.expr.types.BooleanColumn): Boolean expression evaluated per row.
         label_col (str | None): Column to group by. If None, uses the ``column.customer_id``
             option. Grouped by customer, rows with a null customer ID, or the ``data.unknown_customer_value``
@@ -42,7 +42,7 @@ def label_by_condition(
 
     Raises:
         ValueError: If ``labeling_strategy`` is not "binary" or "extended" (case-insensitive).
-        TypeError: If ``table`` is not an ibis Table, or it is grouped by customer and the
+        TypeError: If ``data`` is not an ibis Table, or it is grouped by customer and the
             ``data.unknown_customer_value`` option can't be compared with customer_id.
 
     Examples:
@@ -56,24 +56,24 @@ def label_by_condition(
         0        contains                     81
         1    not_contains                     30
     """
-    table = ensure_ibis_table(table, "table", accept_pandas=False)
+    data = ensure_ibis_table(data, "data", accept_pandas=False)
     labeling_strategy = ensure_value_choice(labeling_strategy, ["binary", "extended"], "labeling_strategy")
     if label_col is None:
         label_col = get_option("column.customer_id")
 
-    table = table.mutate(label_condition=condition.ifelse(1, 0))
+    data = data.mutate(label_condition=condition.ifelse(1, 0))
     if label_col == get_option("column.customer_id"):
-        table = table.filter(identified_customer_flag(table))
-    table = table.group_by(label_col)
+        data = data.filter(identified_customer_flag(data))
+    data = data.group_by(label_col)
 
     if labeling_strategy == "binary":
-        return table.aggregate(
+        return data.aggregate(
             {
                 return_col: (_.label_condition.max() == 1).ifelse(contains_label, not_contains_label),
             },
         )
 
-    return table.aggregate(
+    return data.aggregate(
         {
             return_col: ibis.cases(
                 ((_.label_condition.max() == 1) & (_.label_condition.min() == 1), contains_label),

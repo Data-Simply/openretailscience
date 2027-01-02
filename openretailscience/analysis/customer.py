@@ -40,7 +40,7 @@ _COMPARISONS = {
 }
 
 
-def _distinct_customer_days(df: ibis.Table, customer_id_col: str, transaction_date_col: str) -> ibis.Table:
+def _distinct_customer_days(data: ibis.Table, customer_id_col: str, transaction_date_col: str) -> ibis.Table:
     """Project to (customer_id, transaction_day) and dedupe.
 
     The day-level dedup defines a "purchase day" for this module — same-day transactions
@@ -49,16 +49,16 @@ def _distinct_customer_days(df: ibis.Table, customer_id_col: str, transaction_da
     once by the caller) so this stays a pure function of its arguments.
 
     Args:
-        df (ibis.Table): Transaction-level data.
+        data (ibis.Table): Transaction-level data.
         customer_id_col (str): Resolved name of the customer id column.
         transaction_date_col (str): Resolved name of the transaction date column.
 
     Returns:
         ibis.Table: One row per (customer, purchase day).
     """
-    return df.select(
-        df[customer_id_col],
-        transaction_day=df[transaction_date_col].truncate("D"),
+    return data.select(
+        data[customer_id_col],
+        transaction_day=data[transaction_date_col].truncate("D"),
     ).distinct()
 
 
@@ -78,32 +78,32 @@ class PurchasesPerCustomer:
 
     Examples:
         >>> from openretailscience.analysis import PurchasesPerCustomer
-        >>> ppc = PurchasesPerCustomer(df=transactions)
+        >>> ppc = PurchasesPerCustomer(data=transactions)
         >>> ppc.purchases_percentile(0.5)
         2.0
     """
 
-    def __init__(self, df: pd.DataFrame | ibis.Table) -> None:
+    def __init__(self, data: pd.DataFrame | ibis.Table) -> None:
         """Initialize the PurchasesPerCustomer class.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data containing the
+            data (pd.DataFrame | ibis.Table): Transaction data containing the
                 ``customer_id`` and ``transaction_id`` columns.
 
         Raises:
             ValueError: If the required columns are missing.
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, or the
+            TypeError: If ``data`` is not a pandas DataFrame or an Ibis Table, or the
                 ``data.unknown_customer_value`` option can't be compared with customer_id.
         """
         cols = ColumnHelper()
-        df = ensure_ibis_table(df)
-        ensure_data_has_columns(df, [cols.customer_id, cols.transaction_id])
+        data = ensure_ibis_table(data)
+        ensure_data_has_columns(data, [cols.customer_id, cols.transaction_id])
 
-        df = df.filter(identified_customer_flag(df))
+        data = data.filter(identified_customer_flag(data))
 
         self._customer_id_col = cols.customer_id
-        self.table = df.group_by(cols.customer_id).aggregate(
-            purchase_count=df[cols.transaction_id].nunique(),
+        self.table = data.group_by(cols.customer_id).aggregate(
+            purchase_count=data[cols.transaction_id].nunique(),
         )
 
     @functools.cached_property
@@ -175,32 +175,32 @@ class DaysBetweenPurchases:
 
     Examples:
         >>> from openretailscience.analysis import DaysBetweenPurchases
-        >>> dbp = DaysBetweenPurchases(df=transactions)
+        >>> dbp = DaysBetweenPurchases(data=transactions)
         >>> dbp.purchases_percentile(0.5)
         120.25
     """
 
-    def __init__(self, df: pd.DataFrame | ibis.Table) -> None:
+    def __init__(self, data: pd.DataFrame | ibis.Table) -> None:
         """Initialize the DaysBetweenPurchases class.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data containing the
+            data (pd.DataFrame | ibis.Table): Transaction data containing the
                 ``customer_id`` and ``transaction_date`` columns.
 
         Raises:
             ValueError: If the required columns are missing, or transaction_date is timezone-aware.
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table, transaction_date
+            TypeError: If ``data`` is not a pandas DataFrame or an Ibis Table, transaction_date
                 is not a date/datetime type, or the ``data.unknown_customer_value`` option can't be
                 compared with customer_id.
         """
         cols = ColumnHelper()
-        df = ensure_ibis_table(df)
-        ensure_data_has_columns(df, [cols.customer_id, cols.transaction_date])
-        ensure_tznaive_datetime(df, cols.transaction_date)
-        df = df.filter(identified_customer_flag(df))
+        data = ensure_ibis_table(data)
+        ensure_data_has_columns(data, [cols.customer_id, cols.transaction_date])
+        ensure_tznaive_datetime(data, cols.transaction_date)
+        data = data.filter(identified_customer_flag(data))
 
         self._customer_id_col = cols.customer_id
-        self.table = self._calculate(df, cols.customer_id, cols.transaction_date)
+        self.table = self._calculate(data, cols.customer_id, cols.transaction_date)
 
     @functools.cached_property
     def df(self) -> pd.DataFrame:
@@ -208,11 +208,11 @@ class DaysBetweenPurchases:
         return self.table.order_by(self._customer_id_col).execute()
 
     @staticmethod
-    def _calculate(df: ibis.Table, customer_id_col: str, transaction_date_col: str) -> ibis.Table:
+    def _calculate(data: ibis.Table, customer_id_col: str, transaction_date_col: str) -> ibis.Table:
         """Compute each customer's mean gap (in days) between consecutive purchase days.
 
         Args:
-            df (ibis.Table): Transaction-level data.
+            data (ibis.Table): Transaction-level data.
             customer_id_col (str): Resolved name of the customer id column.
             transaction_date_col (str): Resolved name of the transaction date column.
 
@@ -220,7 +220,7 @@ class DaysBetweenPurchases:
             ibis.Table: One row per customer with ``avg_days_between_purchases``;
                 single-purchase-day customers are excluded.
         """
-        per_customer_day = _distinct_customer_days(df, customer_id_col, transaction_date_col)
+        per_customer_day = _distinct_customer_days(data, customer_id_col, transaction_date_col)
         window = ibis.window(
             group_by=per_customer_day[customer_id_col],
             order_by=per_customer_day.transaction_day,
@@ -277,7 +277,7 @@ class TransactionChurn:
 
     Examples:
         >>> from openretailscience.analysis import TransactionChurn
-        >>> churn = TransactionChurn(df=transactions, churn_period=90)
+        >>> churn = TransactionChurn(data=transactions, churn_period=90)
         >>> churn.df
            transaction_number  retained  churned  churned_pct
         0                   1        77       29     0.273585
@@ -285,11 +285,11 @@ class TransactionChurn:
         ...
     """
 
-    def __init__(self, df: pd.DataFrame | ibis.Table, churn_period: int) -> None:
+    def __init__(self, data: pd.DataFrame | ibis.Table, churn_period: int) -> None:
         """Initialize the TransactionChurn class.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data containing the
+            data (pd.DataFrame | ibis.Table): Transaction data containing the
                 ``customer_id`` and ``transaction_date`` columns.
             churn_period (int): Whole number of days of inactivity after which a
                 customer is considered churned. Must be a positive integer.
@@ -297,32 +297,32 @@ class TransactionChurn:
         Raises:
             ValueError: If the required columns are missing, transaction_date is
                 timezone-aware, or ``churn_period`` is not positive.
-            TypeError: If ``df`` is not a pandas DataFrame or an Ibis Table,
+            TypeError: If ``data`` is not a pandas DataFrame or an Ibis Table,
                 transaction_date is not a date/datetime type, ``churn_period``
                 is not an integer, or the ``data.unknown_customer_value`` option can't be compared
                 with customer_id.
         """
         cols = ColumnHelper()
-        df = ensure_ibis_table(df)
-        ensure_data_has_columns(df, [cols.customer_id, cols.transaction_date])
-        ensure_tznaive_datetime(df, cols.transaction_date)
+        data = ensure_ibis_table(data)
+        ensure_data_has_columns(data, [cols.customer_id, cols.transaction_date])
+        ensure_tznaive_datetime(data, cols.transaction_date)
         ensure_integer(churn_period, "churn_period")
         ensure_positive(churn_period, "churn_period")
 
-        df = df.filter(identified_customer_flag(df))
+        data = data.filter(identified_customer_flag(data))
 
         # One round-trip for both scalars the build needs: the distinct customer count
         # and the latest purchase day (which anchors the churn boundary). max(truncate(x))
         # equals truncate(max(x)) since truncation is monotonic.
-        stats = df.aggregate(
-            n_unique_customers=df[cols.customer_id].nunique(),
-            max_day=df[cols.transaction_date].truncate("D").max(),
+        stats = data.aggregate(
+            n_unique_customers=data[cols.customer_id].nunique(),
+            max_day=data[cols.transaction_date].truncate("D").max(),
         ).execute()
         self.n_unique_customers = int(stats["n_unique_customers"].iloc[0])
         # Empty input: max_day is NaT, so churn_boundary is NaT — harmless, because _calculate
         # then operates on zero rows and returns an empty churn table (see the empty-input test).
         churn_boundary = stats["max_day"].iloc[0] - dt.timedelta(days=churn_period)
-        self.table = self._calculate(df, cols.customer_id, cols.transaction_date, churn_boundary)
+        self.table = self._calculate(data, cols.customer_id, cols.transaction_date, churn_boundary)
 
     @functools.cached_property
     def df(self) -> pd.DataFrame:
@@ -331,7 +331,7 @@ class TransactionChurn:
 
     @staticmethod
     def _calculate(
-        df: ibis.Table,
+        data: ibis.Table,
         customer_id_col: str,
         transaction_date_col: str,
         churn_boundary: dt.date | pd.Timestamp,
@@ -339,7 +339,7 @@ class TransactionChurn:
         """Compute retained/churned counts and the churn rate per transaction number.
 
         Args:
-            df (ibis.Table): Transaction-level data.
+            data (ibis.Table): Transaction-level data.
             customer_id_col (str): Resolved name of the customer id column.
             transaction_date_col (str): Resolved name of the transaction date column.
             churn_boundary (datetime.date | pd.Timestamp): Transactions on or after this day
@@ -350,7 +350,7 @@ class TransactionChurn:
             ibis.Table: One row per ``transaction_number`` with ``retained``, ``churned``,
                 and ``churned_pct``.
         """
-        per_customer_day = _distinct_customer_days(df, customer_id_col, transaction_date_col)
+        per_customer_day = _distinct_customer_days(data, customer_id_col, transaction_date_col)
         cust_window = ibis.window(
             group_by=per_customer_day[customer_id_col],
             order_by=per_customer_day.transaction_day,

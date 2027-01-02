@@ -101,7 +101,7 @@ class TestRFMSegmentation:
     )
     def test_correct_rfm_segmentation(self, base_df, expected_df, current_date):
         """String, date, datetime and pandas Timestamp current_date inputs yield identical scores and segments."""
-        rfm_segmentation = RFMSegmentation(df=base_df, current_date=current_date)
+        rfm_segmentation = RFMSegmentation(data=base_df, current_date=current_date)
         result_df = rfm_segmentation.df
         expected_df["recency_days"] = [16, 30, 46, 7, 25]
         expected_df["recency_days"] = expected_df["recency_days"].astype(result_df["recency_days"].dtype)
@@ -115,7 +115,7 @@ class TestRFMSegmentation:
     @freeze_time("2025-03-19")
     def test_rfm_segmentation_with_no_date(self, base_df, expected_df):
         """Test that the RFM segmentation works when no current_date is provided."""
-        rfm_segmentation = RFMSegmentation(df=base_df)
+        rfm_segmentation = RFMSegmentation(data=base_df)
         result_df = rfm_segmentation.df
         expected_df["recency_days"] = [18, 32, 48, 9, 27]
         expected_df["recency_days"] = expected_df["recency_days"].astype(result_df["recency_days"].dtype)
@@ -144,7 +144,7 @@ class TestRFMSegmentation:
                 ),
             },
         )
-        rfm_segmentation = RFMSegmentation(df=df_multiple_transactions, current_date="2025-03-17")
+        rfm_segmentation = RFMSegmentation(data=df_multiple_transactions, current_date="2025-03-17")
         result_df = rfm_segmentation.df
 
         # Expected: frequency 5 (unique transactions), monetary the total spend, recency from the
@@ -169,8 +169,8 @@ class TestRFMSegmentation:
     def test_ibis_table_input_matches_dataframe_input(self, base_df):
         """Ibis-table input produces the same segmentation as the equivalent DataFrame input."""
         current_date = "2025-03-17"
-        dataframe_result = RFMSegmentation(df=base_df, current_date=current_date).df
-        ibis_result = RFMSegmentation(df=ibis.memtable(base_df), current_date=current_date).df
+        dataframe_result = RFMSegmentation(data=base_df, current_date=current_date).df
+        ibis_result = RFMSegmentation(data=ibis.memtable(base_df), current_date=current_date).df
 
         pd.testing.assert_frame_equal(
             ibis_result.sort_values(cols.customer_id, ignore_index=True),
@@ -180,15 +180,15 @@ class TestRFMSegmentation:
     @pytest.mark.parametrize(
         ("invalid_input", "expected_error", "error_message"),
         [
-            ("not_a_dataframe", TypeError, "df must be either a pandas DataFrame or an Ibis Table"),
-            (12345, TypeError, "df must be either a pandas DataFrame or an Ibis Table"),
-            (None, TypeError, "df must be either a pandas DataFrame or an Ibis Table"),
+            ("not_a_dataframe", TypeError, "data must be either a pandas DataFrame or an Ibis Table"),
+            (12345, TypeError, "data must be either a pandas DataFrame or an Ibis Table"),
+            (None, TypeError, "data must be either a pandas DataFrame or an Ibis Table"),
         ],
     )
     def test_invalid_df_type(self, invalid_input, expected_error, error_message):
         """Test that RFMSegmentation raises appropriate errors for invalid df types."""
         with pytest.raises(expected_error, match=error_message):
-            RFMSegmentation(df=invalid_input, current_date="2025-03-17")
+            RFMSegmentation(data=invalid_input, current_date="2025-03-17")
 
     def test_handles_dataframe_with_missing_columns(self):
         """Test error when required columns are missing."""
@@ -201,7 +201,7 @@ class TestRFMSegmentation:
         )
 
         with pytest.raises(ValueError, match="Input data is missing required columns"):
-            RFMSegmentation(df=incomplete_df, current_date="2025-03-17")
+            RFMSegmentation(data=incomplete_df, current_date="2025-03-17")
 
     @pytest.mark.parametrize(
         ("invalid_date", "expected_error", "error_message"),
@@ -231,7 +231,7 @@ class TestRFMSegmentation:
         """Integer bin counts and cut-point lists both produce the expected min/max score range."""
         max_r, max_f, max_m = 4, 2, 3
         rfm_segmentation = RFMSegmentation(
-            df=larger_df,
+            data=larger_df,
             current_date="2025-03-17",
             r_segments=r_segments,
             f_segments=f_segments,
@@ -274,7 +274,7 @@ class TestRFMSegmentation:
         )
 
         rfm_segmentation = RFMSegmentation(
-            df=df,
+            data=df,
             current_date="2025-03-17",
             r_segments=[0.5],
             f_segments=[0.5],
@@ -307,7 +307,7 @@ class TestRFMSegmentation:
         """Test using single bins for all segments."""
         current_date = "2025-03-17"
         rfm_segmentation = RFMSegmentation(
-            df=larger_df,
+            data=larger_df,
             current_date=current_date,
             r_segments=1,
             f_segments=1,
@@ -378,7 +378,7 @@ class TestRFMSegmentation:
             },
         )
 
-        rfm_segmentation = RFMSegmentation(df=filter_test_df, current_date="2025-03-17", **filter_config)
+        rfm_segmentation = RFMSegmentation(data=filter_test_df, current_date="2025-03-17", **filter_config)
         result_df = rfm_segmentation.df
 
         assert len(result_df) == expected_count
@@ -400,7 +400,7 @@ class TestRFMSegmentation:
     def test_frequency_filters(self, multi_transaction_df, filter_config, expected_count, expected_condition):
         """Test frequency filters work correctly."""
         current_date = "2025-03-17"
-        rfm_segmentation = RFMSegmentation(df=multi_transaction_df, current_date=current_date, **filter_config)
+        rfm_segmentation = RFMSegmentation(data=multi_transaction_df, current_date=current_date, **filter_config)
         result_df = rfm_segmentation.df
 
         assert len(result_df) == expected_count
@@ -444,7 +444,7 @@ class TestRFMSegmentation:
     def test_filter_excluding_all_customers_yields_empty_result(self, base_df):
         """A monetary filter above every customer's spend produces an empty segmentation."""
         # base_df spend tops out at 300.0, so a 10000.0 floor excludes all five customers.
-        rfm_segmentation = RFMSegmentation(df=base_df, current_date="2025-03-17", min_monetary=10000.0)
+        rfm_segmentation = RFMSegmentation(data=base_df, current_date="2025-03-17", min_monetary=10000.0)
         result_df = rfm_segmentation.df
 
         assert len(result_df) == 0
@@ -491,14 +491,14 @@ class TestRFMSegmentation:
 
         # Test with 5 segments for clearer boundaries
         rfm_no_filter = RFMSegmentation(
-            df=filter_test_df,
+            data=filter_test_df,
             current_date=current_date,
             m_segments=5,
         )
 
         # Filter to only include high-value customers (>= 1000)
         rfm_with_filter = RFMSegmentation(
-            df=filter_test_df,
+            data=filter_test_df,
             current_date=current_date,
             min_monetary=1000.0,
             m_segments=5,
@@ -531,7 +531,7 @@ class TestRFMSegmentation:
     def test_with_custom_column_names(self, base_df):
         """Custom column-name options produce the same scores and segments as the default names."""
         current_date = "2025-03-17"
-        default_result = RFMSegmentation(df=base_df, current_date=current_date).df
+        default_result = RFMSegmentation(data=base_df, current_date=current_date).df
 
         rename_mapping = {
             "customer_id": "custom_cust_id",
@@ -551,7 +551,7 @@ class TestRFMSegmentation:
             "column.transaction_date",
             "custom_txn_date",
         ):
-            custom_result = RFMSegmentation(df=custom_df, current_date=current_date).df
+            custom_result = RFMSegmentation(data=custom_df, current_date=current_date).df
 
         pd.testing.assert_frame_equal(custom_result, default_result.rename(columns=rename_mapping))
 

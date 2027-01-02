@@ -58,7 +58,7 @@ df = pd.DataFrame({
 })
 
 cohort = CohortAnalysis(
-    df=df,
+    data=df,
     aggregation_column="unit_spend",
     agg_func="sum",
     period="month",
@@ -230,7 +230,7 @@ df = pd.DataFrame({
 })
 
 gain_loss = GainLoss(
-    df=df,
+    data=df,
     period_col="period",
     p1_value="p1",
     p2_value="p2",
@@ -447,7 +447,7 @@ thresholds = [0.25, 0.50, 0.75, 1.0]
 segments = ["Bronze", "Silver", "Gold", "Platinum"]
 
 seg = ThresholdSegmentation(
-    df=df,
+    data=df,
     thresholds=thresholds,
     segments=segments,
     zero_value_customers="separate_segment",
@@ -542,7 +542,7 @@ df = pd.DataFrame({
 })
 
 seg = NLRSegmentation(
-    df=df,
+    data=df,
     period_col="period",
     p1_value="P1",
     p2_value="P2",
@@ -596,7 +596,7 @@ df = pd.DataFrame({
     "unit_spend": [50, 75, 100, 150, 200, 250, 300],
 })
 
-rfm_segmenter = RFMSegmentation(df=df, current_date="2024-07-01")
+rfm_segmenter = RFMSegmentation(data=df, current_date="2024-07-01")
 rfm_results = rfm_segmenter.df
 ```
 
@@ -768,7 +768,7 @@ df = pd.DataFrame({
 
 # Create CompositeRank with multiple columns
 cr = CompositeRank(
-    df=df,
+    data=df,
     rank_cols=[
         ("spend", "desc"),           # Higher spend is better
         ("customers", "desc"),       # Higher customer count is better
@@ -1161,7 +1161,7 @@ transactions = ibis.memtable(pd.DataFrame({
 
 # Binary labeling: Label customers who bought any toys
 toy_customers = label_by_condition(
-    table=transactions,
+    data=transactions,
     label_col="customer_id",
     condition=transactions["product_category"] == "toys",
     labeling_strategy="binary"

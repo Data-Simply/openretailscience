@@ -17,7 +17,7 @@ def test_composite_rank_integration(transactions_table):
     limited_table = transactions_table.limit(1000)
 
     composite_rank = CompositeRank(
-        df=limited_table,
+        data=limited_table,
         rank_cols=[
             ("unit_spend", "desc"),
             ("unit_quantity", "desc"),

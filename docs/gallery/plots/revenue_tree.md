@@ -177,7 +177,7 @@ second labels period 1.
 
 ```python exec="on" source="above" session="revenue_tree"
 rt = RevenueTree(
-    df=transactions,
+    data=transactions,
     period_col="period",
     p1_value="2023",
     p2_value="2024",
@@ -248,7 +248,7 @@ units-versus-price split isn't relevant to the audience and a simpler tree commu
 
 ```python exec="on" source="above" session="revenue_tree"
 rt_no_quantity = RevenueTree(
-    df=transactions_no_quantity,
+    data=transactions_no_quantity,
     period_col="period",
     p1_value="2023",
     p2_value="2024",
@@ -272,7 +272,7 @@ moved in opposite directions.
 
 ```python exec="on" source="above" session="revenue_tree"
 rt_regional = RevenueTree(
-    df=regional_transactions,
+    data=regional_transactions,
     period_col="period",
     p1_value="2023",
     p2_value="2024",

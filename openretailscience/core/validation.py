@@ -50,17 +50,17 @@ PERIOD_ALIASES: dict[str, str] = {
 
 
 def ensure_ibis_table(
-    df: pd.DataFrame | ibis.Table,
-    param_name: str = "df",
+    data: pd.DataFrame | ibis.Table,
+    param_name: str = "data",
     *,
     accept_pandas: bool = True,
 ) -> ibis.Table:
     """Convert pandas DataFrame to ibis Table, or validate input is an ibis Table.
 
     Args:
-        df (pd.DataFrame | ibis.Table): Input data to convert or validate.
+        data (pd.DataFrame | ibis.Table): Input data to convert or validate.
         param_name (str): The caller's parameter name to surface in error messages.
-            Defaults to ``"df"``.
+            Defaults to ``"data"``.
         accept_pandas (bool): Convert a pandas DataFrame. False rejects it, for callers that also take
             expressions built from the table, which pandas can't provide. Defaults to True.
 
@@ -68,28 +68,28 @@ def ensure_ibis_table(
         ibis.Table: An ibis Table representation of the input data.
 
     Raises:
-        TypeError: If df is neither a pandas DataFrame nor an ibis Table, has a pandas period column, or is a pandas
+        TypeError: If data is neither a pandas DataFrame nor an ibis Table, has a pandas period column, or is a pandas
             DataFrame when ``accept_pandas`` is False.
     """
-    if accept_pandas and isinstance(df, pd.DataFrame):
-        period_cols = [col for col, dtype in df.dtypes.items() if isinstance(dtype, pd.PeriodDtype)]
+    if accept_pandas and isinstance(data, pd.DataFrame):
+        period_cols = [col for col, dtype in data.dtypes.items() if isinstance(dtype, pd.PeriodDtype)]
         if len(period_cols) > 0:
             msg = (
                 f"Columns {period_cols} have a pandas period dtype, which isn't supported. "
                 "Convert them with .astype(str) or .dt.to_timestamp()."
             )
             raise TypeError(msg)
-        return ibis.memtable(df)
-    if isinstance(df, ibis.Table):
-        return df
+        return ibis.memtable(data)
+    if isinstance(data, ibis.Table):
+        return data
     expected = "either a pandas DataFrame or an Ibis Table" if accept_pandas else "an Ibis Table"
-    msg = f"{param_name} must be {expected}. Got {type(df).__name__}."
-    if isinstance(df, pd.DataFrame):
+    msg = f"{param_name} must be {expected}. Got {type(data).__name__}."
+    if isinstance(data, pd.DataFrame):
         msg += f" Convert it with {param_name} = ibis.memtable(df) and build the conditions from {param_name}."
         raise TypeError(msg)
     # Most backends' own objects live in a module named after them: _duckdb, pyspark.sql.dataframe. Drivers such as
     # pyodbc don't.
-    module_parts = type(df).__module__.lstrip("_").split(".")
+    module_parts = type(data).__module__.lstrip("_").split(".")
     backend = next((name for name in entry_points(group="ibis.backends").names if name in module_parts), "<backend>")
     msg += (
         f" To query a database, connect through Ibis with con = ibis.{backend}.connect(...) "
@@ -133,14 +133,14 @@ def ensure_excludes_customer_col(columns: list[str], param_name: str) -> None:
 
 
 def ensure_columns(
-    df: pd.DataFrame | ibis.Table,
+    data: pd.DataFrame | ibis.Table,
     columns: str | list[str],
     param_name: str,
 ) -> list[str]:
     """Normalize a column parameter to a list and validate it against a DataFrame/Table.
 
     Args:
-        df (pd.DataFrame | ibis.Table): The data whose columns must contain the requested names.
+        data (pd.DataFrame | ibis.Table): The data whose columns must contain the requested names.
         columns (str | list[str]): Column name or list of column names to validate.
         param_name (str): The caller's parameter name to surface in error messages
             (e.g. ``"group_col"`` or ``"segment_col"``).
@@ -152,7 +152,7 @@ def ensure_columns(
         TypeError: If ``columns`` is neither a string nor a list.
         TypeError: If ``columns`` is a list whose elements are not all strings.
         ValueError: If ``columns`` is an empty list.
-        ValueError: If any requested column is missing from ``df``.
+        ValueError: If any requested column is missing from ``data``.
     """
     if isinstance(columns, str):
         normalized = [columns]
@@ -171,7 +171,7 @@ def ensure_columns(
         msg = f"{param_name} must contain only strings. Got element types: {bad_types}."
         raise TypeError(msg)
 
-    missing_cols = sorted(set(normalized) - set(df.columns))
+    missing_cols = sorted(set(normalized) - set(data.columns))
     if len(missing_cols) > 0:
         msg = f"{param_name} references columns not present in the data: {missing_cols}."
         raise ValueError(msg)
@@ -179,36 +179,36 @@ def ensure_columns(
     return normalized
 
 
-def ensure_single_column(df: pd.DataFrame | ibis.Table, column: str, param_name: str) -> None:
+def ensure_single_column(data: pd.DataFrame | ibis.Table, column: str, param_name: str) -> None:
     """Validate a parameter that takes exactly one column name.
 
     Args:
-        df (pd.DataFrame | ibis.Table): The data whose columns must contain the name.
+        data (pd.DataFrame | ibis.Table): The data whose columns must contain the name.
         column (str): The column name to validate.
         param_name (str): The caller's parameter name to surface in error messages.
 
     Raises:
         TypeError: If ``column`` is not a string.
-        ValueError: If ``column`` is missing from ``df``.
+        ValueError: If ``column`` is missing from ``data``.
     """
     if not isinstance(column, str):
         msg = f"{param_name} must be a single column name. Got {type(column).__name__}."
         raise TypeError(msg)
-    ensure_columns(df, column, param_name)
+    ensure_columns(data, column, param_name)
 
 
-def ensure_numeric_column(df: ibis.Table, column: str, param_name: str) -> None:
+def ensure_numeric_column(data: ibis.Table, column: str, param_name: str) -> None:
     """Validate that a column named by a parameter holds numbers.
 
     Args:
-        df (ibis.Table): The table holding the column.
-        column (str): The column name, already known to be in ``df``.
+        data (ibis.Table): The table holding the column.
+        column (str): The column name, already known to be in ``data``.
         param_name (str): The caller's parameter name to surface in error messages.
 
     Raises:
         TypeError: If the column is not numeric.
     """
-    col_type = df[column].type()
+    col_type = data[column].type()
     if not col_type.is_numeric():
         msg = f"{param_name} must be a numeric column. Got {col_type}."
         raise TypeError(msg)
@@ -232,7 +232,7 @@ def ensure_columns_within(columns: list[str], within: list[str], param_name: str
         raise ValueError(msg)
 
 
-def ensure_data_has_columns(df: pd.DataFrame | ibis.Table, columns: list[str]) -> None:
+def ensure_data_has_columns(data: pd.DataFrame | ibis.Table, columns: list[str]) -> None:
     """Verify the input data contains every column the function requires.
 
     Use when the column list is built internally from defaults or aggregated from
@@ -241,20 +241,20 @@ def ensure_data_has_columns(df: pd.DataFrame | ibis.Table, columns: list[str]) -
     ``ensure_columns`` instead so the parameter name appears in error messages.
 
     Args:
-        df (pd.DataFrame | ibis.Table): The data being inspected.
-        columns (list[str]): Column names that must be present in ``df``.
+        data (pd.DataFrame | ibis.Table): The data being inspected.
+        columns (list[str]): Column names that must be present in ``data``.
 
     Raises:
         TypeError: If ``columns`` is not a list (e.g. a bare string would otherwise be
             iterated as characters and silently produce a meaningless "missing columns" error).
-        ValueError: If any of the listed columns is missing from ``df``.
+        ValueError: If any of the listed columns is missing from ``data``.
     """
     if not isinstance(columns, list):
         msg = f"columns must be a list of column names. Got {type(columns).__name__}."
         raise TypeError(msg)
-    missing = sorted(set(columns) - set(df.columns))
+    missing = sorted(set(columns) - set(data.columns))
     if len(missing) > 0:
-        msg = f"Input data is missing required columns: {missing}. The data has columns: {list(df.columns)}."
+        msg = f"Input data is missing required columns: {missing}. The data has columns: {list(data.columns)}."
         # Input columns are column.<name>; deeper keys (column.agg.<name>) name outputs.
         input_options = [key for key in list_options() if key.startswith("column.") and key.count(".") == 1]
         calls = [f"set_option('{key}', '<your column>')" for key in input_options if get_option(key) in missing]
@@ -582,7 +582,7 @@ def ensure_agg_func(
         raise ValueError(msg)
 
 
-def ensure_tznaive_datetime(df: ibis.Table, column: str) -> None:
+def ensure_tznaive_datetime(data: ibis.Table, column: str) -> None:
     """Validate that a column is a timezone-naive date or datetime type.
 
     Day-level operations (truncation, lag/lead over ordered days) require a temporal
@@ -590,14 +590,14 @@ def ensure_tznaive_datetime(df: ibis.Table, column: str) -> None:
     to UTC, which silently shifts day boundaries for non-UTC data.
 
     Args:
-        df (ibis.Table): The table whose column is being validated.
+        data (ibis.Table): The table whose column is being validated.
         column (str): The name of the column that must be a tz-naive temporal type.
 
     Raises:
         TypeError: If ``column`` is not a date or datetime type.
         ValueError: If ``column`` is a timezone-aware timestamp.
     """
-    col_type = df[column].type()
+    col_type = data[column].type()
     # is_temporal() also admits a time of day, which has no date to truncate or count days from.
     if not (col_type.is_date() or col_type.is_timestamp()):
         msg = f"Column '{column}' must be a date or datetime type. Got {col_type}."

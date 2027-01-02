@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 _ONE_HOT_CARDINALITY_WARN = 32
 
 
-def _one_hot_encode(table: ibis.Table, cols_to_encode: list[str]) -> ibis.Table:
+def _one_hot_encode(data: ibis.Table, cols_to_encode: list[str]) -> ibis.Table:
     """One-hot encode customer-constant columns into 0/1 dummy columns.
 
     Each distinct value ``v`` of a column becomes ``{col}_{v}`` (raw value verbatim in the name). Per
@@ -65,18 +65,18 @@ def _one_hot_encode(table: ibis.Table, cols_to_encode: list[str]) -> ibis.Table:
     intercept): NULL when the column has NULLs, else the first value in sorted order. Dropping NULL rather
     than a NULL-indicator column is a pure reparameterization (identical fit) that needs no NULL name.
 
-    Categories are read from ``table`` itself in a single ``distinct`` query over all ``cols_to_encode``,
+    Categories are read from ``data`` itself in a single ``distinct`` query over all ``cols_to_encode``,
     so N columns cost one execute, not N.
 
     Args:
-        table (ibis.Table): The customer-level table containing every column in ``cols_to_encode`` (one
+        data (ibis.Table): The customer-level table containing every column in ``cols_to_encode`` (one
             row per customer); distinct values, dtypes, and dummies are all computed from it.
         cols_to_encode (list[str]): The columns to one-hot encode.
 
     Returns:
-        ibis.Table: ``table`` with each encoded column replaced by its 0/1 dummy columns.
+        ibis.Table: ``data`` with each encoded column replaced by its 0/1 dummy columns.
     """
-    combos = table.select(cols_to_encode).distinct().execute()
+    combos = data.select(cols_to_encode).distinct().execute()
     dummies = {}
     for col in cols_to_encode:
         # combos holds distinct *combinations*, so each column repeats a value once per pairing; dedupe
@@ -84,7 +84,7 @@ def _one_hot_encode(table: ibis.Table, cols_to_encode: list[str]) -> ibis.Table:
         distinct = combos[col]
         has_null = bool(distinct.isna().any())
         non_null = distinct.dropna().drop_duplicates()
-        if table[col].type().is_integer():
+        if data[col].type().is_integer():
             # A nullable integer column executes to float64 in pandas; restore integer values so dummy
             # columns are named `{col}_2` (not `{col}_2.0`) and the equality below is an exact int match.
             non_null = non_null.astype("int64")
@@ -105,8 +105,8 @@ def _one_hot_encode(table: ibis.Table, cols_to_encode: list[str]) -> ibis.Table:
             )
         # ifelse -> portable CASE WHEN (`col == value` as a value is invalid SQL on Oracle/SQL Server);
         # NULL or non-match -> 0. int8 (TINYINT) not int64: a 0/1 flag is one byte.
-        dummies.update({f"{col}_{value}": ibis.ifelse(table[col] == value, 1, 0).cast("int8") for value in emitted})
-    return table.mutate(**dummies).drop(*cols_to_encode)
+        dummies.update({f"{col}_{value}": ibis.ifelse(data[col] == value, 1, 0).cast("int8") for value in emitted})
+    return data.mutate(**dummies).drop(*cols_to_encode)
 
 
 class CLVStats:

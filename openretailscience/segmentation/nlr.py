@@ -54,7 +54,7 @@ class NLRSegmentation:
 
     Examples:
         >>> from openretailscience.segmentation import NLRSegmentation
-        >>> nlr = NLRSegmentation(df=transactions, period_col="period", p1_value="2025Q1", p2_value="2025Q2")
+        >>> nlr = NLRSegmentation(data=transactions, period_col="period", p1_value="2025Q1", p2_value="2025Q2")
         >>> nlr.df["segment_name"].value_counts()
         segment_name
         Lapsed       39
@@ -65,7 +65,7 @@ class NLRSegmentation:
 
     def __init__(
         self,
-        df: pd.DataFrame | ibis.Table,
+        data: pd.DataFrame | ibis.Table,
         period_col: str,
         p1_value: str | float | ibis.Scalar,
         p2_value: str | float | ibis.Scalar,
@@ -83,7 +83,7 @@ class NLRSegmentation:
         Customers with no positive value in either period are excluded from the output.
 
         Args:
-            df (pd.DataFrame | ibis.Table): Transaction data. Must contain customer_id, period_col,
+            data (pd.DataFrame | ibis.Table): Transaction data. Must contain customer_id, period_col,
                 and value_col columns.
             period_col (str): Column containing period identifiers.
             p1_value (str | float | ibis.Scalar): Value in period_col identifying period 1.
@@ -105,14 +105,14 @@ class NLRSegmentation:
         cols = ColumnHelper()
         value_col = cols.unit_spend if value_col is None else value_col
 
-        df = ensure_ibis_table(df)
+        data = ensure_ibis_table(data)
 
         if group_col is not None:
-            group_col = ensure_columns(df, group_col, "group_col")
+            group_col = ensure_columns(data, group_col, "group_col")
             ensure_excludes_customer_col(group_col, "group_col")
 
         # group_col is already validated above; only the function's hard-coded requirements remain.
-        ensure_data_has_columns(df, [cols.customer_id, value_col, period_col])
+        ensure_data_has_columns(data, [cols.customer_id, value_col, period_col])
 
         p1_expr = p1_value if isinstance(p1_value, ibis.Expr) else ibis.literal(p1_value)
         p2_expr = p2_value if isinstance(p2_value, ibis.Expr) else ibis.literal(p2_value)
@@ -121,9 +121,11 @@ class NLRSegmentation:
             raise ValueError(msg)
 
         agg_func = ensure_value_choice(agg_func, VALID_AGG_FUNCS, "agg_func")
-        ensure_agg_func(df, value_col, agg_func, numeric=True)
+        ensure_agg_func(data, value_col, agg_func, numeric=True)
 
-        df = df.filter((df[period_col] == p1_value) | (df[period_col] == p2_value), identified_customer_flag(df))
+        data = data.filter(
+            (data[period_col] == p1_value) | (data[period_col] == p2_value), identified_customer_flag(data)
+        )
 
         # Determine which periods each customer has positive spend in
         group_cols = [cols.customer_id]
@@ -133,10 +135,10 @@ class NLRSegmentation:
         p1_col = f"{value_col}_p1"
         p2_col = f"{value_col}_p2"
 
-        agg_method = getattr(df[value_col], agg_func)
-        p1_agg = agg_method(where=df[period_col] == p1_value)
-        p2_agg = agg_method(where=df[period_col] == p2_value)
-        customer = df.group_by(*group_cols).aggregate(
+        agg_method = getattr(data[value_col], agg_func)
+        p1_agg = agg_method(where=data[period_col] == p1_value)
+        p2_agg = agg_method(where=data[period_col] == p2_value)
+        customer = data.group_by(*group_cols).aggregate(
             **{
                 p1_col: p1_agg.fill_null(0),
                 p2_col: p2_agg.fill_null(0),

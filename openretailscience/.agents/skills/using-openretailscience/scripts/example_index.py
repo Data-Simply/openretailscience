@@ -17,7 +17,7 @@ df["sales"] = rng.integers(5000, 50000, size=len(df))
 
 # Example 1: Basic index plot - regions vs Electronics baseline
 index.plot(
-    df=df,
+    data=df,
     value_col="sales",
     group_col="region",
     index_col="category",
@@ -30,7 +30,7 @@ index.plot(
 
 # Example 2: With series - compare across months
 index.plot(
-    df=df,
+    data=df,
     value_col="sales",
     group_col="category",
     index_col="region",
@@ -44,7 +44,7 @@ index.plot(
 
 # Example 3: Sorted by value, descending
 index.plot(
-    df=df,
+    data=df,
     value_col="sales",
     group_col="region",
     index_col="category",
@@ -57,7 +57,7 @@ index.plot(
 
 # Example 4: Filter top and bottom performers
 index.plot(
-    df=df,
+    data=df,
     value_col="sales",
     group_col="category",
     index_col="region",
@@ -71,7 +71,7 @@ index.plot(
 
 # Example 5: Filter by index value
 index.plot(
-    df=df,
+    data=df,
     value_col="sales",
     group_col="region",
     index_col="category",

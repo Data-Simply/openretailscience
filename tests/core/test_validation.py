@@ -316,13 +316,13 @@ class TestEnsureIbisTable:
     )
     def test_invalid_input_raises_type_error(self, invalid_input):
         """Test that invalid input types raise TypeError with the default param name."""
-        with pytest.raises(TypeError, match="df must be either a pandas DataFrame or an Ibis Table"):
+        with pytest.raises(TypeError, match="data must be either a pandas DataFrame or an Ibis Table"):
             ensure_ibis_table(invalid_input)
 
     def test_error_surfaces_caller_param_name(self):
         """Test that a caller-supplied param_name appears in the TypeError message."""
-        with pytest.raises(TypeError, match="data must be either a pandas DataFrame or an Ibis Table"):
-            ensure_ibis_table("not a dataframe", param_name="data")
+        with pytest.raises(TypeError, match="transactions must be either a pandas DataFrame or an Ibis Table"):
+            ensure_ibis_table("not a dataframe", param_name="transactions")
 
     @pytest.mark.parametrize(
         ("module", "backend"),

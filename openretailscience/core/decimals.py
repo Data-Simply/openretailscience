@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 _MEDIAN_FUNCS = ("median", "approx_median")
 
 
-def decimals_to_float(table: ibis.Table, keys: list[str]) -> ibis.Table:
+def decimals_to_float(data: ibis.Table, keys: list[str]) -> ibis.Table:
     """Cast the decimal measures of an aggregated table to float64.
 
     - Call it after the last sum, window totals included: only decimals sum exactly, so that refunds cancel to 0.
@@ -20,14 +20,14 @@ def decimals_to_float(table: ibis.Table, keys: list[str]) -> ibis.Table:
     - Call it before ``execute``, where ibis rounds a decimal mean to its column's scale: 3.24 units to 3.
 
     Args:
-        table (ibis.Table): The aggregated table.
+        data (ibis.Table): The aggregated table.
         keys (list[str]): Columns to leave as they are: a float can't tell large decimal IDs apart.
 
     Returns:
         ibis.Table: The table with its decimal measures as float64.
     """
-    casts = {col: "float64" for col, dtype in table.schema().items() if dtype.is_decimal() and col not in keys}
-    return table.cast(casts) if len(casts) > 0 else table
+    casts = {col: "float64" for col, dtype in data.schema().items() if dtype.is_decimal() and col not in keys}
+    return data.cast(casts) if len(casts) > 0 else data
 
 
 def get_aggregation(column: ibis.Column, func: str) -> Callable[..., ibis.Scalar]:

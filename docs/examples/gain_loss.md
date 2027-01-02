@@ -62,7 +62,7 @@ summers = filter_and_label_by_periods(
     },
 )
 gl = GainLoss(
-    df=summers,
+    data=summers,
     period_col="period_name",
     p1_value="Summer 2024",
     p2_value="Summer 2025",
