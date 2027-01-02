@@ -1,6 +1,7 @@
 """Retail analyses, one class per question.
 
-- why revenue changed between two periods (customers, visits, spend per visit) → `RevenueTree`
+- why revenue changed between two periods (customers, new and lapsed customers, visits, spend per visit, price against
+  mix) → `RevenueTree`
   (`calc_tree_kpis` is its KPI math as a function)
 - customers gained, lost and switched between brands or stores across two periods → `GainLoss`
 - how many customers (or baskets) buy from each combination of brands or categories (Venn) → `CrossShop`

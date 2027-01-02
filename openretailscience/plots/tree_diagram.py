@@ -313,6 +313,7 @@ class TreeGrid:
     CONNECTION_CURVE_RADIUS = 0.15
     CONNECTION_LINE_WIDTH = 2
     CONNECTION_LINE_COLOR = "black"
+    EDGE_MARGIN = 0.05  # keeps the outer half of the edge nodes' borders inside the plot area
 
     def __init__(
         self,
@@ -411,9 +412,10 @@ class TreeGrid:
             # Row 0 is at the top with the highest y-value after coordinate inversion
             plot_height = self.row[0] + self.node_height
 
-            _, ax = plt.subplots(figsize=(plot_width, plot_height))
-            ax.set_xlim(0, plot_width)
-            ax.set_ylim(0, plot_height)
+            margin = self.EDGE_MARGIN
+            _, ax = plt.subplots(figsize=(plot_width + 2 * margin, plot_height + 2 * margin))
+            ax.set_xlim(-margin, plot_width + margin)
+            ax.set_ylim(-margin, plot_height + margin)
             ax.axis("off")
 
         # First pass: create all nodes and store their centers
@@ -489,7 +491,7 @@ class TreeGrid:
         line_color = TreeGrid.CONNECTION_LINE_COLOR
 
         mid_y = (y1 + y2) / 2
-        curve_sign = 1 if x2 > x1 else -1
+        curve_sign = np.sign(x2 - x1)  # 0 for a child directly below, which gets a straight line
 
         # Create path with curved corners using Bezier curves
         verts = []
@@ -745,7 +747,7 @@ class DetailedTreeNode(TreeNode):
         # Render info subsection rows (Diff, Pct Diff, Contribution)
         info_rows = [
             ("Diff", diff),
-            ("Pct Diff", f"{percent:.1f}%"),
+            ("Pct Diff", f"{percent:z.1f}%"),
         ]
         # Only add contribution row if it's provided
         if contribution is not None:
