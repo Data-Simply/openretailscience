@@ -1,5 +1,6 @@
 """Threshold segmentation: custom percentile-based segments with user-defined thresholds and names."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -19,6 +20,9 @@ transactions = pd.DataFrame({
 
 zero_customers = pd.DataFrame({"customer_id": [61, 62, 63], "unit_spend": [0.0, 0.0, 0.0]})
 transactions = pd.concat([transactions, zero_customers], ignore_index=True)
+transactions["transaction_id"] = range(1, len(transactions) + 1)
+transactions["product_id"] = rng.integers(1, 20, size=len(transactions))
+transactions = ibis.memtable(transactions)  # stands in for con.table("transactions")
 
 # Example 1: Quartile Segmentation (25% splits)
 seg_quartile = ThresholdSegmentation(
@@ -27,33 +31,28 @@ seg_quartile = ThresholdSegmentation(
     segments=["Q1_Bottom", "Q2", "Q3", "Q4_Top"],
     zero_value_customers="exclude"
 )
-results = seg_quartile.df
+# .table is lazy; .df would load one row per customer into memory
+results_quartile = seg_quartile.table
 
 # Example 2: Segment by Transaction Count
-transactions_with_id = transactions.copy()
-transactions_with_id["transaction_id"] = range(1, len(transactions_with_id) + 1)
-
 seg_frequency = ThresholdSegmentation(
-    df=transactions_with_id,
+    transactions,
     value_col="transaction_id",
     agg_func="count",
     thresholds=[0.33, 0.67, 1.0],
     segments=["Infrequent", "Regular", "Frequent"]
 )
-results = seg_frequency.df
+results_frequency = seg_frequency.table
 
 # Example 3: Segment by Product Diversity
-transactions_with_product = transactions.copy()
-transactions_with_product["product_id"] = rng.integers(1, 20, size=len(transactions))
-
 seg_variety = ThresholdSegmentation(
-    df=transactions_with_product,
+    transactions,
     value_col="product_id",
     agg_func="nunique",
     thresholds=[0.50, 1.0],
     segments=["Low_Variety", "High_Variety"]
 )
-results = seg_variety.df
+results_variety = seg_variety.table
 
 # Example 4: Handling Zero-Spend Customers
 # Option 1: Separate segment
@@ -87,8 +86,7 @@ seg = ThresholdSegmentation(
     segments=["Low", "Medium", "High"]
 )
 
-transactions_with_segments = transactions.merge(
-    seg.df[["customer_id", "segment_name"]],
-    on="customer_id",
-    how="left",
-)
+# A left join keeps sales with no segment, such as guest sales
+transactions_with_segments = transactions.left_join(
+    seg.table.select("customer_id", "segment_name"), "customer_id"
+).drop("customer_id_right")

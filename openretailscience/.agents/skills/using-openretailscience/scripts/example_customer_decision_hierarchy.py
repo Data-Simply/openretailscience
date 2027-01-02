@@ -1,5 +1,6 @@
 """Example script demonstrating Customer Decision Hierarchy analysis with openretailscience."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -44,8 +45,10 @@ for category, items in beverages.items():
     mask = category_col == category
     product_col[mask] = rng.choice(items, size=mask.sum())
 
-beverage_df = pd.DataFrame({"customer_id": customer_id_col, "transaction_id": transaction_id_col, "product": product_col})
-cdh = CustomerDecisionHierarchy(df=beverage_df, product_col="product", exclude_same_transaction_products=True)
+beverages_bought = ibis.memtable(  # stands in for con.table("transactions")
+    pd.DataFrame({"customer_id": customer_id_col, "transaction_id": transaction_id_col, "product": product_col})
+)
+cdh = CustomerDecisionHierarchy(beverages_bought, product_col="product", exclude_same_transaction_products=True)
 
 # Example 2: Plotting Vertical Dendrogram
 cdh.plot(title="Beverage Product Substitutability Hierarchy", orientation="top", x_label="Products", y_label="Distance")
@@ -89,18 +92,18 @@ yogurt_extra_df = pd.DataFrame({
     "transaction_id": yogurt_transaction_id_col[extra_mask],
     "product": other_type_col[extra_mask] + " " + other_flavor_col[extra_mask],
 })
-yogurt_df = pd.concat([yogurt_df, yogurt_extra_df], ignore_index=True)
-cdh_yogurt = CustomerDecisionHierarchy(df=yogurt_df, product_col="product")
+yogurts_bought = ibis.memtable(pd.concat([yogurt_df, yogurt_extra_df], ignore_index=True))
+cdh_yogurt = CustomerDecisionHierarchy(yogurts_bought, product_col="product")
 
 # What do shoppers stay loyal to? The label that scores highest. Labels are often read from the product name.
-names = pd.Series(yogurt_df["product"].unique(), index=yogurt_df["product"].unique())
-loyalty_to_type = cdh_yogurt.partition_strength(names.str.split().str[0])
-loyalty_to_flavor = cdh_yogurt.partition_strength(names.str.split().str[1])
+labels = cdh_yogurt.df["product"].str.split(expand=True).set_index(cdh_yogurt.df["product"])
+loyalty_to_type = cdh_yogurt.partition_strength(labels[0])
+loyalty_to_flavor = cdh_yogurt.partition_strength(labels[1])
 
 # Example 5: Comparing With and Without Transaction Exclusion
-# Only yogurt_df has multi-item transactions, so exclude_same_transaction_products changes nothing on beverage_df.
+# exclude_same_transaction_products only matters with multi-item transactions, which beverages_bought doesn't have.
 cdh_no_exclusion = CustomerDecisionHierarchy(
-    df=yogurt_df, product_col="product", exclude_same_transaction_products=False
+    yogurts_bought, product_col="product", exclude_same_transaction_products=False
 )
 
 # Example 6: Closest Substitutes and Groups

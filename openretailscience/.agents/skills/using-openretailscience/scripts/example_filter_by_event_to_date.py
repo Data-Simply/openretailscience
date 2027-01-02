@@ -2,17 +2,18 @@
 
 from datetime import timedelta
 
+import ibis
 import numpy as np
 import pandas as pd
 from openretailscience.utils.date import BEFORE_EVENT, filter_and_label_by_event_to_date
 
 rng = np.random.default_rng(7)
-transactions = pd.DataFrame({
+transactions = ibis.memtable(pd.DataFrame({  # stands in for con.table("transactions")
     "transaction_id": range(1, 3001),
     "customer_id": rng.choice([1042, 2210, 3378, 4415], 3000),
     "transaction_date": pd.Timestamp("2024-01-01") + pd.to_timedelta(rng.integers(0, 547, 3000), unit="D"),
     "unit_spend": rng.uniform(5, 80, 3000).round(2),
-})
+}))
 
 # The day each customer joined the loyalty programme. Customer 4415 never joined, so their rows are dropped.
 signups = pd.DataFrame({

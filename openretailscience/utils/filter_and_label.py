@@ -29,10 +29,12 @@ def filter_and_label_by_condition(
 
     Examples:
         >>> from openretailscience.utils import filter_and_label_by_condition
-        >>> table = ibis.memtable(transactions)
         >>> drinks = filter_and_label_by_condition(
-        ...     table,
-        ...     conditions={"Hot": table.category == "Hot Drinks", "Cold": table.category == "Soft Drinks"},
+        ...     transactions,
+        ...     conditions={
+        ...         "Hot": transactions.category == "Hot Drinks",
+        ...         "Cold": transactions.category == "Soft Drinks",
+        ...     },
         ...     label_col="drink_type",
         ... )
         >>> drinks.group_by("drink_type").aggregate(spend=drinks.unit_spend.sum()).order_by("drink_type").to_pandas()

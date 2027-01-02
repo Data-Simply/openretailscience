@@ -38,10 +38,10 @@ class ThresholdSegmentation:
         >>> quartiles = ThresholdSegmentation(
         ...     df=transactions, thresholds=[0.25, 0.5, 0.75, 1.0], segments=["Q1_Bottom", "Q2", "Q3", "Q4_Top"]
         ... )
-        >>> quartiles.df
-             customer_id  unit_spend segment_name
-        0             83        0.85    Q1_Bottom
-        1              9        2.10    Q1_Bottom
+        >>> quartiles.table.segment_name.value_counts().order_by("segment_name").to_pandas()
+          segment_name  segment_name_count
+        0    Q1_Bottom                  28
+        1           Q2                  28
         ...
     """
 

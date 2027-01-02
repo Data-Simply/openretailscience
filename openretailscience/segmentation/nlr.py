@@ -55,12 +55,11 @@ class NLRSegmentation:
     Examples:
         >>> from openretailscience.segmentation import NLRSegmentation
         >>> nlr = NLRSegmentation(df=transactions, period_col="period", p1_value="2025Q1", p2_value="2025Q2")
-        >>> nlr.df["segment_name"].value_counts()
-        segment_name
-        Lapsed       39
-        New          18
-        Repeating     8
-        Name: count, dtype: int64
+        >>> nlr.table.segment_name.value_counts().order_by("segment_name").to_pandas()
+          segment_name  segment_name_count
+        0       Lapsed                  39
+        1          New                  18
+        2    Repeating                   8
     """
 
     def __init__(

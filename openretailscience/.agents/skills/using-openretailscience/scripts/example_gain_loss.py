@@ -1,5 +1,6 @@
 """Example script demonstrating Gain/Loss analysis with openretailscience."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -17,16 +18,16 @@ branches = [
     (rng.random(n) < 0.55, "Brand A", "P2", rng.uniform(60, 220, n)),  # 55% buy Brand A in P2 (some switching)
     (rng.random(n) < 0.55, "Brand B", "P2", rng.uniform(45, 190, n)),  # 55% buy Brand B in P2
 ]
-df = pd.concat(
+transactions = ibis.memtable(pd.concat(  # stands in for con.table("transactions")
     [
         pd.DataFrame({"customer_id": customer_ids[mask], "brand": brand, "unit_spend": spend[mask], "period": period})
         for mask, brand, period, spend in branches
     ],
     ignore_index=True,
-)
+))
 
 gl = GainLoss(
-    df=df,
+    transactions,
     period_col="period",
     p1_value="P1",
     p2_value="P2",
@@ -48,7 +49,7 @@ cat_branches = [
     (rng.random(n_cat) < 0.45, "Premium", "P2", rng.uniform(110, 320, n_cat)),  # some migration
     (rng.random(n_cat) < 0.65, "Standard", "P2", rng.uniform(35, 160, n_cat)),
 ]
-cat_df = pd.concat(
+category_transactions = ibis.memtable(pd.concat(
     [
         pd.DataFrame({
             "customer_id": cat_customer_ids[mask],
@@ -60,10 +61,10 @@ cat_df = pd.concat(
         for mask, category, period, spend in cat_branches
     ],
     ignore_index=True,
-)
+))
 
 gl_regional = GainLoss(
-    df=cat_df,
+    category_transactions,
     period_col="period",
     p1_value="P1",
     p2_value="P2",
@@ -75,7 +76,7 @@ gl_regional = GainLoss(
 
 # Example 3: Customer Count Analysis (each customer counts once per group and period)
 gl_count = GainLoss(
-    df=df,
+    transactions,
     period_col="period",
     p1_value="P1",
     p2_value="P2",

@@ -48,8 +48,7 @@ import ibis
 from openretailscience.options import set_option
 from openretailscience.segmentation.segstats import SegTransactionStats
 
-con = ibis.duckdb.connect()
-transactions = con.read_parquet("data/transactions.parquet")
+transactions = ibis.read_parquet("data/transactions.parquet")  # or con.table("transactions")
 
 set_option("column.customer_id", "cust_id")          # map your schema once
 q1 = transactions.filter(transactions.transaction_date.between("2023-01-01", "2023-03-31"))

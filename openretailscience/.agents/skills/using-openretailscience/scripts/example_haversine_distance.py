@@ -53,7 +53,6 @@ customer_stores = customer_stores.mutate(
         radius=6371.0,
     )
 )
-result_df = customer_stores.execute()
 
 # Example 2: Find nearest store for each customer
 nearest_stores = (
@@ -62,7 +61,6 @@ nearest_stores = (
     .filter(ibis._.distance_km == ibis._.min_distance)
     .select("customer_id", "store_id", "name", "distance_km", "city")
 )
-nearest_df = nearest_stores.execute()
 
 # Example 3: Distance in miles instead of kilometers
 customer_stores_miles = customers_table.cross_join(stores_table)
@@ -75,4 +73,3 @@ customer_stores_miles = customer_stores_miles.mutate(
         radius=3959.0,  # Earth's radius in miles
     )
 )
-miles_df = customer_stores_miles.execute()

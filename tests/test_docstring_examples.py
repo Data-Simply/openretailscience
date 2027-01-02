@@ -125,7 +125,9 @@ class TestDocstringExamples:
         _, has_examples, examples = docstring.partition("\nExamples:\n")
         assert has_examples, f"{name} has no Examples: section"
 
-        globs = {"pd": pd, "ibis": ibis, "transactions": transactions}
+        # The plot examples start from pandas; everything else should run on a database table
+        is_plot = name.startswith(f"{plots.__name__}.")
+        globs = {"pd": pd, "ibis": ibis, "transactions": transactions if is_plot else ibis.memtable(transactions)}
         test = doctest.DocTestParser().get_doctest(examples, globs, name, filename=None, lineno=0)
         assert len(test.examples) > 0, f"{name} has no >>> example under Examples:"
 
@@ -133,5 +135,8 @@ class TestDocstringExamples:
         # verbose=False: the default reads "-v" from sys.argv and would bury the failure under every passing example
         runner = doctest.DocTestRunner(verbose=False, optionflags=doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE)
         with pd.option_context(*PANDAS_DISPLAY_OPTIONS):
-            runner.run(test, out=report.append)
+            runner.run(test, out=report.append, clear_globs=False)
         assert runner.failures == 0, "".join(report)
+        for value in test.globs.values():
+            if isinstance(value, ibis.Table):
+                value.execute()  # A lazy result the example never prints would hide a query that fails

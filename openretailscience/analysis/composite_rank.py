@@ -35,9 +35,11 @@ class CompositeRank:
 
     Examples:
         >>> from openretailscience.analysis import CompositeRank
-        >>> sales = transactions.groupby("product", as_index=False)[["unit_spend", "unit_quantity"]].sum()
+        >>> sales = transactions.group_by("product").agg(
+        ...     unit_spend=transactions.unit_spend.sum(), unit_quantity=transactions.unit_quantity.sum()
+        ... )
         >>> ranks = CompositeRank(
-        ...     df=sales, rank_cols=[("unit_spend", "desc"), ("unit_quantity", "desc")], agg_func="mean"
+        ...     sales, rank_cols=[("unit_spend", "desc"), ("unit_quantity", "desc")], agg_func="mean"
         ... )
         >>> delist_candidates = ranks.df.nlargest(2, "composite_rank")
     """

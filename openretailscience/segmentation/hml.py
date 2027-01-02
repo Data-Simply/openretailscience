@@ -22,11 +22,11 @@ class HMLSegmentation(ThresholdSegmentation):
     Examples:
         >>> from openretailscience.segmentation import HMLSegmentation
         >>> hml = HMLSegmentation(df=transactions)
-        >>> hml.df
-             customer_id  unit_spend segment_name
-        0             83        0.85        Light
-        1              9        2.10        Light
-        ...
+        >>> hml.table.segment_name.value_counts().order_by("segment_name").to_pandas()
+          segment_name  segment_name_count
+        0        Heavy                  22
+        1        Light                  56
+        2       Medium                  33
     """
 
     def __init__(

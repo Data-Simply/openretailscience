@@ -42,7 +42,7 @@ class RFMSegmentation:
     Examples:
         >>> from openretailscience.segmentation import RFMSegmentation
         >>> rfm = RFMSegmentation(df=transactions, current_date="2025-07-01", r_segments=5, f_segments=5, m_segments=5)
-        >>> best_customers = rfm.df[rfm.df["rfm_segment"] == 444]
+        >>> best_customers = rfm.table.filter(rfm.table.rfm_segment == 444)
     """
 
     def __init__(

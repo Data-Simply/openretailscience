@@ -8,48 +8,43 @@ from openretailscience.utils.filter_and_label import filter_and_label_by_conditi
 rng = np.random.default_rng(42)
 n_transactions = 1000
 
-df = pd.DataFrame({
+transactions = ibis.memtable(pd.DataFrame({  # stands in for con.table("transactions")
     "transaction_id": range(1, n_transactions + 1),
     "category": rng.choice(["toys", "shoes", "electronics", "clothing", "books"], n_transactions),
     "amount": rng.lognormal(mean=4, sigma=0.8, size=n_transactions),
     "quantity": rng.integers(1, 20, n_transactions),
     "has_promo": rng.choice([True, False], n_transactions, p=[0.3, 0.7]),
-})
-
-table = ibis.memtable(df)
+}))
 
 # Example 1: Filter by category
 category_filtered = filter_and_label_by_condition(
-    table,
+    transactions,
     conditions={
-        "toys": table["category"] == "toys",
-        "electronics": table["category"] == "electronics"
+        "toys": transactions["category"] == "toys",
+        "electronics": transactions["category"] == "electronics"
     }
 )
-category_result = category_filtered.execute()
 
 # Example 2: Price tier segmentation
 price_tiers = filter_and_label_by_condition(
-    table,
+    transactions,
     conditions={
-        "budget": table["amount"] < 30,
-        "mid_range": (table["amount"] >= 30) & (table["amount"] < 100),
-        "premium": table["amount"] >= 100
+        "budget": transactions["amount"] < 30,
+        "mid_range": (transactions["amount"] >= 30) & (transactions["amount"] < 100),
+        "premium": transactions["amount"] >= 100
     }
 )
-price_tier_result = price_tiers.execute()
 
 # Example 3: Transaction type classification
 transaction_types = filter_and_label_by_condition(
-    table,
+    transactions,
     conditions={
-        "high_value": table["amount"] >= 150,
-        "promotional": (table["has_promo"] == True) & (table["amount"] < 150),  # noqa: E712
-        "bulk_purchase": (table["quantity"] >= 10) & (table["has_promo"] == False) & (table["amount"] < 150),  # noqa: E712
-        "regular": (table["amount"] < 150) & (table["quantity"] < 10) & (table["has_promo"] == False)  # noqa: E712
+        "high_value": transactions["amount"] >= 150,
+        "promotional": (transactions["has_promo"] == True) & (transactions["amount"] < 150),  # noqa: E712
+        "bulk_purchase": (transactions["quantity"] >= 10) & (transactions["has_promo"] == False) & (transactions["amount"] < 150),  # noqa: E712
+        "regular": (transactions["amount"] < 150) & (transactions["quantity"] < 10) & (transactions["has_promo"] == False)  # noqa: E712
     }
 )
-transaction_type_result = transaction_types.execute()
 
 # Example 4: Multi-criteria product filtering
 product_df = pd.DataFrame({
@@ -72,7 +67,6 @@ products_of_interest = filter_and_label_by_condition(
         "clearance_items": product_table["is_clearance"] == True  # noqa: E712
     }
 )
-product_result = products_of_interest.execute()
 
 # Example 6: Seasonal transaction labeling
 seasonal_df = pd.DataFrame({
@@ -91,4 +85,3 @@ seasonal_data = filter_and_label_by_condition(
         "summer": seasonal_table["transaction_date"].month() == 6
     }
 )
-seasonal_result = seasonal_data.execute()

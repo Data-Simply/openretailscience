@@ -96,8 +96,8 @@ from openretailscience.analysis.haversine import haversine_distance
 
 - `CrossShop(df, label_col, group_col=None, max_groups=25)` — overlap of the groups in `label_col`. Each row's
   group is its label; null labels are ignored. Filter the rows to the groups wanted first
-  (`df[df.brand.isin([...])]`), or, when a group is a set of products, label them with
-  `filter_and_label_by_condition(ibis.memtable(df), {...}, label_col=...)` (a row gets only its first matching
+  (`transactions.filter(transactions.brand.isin([...]))`), or, when a group is a set of products, label them with
+  `filter_and_label_by_condition(transactions, {...}, label_col=...)` (a row gets only its first matching
   label, so a product in two sets counts in the first only). More than `max_groups` distinct labels
   raises (an unfiltered `brand` column or `product_id` would), as do fewer than two. `group_col` defaults to the
   customer column (null and `data.unknown_customer_value` customers are left out); pass `transaction_id` for

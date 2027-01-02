@@ -1,5 +1,6 @@
 """Example script for PurchasesPerCustomer, DaysBetweenPurchases, and TransactionChurn analysis."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -19,24 +20,25 @@ keep_mask = np.arange(n_dates) < n_purchases[:, None]
 customer_idx, _ = np.nonzero(keep_mask)
 date_idx = date_ranks[keep_mask]
 
-df = pd.DataFrame(
+transactions = pd.DataFrame(
     {
         "customer_id": customer_idx + 1,
         "transaction_date": dates[date_idx],
     }
 ).sort_values(["customer_id", "transaction_date"], ignore_index=True)
-df["transaction_id"] = np.arange(1, len(df) + 1)
+transactions["transaction_id"] = np.arange(1, len(transactions) + 1)
+transactions = ibis.memtable(transactions)  # stands in for con.table("transactions")
 
 # Example 1: Purchases per customer
-ppc = PurchasesPerCustomer(df=df)
+ppc = PurchasesPerCustomer(transactions)
 median = ppc.purchases_percentile(0.5)
 pct_one_time = ppc.find_purchase_percentile(1, comparison="equal_to")
 
 # Example 2: Days between purchases
-dbp = DaysBetweenPurchases(df=df)
+dbp = DaysBetweenPurchases(transactions)
 median_days = dbp.purchases_percentile(0.5)
 p25 = dbp.purchases_percentile(0.25)
 p75 = dbp.purchases_percentile(0.75)
 
 # Example 3: Transaction churn
-tc = TransactionChurn(df=df, churn_period=90)
+tc = TransactionChurn(transactions, churn_period=90)

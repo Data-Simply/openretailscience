@@ -1,5 +1,6 @@
 """NLR segmentation: classify customers as New (active in P2 only), Repeating (both periods), or Lapsed (P1 only). Active means strictly positive aggregated value in the period."""
 
+import ibis
 import numpy as np
 import pandas as pd
 
@@ -37,6 +38,7 @@ transactions = customer_periods.loc[customer_periods.index.repeat(num_transactio
 transactions["transaction_id"] = range(1000, 1000 + len(transactions))
 transactions["unit_spend"] = rng.uniform(10, 500, size=len(transactions)).round(2)
 transactions["units"] = rng.integers(1, 10, size=len(transactions))
+transactions = ibis.memtable(transactions)  # stands in for con.table("transactions")
 
 # Example 1: Basic NLR Segmentation (default value_col=unit_spend, agg_func=sum)
 nlr_basic = NLRSegmentation(
@@ -45,7 +47,8 @@ nlr_basic = NLRSegmentation(
     p1_value="P1",
     p2_value="P2",
 )
-results_basic = nlr_basic.df
+# .table is lazy; .df would load one row per customer into memory
+results_basic = nlr_basic.table
 # columns: customer_id, segment_name, unit_spend_p1, unit_spend_p2
 
 # Example 2: Segment by Visit Count (value_col=transaction_id, agg_func=nunique)
@@ -57,7 +60,7 @@ nlr_visits = NLRSegmentation(
     value_col="transaction_id",
     agg_func="nunique",
 )
-results_visits = nlr_visits.df
+results_visits = nlr_visits.table
 
 # Example 3: NLR Flow Broken Down by Store (group_col=store_id)
 nlr_grouped = NLRSegmentation(
@@ -67,4 +70,4 @@ nlr_grouped = NLRSegmentation(
     p2_value="P2",
     group_col="store_id",
 )
-results_grouped = nlr_grouped.df
+results_grouped = nlr_grouped.table
